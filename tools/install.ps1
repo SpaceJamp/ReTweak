@@ -79,11 +79,10 @@ try {
     if (Get-Process ReTweak -ErrorAction SilentlyContinue) { throw "ReTweak is still running; exit it from the tray icon and run the installer again." }
 
     if ($Uninstall) {
-        $schtasks = "$env:SystemRoot\System32\schtasks.exe"
-        & $schtasks /Query /TN ReTweak *> $null
-        if ($LASTEXITCODE -eq 0) {
-            & $schtasks /Delete /TN ReTweak /F | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "Couldn't remove the Start with Windows task (schtasks $LASTEXITCODE)." }
+        # Not schtasks /Query: Windows PowerShell 5.1 turns its "not found" on stderr into a terminating error here
+        # (ErrorActionPreference Stop), so uninstall failed whenever Start with Windows was off.
+        if (Get-ScheduledTask -TaskName ReTweak -TaskPath '\' -ErrorAction SilentlyContinue) {
+            Unregister-ScheduledTask -TaskName ReTweak -TaskPath '\' -Confirm:$false
             Write-Host "Removed Start with Windows."
         }
         if (Test-Path $shortcut) { Remove-Item $shortcut; Write-Host "Removed the Start menu entry." }
