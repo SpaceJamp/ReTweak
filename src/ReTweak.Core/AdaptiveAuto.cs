@@ -58,6 +58,7 @@ public sealed class ActivityClassifier
         "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "librewolf", "waterfox",
         "vlc", "mpc-hc", "mpc-be", "mpv", "potplayer", "wmplayer", "video.ui", "media.player", "kodi", "plex",
         "netflix", "spotify", "powerpnt", "acrobat",
+        "msrdc", // Remote Desktop and WSL's Linux windows: counted as Gaming when fullscreen (log, 2026-10-24)
     ];
 
     private readonly Queue<ActivitySample> _recent = new();
@@ -114,7 +115,9 @@ public sealed class ActivityClassifier
         if (computeApp is not null && load >= 20) return (ActivityKind.Compute, $"{app} with {load:F0}% GPU load");
         if (enc >= 20 && !fullscreen) return (ActivityKind.Compute, $"video encoder at {enc:F0}%");
         if (load >= 85 && swing < 0.03 && !fullscreen) return (ActivityKind.Compute, $"steady {load:F0}% load");
-        if (dec >= 5 && load < 50) return (ActivityKind.Video, $"video decoder at {dec:F0}%");
+        // From 1 %: an RTX 5080 decodes YouTube at 1-3 %, and reads exactly 0 with nothing playing (log, 2026-10-24),
+        // so the old 5 % threshold counted YouTube as Desktop and its lower target sent the fans to 100 %.
+        if (dec >= 1 && load < 50) return (ActivityKind.Video, $"video decoder at {dec:F1}%");
         bool notGame = FullscreenNotGames.Any(a => app.Contains(a, StringComparison.OrdinalIgnoreCase));
         if (fullscreen && load >= 25 && !notGame) return (ActivityKind.Gaming, $"fullscreen {app} at {load:F0}% load");
         if (load >= 40 && swing >= 0.03) return (ActivityKind.Gaming, $"{load:F0}% load, power swinging ±{swing * 100:F0}%");
