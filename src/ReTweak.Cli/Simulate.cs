@@ -941,6 +941,7 @@ static class Simulate
             ("fullscreen Chrome video at 25% load, decoder at 1% (a real log): Video, not a game", Repeat(20, _ => S(25, 0.27, dec: 1, fs: true, app: "chrome")), ActivityKind.Video),
             ("YouTube in Helium (chrome.exe), decoder at 1-3% (log, 2026-10-24)", Repeat(20, i => S(15 + i % 4, 0.2, dec: 1 + i % 3, app: "chrome")), ActivityKind.Video),
             ("fullscreen msrdc (Remote Desktop / WSL window) at 30% load: not a game", Repeat(20, _ => S(30, 0.25, fs: true, app: "msrdc")), ActivityKind.Desktop),
+            ("a 2 s hover preview on the desktop stays Desktop", Repeat(20, i => S(15, 0.2, dec: i is 8 or 9 ? 1 : 0)), ActivityKind.Desktop),
             ("browser game: fullscreen Chrome with swinging load still counts", Repeat(20, i => S(60 + i % 9, 0.5 + (i % 4) * 0.06, fs: true, app: "chrome")), ActivityKind.Gaming),
             ("windowed game (power swings frame to frame)", Repeat(20, i => S(65 + i % 15, 0.5 + (i % 3) * 0.08, app: "eldenring")), ActivityKind.Gaming),
             ("Blender render", Repeat(20, _ => S(97, 0.92, app: "blender")), ActivityKind.Compute),
@@ -952,6 +953,25 @@ static class Simulate
             var got = Feed(stream);
             Check($"Activity: {name}", got == expect, $"detected {got}");
         }
+
+        // 120 s of YouTube in Helium recorded with nvidia-smi dmon (2026-10-24, 21:12:14-21:14:10): the decoder reads
+        // whole percents, 1 % with the odd 0 %. Averaged, this flipped Video/Desktop all the time; it must stay Video.
+        const string ytDecoder = "111111211111111111101111011110111111011101110101111111101100111111101110111010100011111111101111111111111111111111111111";
+        int[] ytLoad = [24, 28, 29, 23, 22, 22, 23, 27, 27, 27, 27, 27, 29, 32, 23, 22, 23, 21, 20, 22, 21, 20, 19, 22, 22, 22, 30, 22, 14, 19,
+                        18, 12, 12, 12, 17, 18, 18, 17, 21, 20, 22, 16, 20, 20, 20, 20, 23, 18, 21, 23, 19, 20, 19, 23, 19, 19, 19, 20, 18, 22,
+                        19, 19, 18, 19, 20, 20, 19, 19, 18, 18, 18, 18, 18, 18, 26, 25, 24, 25, 22, 22, 20, 17, 28, 18, 18, 17, 17, 13, 13, 13,
+                        17, 17, 17, 17, 18, 18, 17, 17, 17, 17, 17, 17, 17, 23, 24, 17, 17, 17, 17, 17, 19, 18, 19, 19, 19, 19, 19, 19, 18, 19];
+        var yt = new ActivityClassifier();
+        int ytChanges = 0;
+        var ytPrev = ActivityKind.Unknown;
+        for (int i = 0; i < ytDecoder.Length; i++)
+        {
+            var now = yt.Update(S(ytLoad[i], 0.2, dec: ytDecoder[i] - '0', app: "chrome"));
+            if (i >= 10 && now != ytPrev) ytChanges++; // after the first 10 s, which only fill the window
+            ytPrev = now;
+        }
+        Check("Activity: 120 s of real YouTube (decoder 1 % with 0 % dropouts) stays Video",
+              yt.Current == ActivityKind.Video && ytChanges == 0, $"ended {yt.Current}, {ytChanges} changes after the first 10 s");
 
         // A loading screen in the middle of a game must not drop to Desktop; a real exit does, after 15 s.
         var cls = new ActivityClassifier();
