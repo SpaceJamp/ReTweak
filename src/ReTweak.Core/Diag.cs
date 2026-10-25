@@ -22,7 +22,9 @@ public enum DiagCategory { App, Settings, Sensor, Connector, Hotspot, Fan, Alert
 public static class Diag
 {
     public const long MaxFileBytes = 10 * 1024 * 1024;
-    public const int MaxFiles = 10;
+    /// <summary>The newest files are kept up to this much in total. By size, not count: every restart starts a file,
+    /// and counting files let a few small ones push out hours of history.</summary>
+    public const long MaxTotalBytes = 10 * MaxFileBytes;
     public static readonly TimeSpan TimingInterval = TimeSpan.FromSeconds(10);
     /// <summary>A single driver call slower than this is logged on its own (Warn).</summary>
     public static readonly TimeSpan SlowCall = TimeSpan.FromMilliseconds(50);
@@ -220,7 +222,7 @@ public static class Diag
         string path = Path.Combine(folder, $"diag-{DateTime.Now:yyyyMMdd-HHmmss-fff}-{Environment.ProcessId}.jsonl");
         var writer = new StreamWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read)) { AutoFlush = false };
         _currentFile = path;
-        foreach (var old in Directory.GetFiles(folder, "diag-*.jsonl").OrderByDescending(f => f).Skip(MaxFiles))
+        foreach (var old in FilesToDelete(Directory.GetFiles(folder, "diag-*.jsonl").Select(f => (f, new FileInfo(f).Length))))
         {
             try
             {
@@ -229,6 +231,17 @@ public static class Diag
             catch (Exception) { /* in use or gone */ }
         }
         return (writer, 0);
+    }
+
+    /// <summary>
+    /// Which logs to delete: everything older than the newest ones that fit in <see cref="MaxTotalBytes"/>. Names start
+    /// with the time, so name order is age order. Public for the simulation.
+    /// </summary>
+    public static IEnumerable<string> FilesToDelete(IEnumerable<(string Path, long Bytes)> files)
+    {
+        long kept = 0;
+        foreach (var (path, bytes) in files.OrderByDescending(f => Path.GetFileName(f.Path), StringComparer.Ordinal))
+            if ((kept += bytes) > MaxTotalBytes) yield return path;
     }
 
     /// <summary>Diagnostic log files, newest first.</summary>

@@ -53,7 +53,7 @@ internal static class SettingsDialog
         {
             Text = (Diagnostics.Problem is { } problem ? problem + " " : "") +
                    (Diagnostics.ForcedByArg ? "Started with --debug: logging everything for this run. " : "") +
-                   (Diag.CurrentFile is { } f0 ? $"Writing {f0}" : $"Files go to {Diagnostics.Folder} (10 MB each, last 10 kept)."),
+                   (Diag.CurrentFile is { } f0 ? $"Writing {f0}" : $"Files go to {Diagnostics.Folder} (10 MB each, the newest 100 MB kept)."),
             Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
             TextWrapping = TextWrapping.Wrap,
         };

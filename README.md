@@ -88,13 +88,13 @@ hotspot.
 ## Diagnostic log
 
 For tracking down problems, Settings → Diagnostics turns on a detailed log (or start the app or
-CLI with `--debug` for one run at full detail). Files are JSON lines (10 MB each, last 10 kept), written
+CLI with `--debug` for one run at full detail). Files are JSON lines (10 MB each, the newest 100 MB kept), written
 from a background thread, in `%ProgramData%\ReTweak\diagnostics` when running as administrator (only
 administrators can change that folder; everyone can read it) or `%LocalAppData%\ReTweak\diagnostics` otherwise:
 
 | Level | Adds |
 |---|---|
-| Events | startup environment (driver, GPU, PawnIO, admin, other fan tools running), settings changes, alerts raised and cleared, fan mode changes, errors and crashes with stack traces |
+| Events | startup environment (driver, GPU, PawnIO, admin, other fan tools running), settings changes, alerts raised and cleared, fan mode changes, a fan summary every minute (activity, target, fan % and temperatures, average and max), errors and crashes with stack traces |
 | Detailed | every sensor snapshot (all temperatures, clocks, load, power, fans), every connector frame, every fan-controller decision with its internal terms, driver-call timing (count, mean, p95, max, failures per NVML / NVAPI / I2C / PawnIO call every 10 s, plus any slow or failed call) |
 | Everything | raw hotspot register reads at 10 Hz |
 

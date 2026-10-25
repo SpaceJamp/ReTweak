@@ -125,7 +125,7 @@ public static class Diagnostics
         using (var w = new StreamWriter(security.Open()))
             w.Write(SecurityCheck.Format(RunSecurityCheck(settings)));
 
-        foreach (var file in Diag.LogFiles(Folder).Take(Diag.MaxFiles)) AddShared(zip, file, "diagnostics/" + Path.GetFileName(file));
+        foreach (var file in Diag.LogFiles(Folder)) AddShared(zip, file, "diagnostics/" + Path.GetFileName(file));
         // Both folders are the user's to change: elevated, only copy from plain folders in their profile, so a
         // junction or a planted log folder can't make ReTweak copy files only administrators can read into a
         // zip the user can open.

@@ -13,6 +13,7 @@ public sealed class GpuControl : IDisposable
     private readonly int _gpu;
     private readonly string _gpuName;
     private readonly PowerEmergency _emergency = new();
+    private readonly FanMinute _minute = new();
     private int? _powerLimitApplied;
     private AppSettings _settings = new();
     private bool _disposed;
@@ -76,6 +77,15 @@ public sealed class GpuControl : IDisposable
             st = new(Fan.Options.Mode, null, $"Fan control error: {ex.Message}. The driver has the fans.", AlertSeverity.Warning);
         }
         HailMary(st);
+        // Info and up: one summary line a minute, enough to check a tuning without the per-tick Debug log.
+        if (Diag.IsOn(DiagLevel.Info))
+        {
+            var o = Fan.Options;
+            double? target = o.Mode != FanMode.Smart ? null
+                : o.Activities.TryGetValue(st.Activity, out var profile) ? profile.TargetHotspotC : o.SmartTargetHotspotC;
+            if (_minute.Add(TimeSpan.FromMilliseconds(Environment.TickCount64), s, st, Fan.FailsafeActive, target) is { } summary)
+                Diag.Info(DiagCategory.Fan, "minute", summary);
+        }
         return st;
     }
 
