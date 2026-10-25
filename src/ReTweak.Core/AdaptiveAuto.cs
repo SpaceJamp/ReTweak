@@ -115,9 +115,11 @@ public sealed class ActivityClassifier
         if (computeApp is not null && load >= 20) return (ActivityKind.Compute, $"{app} with {load:F0}% GPU load");
         if (enc >= 20 && !fullscreen) return (ActivityKind.Compute, $"video encoder at {enc:F0}%");
         if (load >= 85 && swing < 0.03 && !fullscreen) return (ActivityKind.Compute, $"steady {load:F0}% load");
-        // From 1 %: an RTX 5080 decodes YouTube at 1-3 %, and reads exactly 0 with nothing playing (log, 2026-10-24),
-        // so the old 5 % threshold counted YouTube as Desktop and its lower target sent the fans to 100 %.
-        if (dec >= 1 && load < 50) return (ActivityKind.Video, $"video decoder at {dec:F1}%");
+        // Counted in seconds, not averaged: an RTX 5080 decodes YouTube at 1 % with the odd 0 % second (whole percents
+        // only), and reads exactly 0 with nothing playing. A 1 % average fell short in 82 of 111 ten-second windows of a
+        // real recording (2026-10-24), flipping to Desktop 13 times in 27 min; the fewest active seconds was 5 of 10.
+        int decActive = _recent.Count(x => x.DecoderLoad >= 1);
+        if (decActive >= 3 && load < 50) return (ActivityKind.Video, $"video decoder active {decActive} of the last {_recent.Count} s");
         bool notGame = FullscreenNotGames.Any(a => app.Contains(a, StringComparison.OrdinalIgnoreCase));
         if (fullscreen && load >= 25 && !notGame) return (ActivityKind.Gaming, $"fullscreen {app} at {load:F0}% load");
         if (load >= 40 && swing >= 0.03) return (ActivityKind.Gaming, $"{load:F0}% load, power swinging ±{swing * 100:F0}%");
