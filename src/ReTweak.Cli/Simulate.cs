@@ -58,6 +58,7 @@ static class Simulate
         HardeningCheck();
         PowerEmergencyCheck();
         SettingsSetCheck();
+        LogCheck();
         AdaptiveCheck();
         TrustedPathsCheck();
         LinuxHotspotCheck();
@@ -639,6 +640,36 @@ static class Simulate
             run.FanPercent.Add(fake.Speed ?? driverSpeed);
         }
         return run with { Airflow = fc.Airflow.Corrections.ToArray() };
+    }
+
+    /// <summary>The diagnostic log: rotation by total size, and the per-minute fan summary.</summary>
+    private static void LogCheck()
+    {
+        // Eleven full 10 MB files, then three 1 MB ones from restarts (newest), 113 MB in all. The old rule kept 10 files
+        // and deleted 4 full ones; by size, the newest 100 MB stay and only the 2 oldest go.
+        const long mb = 1024 * 1024;
+        var files = Enumerable.Range(1, 14).Select(i => ($"diag-20261024-{i:00}0000-000-1.jsonl", i <= 11 ? 10 * mb : 1 * mb)).ToList();
+        var deleted = Diag.FilesToDelete(files).OrderBy(f => f, StringComparer.Ordinal).ToList();
+        Check("Logs: the newest 100 MB are kept, small restart files don't push out history",
+              deleted.SequenceEqual(["diag-20261024-010000-000-1.jsonl", "diag-20261024-020000-000-1.jsonl"]),
+              $"deleted {string.Join(", ", deleted)}");
+
+        // A minute of ticks: a 3 s surge to 100 % in the middle, one tick with the driver in charge.
+        var gpu = new GpuInfo(0, "test", 1, 0x2C02, 0x1043, 0x89DE);
+        var minute = new FanMinute();
+        FanMinuteSummary? summary = null;
+        for (int t = 0; t <= 60 && summary is null; t++)
+        {
+            int? fan = t == 20 ? null : t is >= 30 and < 33 ? 100 : 34;
+            var snap = new GpuSnapshot(DateTime.Now, gpu, null, null, null, null, null, 80 + t % 2, 400, [34, 34], null, null, null,
+                                       CoreTempPreciseC: 40 + (t is >= 30 and < 33 ? 2 : 0), HotspotC: 44);
+            var st = new FanStatus(FanMode.Smart, fan, "", Activity: ActivityKind.Desktop);
+            summary = minute.Add(TimeSpan.FromSeconds(t), snap, st, failsafe: false, targetC: 42);
+        }
+        Check("Logs: the minute summary keeps a short surge and the driver's ticks",
+              summary is { Ticks: 61, FanMax: 100, DriverTicks: 1, CoreMaxC: 42, AverageMaxC: 43, TargetC: 42, Activity: "Desktop" }
+              && summary.FanAvg is > 34 and < 40,
+              summary is null ? "no summary after 60 s" : $"{summary}");
     }
 
     /// <summary>--set: one setting by path, checked like the Settings dialog; nothing else changes.</summary>
