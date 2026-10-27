@@ -944,6 +944,9 @@ static class Simulate
             ("a 2 s hover preview on the desktop stays Desktop", Repeat(20, i => S(15, 0.2, dec: i is 8 or 9 ? 1 : 0)), ActivityKind.Desktop),
             ("browser game: fullscreen Chrome with swinging load still counts", Repeat(20, i => S(60 + i % 9, 0.5 + (i % 4) * 0.06, fs: true, app: "chrome")), ActivityKind.Gaming),
             ("windowed game (power swings frame to frame)", Repeat(20, i => S(65 + i % 15, 0.5 + (i % 3) * 0.08, app: "eldenring")), ActivityKind.Gaming),
+            // 2026-10-26: Roblox in a window at a steady ~240 W of 400 (51-83 % load) fell to Desktop 13 times.
+            ("windowed game at a steady 240 W and 65% load (log, 2026-10-26)", Repeat(20, i => S(65 + i % 2, 0.60, app: "RobloxPlayerBeta")), ActivityKind.Gaming),
+            ("a 3D app on the desktop at 30% load stays Desktop", Repeat(20, _ => S(30, 0.25, app: "explorer")), ActivityKind.Desktop),
             ("Blender render", Repeat(20, _ => S(97, 0.92, app: "blender")), ActivityKind.Compute),
             ("steady 99% job, not fullscreen", Repeat(20, _ => S(99, 0.95, app: "someworker")), ActivityKind.Compute),
             ("OBS encoding", Repeat(20, _ => S(30, 0.3, enc: 45, app: "explorer")), ActivityKind.Compute),
