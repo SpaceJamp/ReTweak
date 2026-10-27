@@ -311,6 +311,8 @@ public sealed class FanController : IDisposable
     private TimeSpan _envelopeHeldUntil, _powerHeldUntil;
     private bool _loadWasLow;
     private double? _easedTarget;
+    private double _easeTo; // the target being eased towards; a new one may start the ease from the temperature
+    private bool _wasGaming, _wasLightGame; // last tick's Gaming state, to log light <-> busy switches
     /// <summary>How long a change of target (another activity, or a new setting) takes to arrive in full.</summary>
     public const double TargetEaseSeconds = 20;
     /// <summary>
@@ -337,6 +339,9 @@ public sealed class FanController : IDisposable
     private readonly Queue<double> _powerTrend = new(); // last few power readings, for look-ahead
     private int _stableTicks;        // consecutive ticks on target, for learning
     private double _leadHold;        // projected power, fading out after a ramp
+    private double? _slowPower;      // power averaged over LightPowerSeconds, for the light profiles' load estimate
+    /// <summary>How long the light profiles (idle, desktop, video, a light game) average power over for the load estimate.</summary>
+    public const double LightPowerSeconds = 20;
     private int _ceilingTicks;       // + seconds over the ceiling at full fans, - seconds under it
     private bool _ceilingWarning;
 
@@ -401,7 +406,7 @@ public sealed class FanController : IDisposable
         if (value.Source != previous.Source) _smoothed = null; // a different input: don't average across it
         if (value.Mode != FanMode.Driver) { _assisting = false; _coolSince = null; }
         if (value.Mode != FanMode.Smart || value.SmartPriority != previous.SmartPriority) _smartRunning = false;
-        if (value.Mode != previous.Mode) _easedTarget = null; // entering Auto starts from its own target, not an old one
+        if (value.Mode != previous.Mode) (_easedTarget, _slowPower) = (null, null); // entering Auto starts afresh, not from old values
     }
 
     /// <summary>Runs one control step; with diagnostics on, logs the inputs, internals and the decision.</summary>
@@ -559,6 +564,12 @@ public sealed class FanController : IDisposable
         bool lightGame = activity == ActivityKind.Gaming && _activity.LightListedGame
                          && o.Activities.TryGetValue(ActivityKind.Desktop, out var desktop) && desktop.TargetHotspotC < profile.TargetHotspotC;
         if (lightGame) profile = o.Activities[ActivityKind.Desktop];
+        // Within Gaming, light <-> busy swaps the whole profile but isn't an activity change: log it as its own event
+        // (the 55 -> 71 -> 30 % swing of 2026-10-27 was one, and only the Debug ticks showed it).
+        if (activity == ActivityKind.Gaming && SmartProfile is not null && _wasGaming && lightGame != _wasLightGame)
+            Diag.Info(DiagCategory.Fan, "game profile changed",
+                      new { to = lightGame ? "light (Desktop's profile)" : "busy (Gaming's profile)", reason = _activity.Reason, profile });
+        (_wasGaming, _wasLightGame) = (activity == ActivityKind.Gaming, lightGame);
         SmartProfile = profile;
         var tune = FanOptions.SmartTuning.For(profile.Priority);
         // Games and renders dip for a few seconds (a menu, a lighter scene) and the hotspot follows the power
@@ -590,7 +601,11 @@ public sealed class FanController : IDisposable
                              : activity == ActivityKind.Unknown ? o.SmartTargetCoreC : profile.TargetHotspotC - 8;
         // A new activity's target arrives over ~TargetEaseSeconds instead of at once: a jump from Desktop 43 °C to
         // Gaming 57 °C dipped the fans 97% -> 80% as a game started, and Gaming -> Idle spiked them 42% -> 87%
-        // after quitting (logs, 2026-10-21).
+        // after quitting (logs, 2026-10-21). A rising one starts from the temperature when that's already above the old
+        // target: from the old target, the new, tighter tuning met a big error at once and swung the fans
+        // 55% -> 71% -> 30% in 12 s as Roblox got busy (log, 2026-10-27).
+        if (_easedTarget is double from && primaryTarget > from && primaryTarget != _easeTo) _easedTarget = Math.Min(primaryTarget, Math.Max(from, temp));
+        _easeTo = primaryTarget;
         _easedTarget = _easedTarget is double et ? et + (primaryTarget - et) * dt / (TargetEaseSeconds + dt) : primaryTarget;
         primaryTarget = _easedTarget.Value;
         double primaryLimit = targetScale ? o.FailsafeHotspotC : o.FailsafeTempC;
@@ -651,7 +666,13 @@ public sealed class FanController : IDisposable
         if (heavy && power >= _leadHold - 0.05) _powerHeldUntil = nowT + TimeSpan.FromSeconds(HeavyHoldSeconds);
         double decay = heavy && nowT < _powerHeldUntil ? 0 : 0.02 * dt;
         _leadHold = Math.Max(projected, Math.Max(power, _leadHold - decay));
-        double predicted = _leadHold;
+        // Light profiles (idle, desktop, video, a light game): the load estimate follows power averaged over
+        // LightPowerSeconds. Roblox at 10-20 % load drew 55 -> 100 W bursts of a few seconds; the estimate followed
+        // each one and swung the fans 32-71 % while the temperature moved 38.5-44 °C (log, 2026-10-27). A few seconds
+        // of power barely warm the card; the temperature correction covers a lasting change.
+        _slowPower = _slowPower is double sp ? sp + (power - sp) * dt / (LightPowerSeconds + dt) : power;
+        bool smoothLoad = !heavy && activity != ActivityKind.Unknown;
+        double predicted = smoothLoad ? _slowPower.Value : _leadHold;
 
         // 0 RPM: an absolute threshold, like the curve's, rather than a distance below the target. The old rule
         // (20 °C under target, under 15% power, idle only) never engaged on an RTX 5080 Astral: it idles at
@@ -701,7 +722,8 @@ public sealed class FanController : IDisposable
         bool pinnedHigh = unclamped >= _range.Max && effective > 0, pinnedLow = unclamped <= _range.Min && effective < 0;
         // While the look-ahead is adding fan, being briefly below target is its doing, not a lasting surplus:
         // don't let the integral unwind, or it's missing when the projected heat actually arrives.
-        bool leading = predicted > power + 0.01;
+        // Not the smoothed light-profile estimate: it sits above power after a burst ends, with no heat on its way.
+        bool leading = !smoothLoad && predicted > power + 0.01;
         if (!pinnedHigh && !pinnedLow && !(leading && effective < 0)) _integral = Math.Clamp(_integral + tune.Ki * effective * dt, -60, 60);
         else if (_integral * effective < 0) _integral *= Math.Exp(-dt / 10); // pinned, and the integral points the wrong way: drain it
 

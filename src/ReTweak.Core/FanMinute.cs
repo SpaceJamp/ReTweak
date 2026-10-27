@@ -1,9 +1,13 @@
 namespace ReTweak.Core;
 
-/// <summary>One minute of fan control, summed up for the Info-level log (see <see cref="FanMinute"/>).</summary>
+/// <summary>
+/// One minute of fan control, summed up for the Info-level log (see <see cref="FanMinute"/>). FanChanges and FanTravel
+/// (the % moved, all changes added up) show hunting: 84 changes against 18 in Hellraiser at the same temperature
+/// (2026-10-27), which average and maximum alone don't.
+/// </summary>
 public sealed record FanMinuteSummary(
     string Activity, double? TargetC, int Ticks,
-    double? FanAvg, int? FanMax, int DriverTicks, int FailsafeTicks,
+    double? FanAvg, int? FanMax, int? FanMin, int FanChanges, int FanTravel, int DriverTicks, int FailsafeTicks,
     double? CoreAvgC, double? CoreMaxC, double? HotspotAvgC, double? HotspotMaxC, double? AverageAvgC, double? AverageMaxC,
     double? PowerAvgW, double? PowerMaxW);
 
@@ -40,9 +44,11 @@ public sealed class FanMinute
 
         static double? Avg(List<double> v) => v.Count > 0 ? Math.Round(v.Average(), 1) : null;
         static double? Max(List<double> v) => v.Count > 0 ? Math.Round(v.Max(), 1) : null;
+        var steps = _fans.Zip(_fans.Skip(1), (a, b) => Math.Abs(b - a)).Where(d => d > 0).ToList(); // between written speeds
         var summary = new FanMinuteSummary(
             _activities.MaxBy(a => a.Value).Key.ToString(), _target, _ticks,
-            _fans.Count > 0 ? Math.Round(_fans.Average(), 1) : null, _fans.Count > 0 ? _fans.Max() : null, _driver, _failsafe,
+            _fans.Count > 0 ? Math.Round(_fans.Average(), 1) : null, _fans.Count > 0 ? _fans.Max() : null, _fans.Count > 0 ? _fans.Min() : null,
+            steps.Count, steps.Sum(), _driver, _failsafe,
             Avg(_core), Max(_core), Avg(_hotspot), Max(_hotspot), Avg(_average), Max(_average), Avg(_power), Max(_power));
         _start = null;
         _activities.Clear(); _fans.Clear(); _core.Clear(); _hotspot.Clear(); _average.Clear(); _power.Clear();

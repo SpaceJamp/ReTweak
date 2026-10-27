@@ -26,8 +26,6 @@ public static class Autostart
     /// <summary>This exe is under Program Files, where only administrators can change it.</summary>
     public static bool IsInstalledCopy => TrustedPaths.IsUnder(Exe, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles));
 
-    public static bool IsAdmin => Elevation.IsAdmin;
-
     /// <summary>Runs schtasks.exe, so call it once per use rather than per property read. Always Off outside Windows.</summary>
     public static AutostartState State
     {
@@ -58,7 +56,7 @@ public static class Autostart
     /// </summary>
     public static void MigrateIfElevated()
     {
-        if (!IsAdmin || !OperatingSystem.IsWindows()) return;
+        if (!Elevation.IsAdmin || !OperatingSystem.IsWindows()) return;
         try
         {
             // Only toward a protected copy, never away from one, so running a dev build doesn't undo an install.

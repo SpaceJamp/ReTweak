@@ -83,10 +83,13 @@ each with its own tuning: Quiet, Balanced or Tight) under an **80 °C hotspot ce
   VRMs. The one closest to its limit sets the speed.
 - **Games:** a game in front always counts as Gaming, even in a lobby, if it's on your games list (Roblox by default),
   runs from a Steam library, or runs from a game folder (`C:\Games` by default; Settings → Auto → Add folder). While it's
-  that light (under 40 % load), Auto runs it on the Desktop settings when they're cooler. Windows only.
+  that light (it turns light under 35 % load and busy again from 45 %, so a load near 40 % doesn't flip it), Auto runs it
+  on the Desktop settings when they're cooler. Windows only.
 - **Steady speed:** Auto holds a speed through the temperature's normal wobble and moves once the change needed is 5 %
   or more.
-- **Look-ahead:** a rising load is projected a few seconds ahead (per activity; off for idle, desktop and video).
+- **Look-ahead:** a rising load is projected a few seconds ahead (per activity; off for idle, desktop and video). On the
+  light profiles (idle, desktop, video, a light game) the load estimate follows power averaged over about 20 s instead,
+  so a few seconds' burst doesn't swing the fans.
 - **Learning:** Auto learns how much airflow your card needs at each power level, per GPU.
 - **0 RPM (optional):** at light load (idle, desktop, video, under 25 % power) and below a hotspot temperature you choose,
   the driver gets the fans so they can stop. They come back 5 °C higher and then run at least a minute.
@@ -156,7 +159,7 @@ everyone can read it), otherwise `%LocalAppData%\ReTweak\diagnostics`.
 
 | Level | Adds |
 |---|---|
-| Events | startup environment (driver, GPU, PawnIO, admin, other fan tools running), settings changes, alerts raised and cleared, fan mode and activity changes, a fan summary every minute (activity, target, fan % and temperatures, average and max), errors and crashes with stack traces |
+| Events | startup environment (driver, GPU, PawnIO, admin, other fan tools running), settings changes, alerts raised and cleared, fan mode and activity changes, a game switching between light and busy, a fan summary every minute (activity, target, fan % average, highest and lowest, how often and how far the fans moved, temperatures), errors and crashes with stack traces |
 | Detailed | every sensor snapshot (all temperatures, clocks, load, power, fans), every connector frame, every fan-controller decision with its internal terms, driver-call timing (count, mean, p95, max, failures per NVML / NVAPI / I2C / PawnIO call every 10 s, plus any slow or failed call) |
 | Everything | raw hotspot register reads at 10 Hz |
 

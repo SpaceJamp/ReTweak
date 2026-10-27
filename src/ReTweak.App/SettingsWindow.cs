@@ -11,9 +11,6 @@ namespace ReTweak.App;
 /// <summary>Settings window. ShowDialog returns the saved settings, or null if cancelled.</summary>
 internal sealed class SettingsWindow : Window
 {
-    /// <summary>For the XAML previewer only.</summary>
-    public SettingsWindow() : this(new AppSettings(), null, () => "", null) { }
-
     /// <param name="saveDiagnostics">Writes the diagnostics zip and returns its path.</param>
     public SettingsWindow(AppSettings current, string? activeLogPath, Func<string> saveDiagnostics, string? powerLimitInfo)
     {
@@ -37,9 +34,9 @@ internal sealed class SettingsWindow : Window
         var autostartNote = Caption(startState switch
         {
             AutostartState.Stale => "Registered for a ReTweak in another folder. Save to point it at this one" +
-                                    (Autostart.IsAdmin ? "." : "; Windows asks for permission once."),
+                                    (Elevation.IsAdmin ? "." : "; Windows asks for permission once."),
             _ => "Uses a Task Scheduler logon task with highest privileges, so ReTweak starts elevated without a prompt" +
-                 (Autostart.IsAdmin ? "." : ". Turning it on or off asks for administrator permission once."),
+                 (Elevation.IsAdmin ? "." : ". Turning it on or off asks for administrator permission once."),
         });
         var tray = new ToggleSwitch { Content = "Keep monitoring in the tray when the window is closed", IsChecked = current.CloseToTray };
         var toasts = new ToggleSwitch { Content = "Windows notifications for warnings and critical alerts", IsChecked = current.Toasts };
