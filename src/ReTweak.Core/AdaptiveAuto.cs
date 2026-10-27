@@ -19,7 +19,7 @@ public sealed record ActivityProfile(double TargetHotspotC, SmartPriority Priori
 
 /// <summary>One second of the readings activity detection uses; any may be missing.</summary>
 public readonly record struct ActivitySample(double? GpuLoad, double? MemoryLoad, double? DecoderLoad, double? EncoderLoad,
-                                             double? PowerFraction, bool Fullscreen, string? ProcessName);
+                                             double? PowerFraction, bool Fullscreen, string? ProcessName, string? ProcessPath = null);
 
 /// <summary>
 /// Works out what the user is doing from the last ~10 s of GPU readings and the foreground app.
@@ -69,6 +69,32 @@ public sealed class ActivityClassifier
     /// <summary>Why <see cref="Current"/> was picked, for the dashboard and the diagnostic log.</summary>
     public string Reason { get; private set; } = "";
 
+    /// <summary>Programs that count as Gaming whenever they're in front (<see cref="FanOptions.Games"/>).</summary>
+    public IReadOnlyList<string> Games { get; set; } = [];
+    /// <summary>Folders whose programs count as games (<see cref="FanOptions.GameFolders"/>); Steam libraries always do.</summary>
+    public IReadOnlyList<string> GameFolders { get; set; } = [];
+    /// <summary>The latest reading was a recognised game (list, folder or Steam) in front at under 40 % load (a lobby or menu).</summary>
+    public bool LightListedGame { get; private set; }
+
+    /// <summary>Why a program counts as a game, or null: on the list, in a Steam library, or in a game folder.</summary>
+    public static string? GameSource(IEnumerable<string> games, IEnumerable<string> folders, string? app, string? path)
+    {
+        if (IsListedGame(games, app)) return "game list";
+        if (string.IsNullOrEmpty(path)) return null;
+        // Every Steam library, on any drive, keeps its games in steamapps\common.
+        if (path.Contains(@"\steamapps\common\", StringComparison.OrdinalIgnoreCase)) return "Steam library";
+        return folders.Any(f => TrustedPaths.IsUnder(path, f.Trim())) ? "game folder" : null;
+    }
+
+    /// <summary>"RobloxPlayerBeta" matches "robloxplayerbeta.exe" in the list.</summary>
+    public static bool IsListedGame(IEnumerable<string> games, string? app) =>
+        !string.IsNullOrEmpty(app) && games.Any(g =>
+        {
+            string name = g.Trim();
+            if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
+            return name.Equals(app, StringComparison.OrdinalIgnoreCase);
+        });
+
     public ActivityKind Update(ActivitySample s)
     {
         _recent.Enqueue(s);
@@ -112,7 +138,15 @@ public sealed class ActivityClassifier
         bool fullscreen = latest.Fullscreen;
         string? computeApp = ComputeApps.FirstOrDefault(a => app.Contains(a, StringComparison.OrdinalIgnoreCase));
 
+        LightListedGame = false;
         if (computeApp is not null && load >= 20) return (ActivityKind.Compute, $"{app} with {load:F0}% GPU load");
+        // A game from the user's list in front is Gaming at any load, so a lobby counts too (Roblox open at 56 W read as
+        // Desktop, 2026-10-27). Before the steady-load Compute rule: a GPU-bound windowed game is still a game.
+        if (GameSource(Games, GameFolders, app, latest.ProcessPath) is { } source)
+        {
+            LightListedGame = load < 40;
+            return (ActivityKind.Gaming, $"{app} ({source}) at {load:F0}% load");
+        }
         if (enc >= 20 && !fullscreen) return (ActivityKind.Compute, $"video encoder at {enc:F0}%");
         if (load >= 85 && swing < 0.03 && !fullscreen) return (ActivityKind.Compute, $"steady {load:F0}% load");
         // Counted in seconds, not averaged: an RTX 5080 decodes YouTube at 1 % with the odd 0 % second (whole percents

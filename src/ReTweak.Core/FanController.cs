@@ -48,7 +48,7 @@ public readonly record struct FanTemps(double? CoreC, double? HotspotC = null, d
     public static FanTemps From(GpuSnapshot s, Interop.ForegroundApp fg) =>
         new(s.CoreTempC, s.HotspotC, s.MemoryTempC, s.HotspotMaxC, s.LoadFraction, s.MemoryChipMaxC, s.VrmMaxC,
             new ActivitySample(s.GpuUtilization, s.MemoryUtilization, s.DecoderUtilization, s.EncoderUtilization,
-                               s.LoadFraction, fg.Fullscreen, fg.ProcessName));
+                               s.LoadFraction, fg.Fullscreen, fg.ProcessName, fg.ProcessPath));
 }
 
 public sealed record FanOptions
@@ -123,6 +123,16 @@ public sealed record FanOptions
     /// <summary>Let activity detection look at the foreground window (fullscreen, process name). Stays on this PC.</summary>
     public bool UseForegroundApp { get; init; } = true;
     public IReadOnlyDictionary<ActivityKind, ActivityProfile> Activities { get; init; } = DefaultActivities;
+    /// <summary>
+    /// Programs that count as Gaming whenever they're in front, even in a lobby at desktop load (program names, ".exe"
+    /// optional, any case). Needs <see cref="UseForegroundApp"/>. While such a game is light, Auto keeps the cooler of
+    /// the Gaming and Desktop targets.
+    /// </summary>
+    public IReadOnlyList<string> Games { get; init; } = DefaultGames;
+    public static IReadOnlyList<string> DefaultGames { get; } = ["RobloxPlayerBeta"];
+    /// <summary>Anything running from these folders counts as a game, like <see cref="Games"/>. Steam libraries always do.</summary>
+    public IReadOnlyList<string> GameFolders { get; init; } = DefaultGameFolders;
+    public static IReadOnlyList<string> DefaultGameFolders { get; } = [@"C:\Games"];
 
     public static IReadOnlyDictionary<ActivityKind, ActivityProfile> DefaultActivities { get; } = new Dictionary<ActivityKind, ActivityProfile>
     {
@@ -205,6 +215,13 @@ public sealed record FanOptions
         }
         // A memory target at or above a lowered memory failsafe just drops that vote (see SmartTick): not an error.
         if (MemoryChipTargetC >= MemoryChipLimitC || VrmTargetC >= VrmLimitC) return "Memory-chip and VRM targets must be below their limits.";
+        if (Games is null || Games.Count > 200 || Games.Any(g => string.IsNullOrWhiteSpace(g) || g.Trim().Length > 100))
+            return "Games: up to 200 program names, each 1-100 characters.";
+        // Full paths are checked on Windows only: "C:\Games" isn't one on Linux, where a Windows settings.json must still load
+        // (game folders do nothing there; the foreground program's path is Windows-only).
+        if (GameFolders is null || GameFolders.Count > 50
+            || GameFolders.Any(f => string.IsNullOrWhiteSpace(f) || f.Trim().Length > 260 || (OperatingSystem.IsWindows() && !Path.IsPathFullyQualified(f.Trim()))))
+            return "Game folders: up to 50 full paths (like C:\\Games).";
         return null;
     }
 
@@ -315,6 +332,8 @@ public sealed class FanController : IDisposable
     /// <summary>Airflow the card needs per power level, learned in Auto; persist it with <see cref="AirflowModel.Corrections"/>.</summary>
     public AirflowModel Airflow { get; } = new();
     public string ActivityReason => _activity.Reason;
+    /// <summary>The activity target Auto used on its last tick (after the light-game rule), or null outside Auto.</summary>
+    public double? SmartTargetC { get; private set; }
     private string? _blocked;        // write failed; retried after BlockedRetry unless it was a permission error
     private bool _blockedByPermission;
     private TimeSpan _blockedAt;
@@ -520,9 +539,15 @@ public sealed class FanController : IDisposable
     private FanStatus SmartTick(FanOptions o, FanTemps t, string? failsafe, double temp, string input, double dt)
     {
         // 1. What is the user doing, and how should Auto behave for it?
+        (_activity.Games, _activity.GameFolders) = (o.Games, o.GameFolders);
         var activity = o.AdaptToActivity && t.Activity is { } sample ? _activity.Update(sample) : ActivityKind.Unknown;
         var profile = activity != ActivityKind.Unknown && o.Activities.TryGetValue(activity, out var p)
             ? p : new ActivityProfile(o.SmartTargetHotspotC, o.SmartPriority, 3);
+        // A listed game in a lobby is Gaming, but no warmer than the desktop it's as light as.
+        if (activity == ActivityKind.Gaming && _activity.LightListedGame
+            && o.Activities.TryGetValue(ActivityKind.Desktop, out var desktop) && desktop.TargetHotspotC < profile.TargetHotspotC)
+            profile = profile with { TargetHotspotC = desktop.TargetHotspotC };
+        SmartTargetC = profile.TargetHotspotC;
         var tune = FanOptions.SmartTuning.For(profile.Priority);
         // Games and renders dip for a few seconds (a menu, a lighter scene) and the hotspot follows the power
         // within a second. Taken at face value each dip read as far below target and the fans swung 100% → 52%
