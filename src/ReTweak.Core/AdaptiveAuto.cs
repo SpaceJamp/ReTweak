@@ -73,7 +73,10 @@ public sealed class ActivityClassifier
     public IReadOnlyList<string> Games { get; set; } = [];
     /// <summary>Folders whose programs count as games (<see cref="FanOptions.GameFolders"/>); Steam libraries always do.</summary>
     public IReadOnlyList<string> GameFolders { get; set; } = [];
-    /// <summary>The latest reading was a recognised game (list, folder or Steam) in front at under 40 % load (a lobby or menu).</summary>
+    /// <summary>
+    /// The latest reading was a recognised game (list, folder or Steam) in front at light load (a lobby or menu): it
+    /// turns light under 35 % and heavy again from 45 %.
+    /// </summary>
     public bool LightListedGame { get; private set; }
 
     /// <summary>Why a program counts as a game, or null: on the list, in a Steam library, or in a game folder.</summary>
@@ -140,13 +143,16 @@ public sealed class ActivityClassifier
         bool fullscreen = latest.Fullscreen;
         string? computeApp = ComputeApps.FirstOrDefault(a => app.Contains(a, StringComparison.OrdinalIgnoreCase));
 
+        bool wasLight = LightListedGame;
         LightListedGame = false;
         if (computeApp is not null && load >= 20) return (ActivityKind.Compute, $"{app} with {load:F0}% GPU load");
         // A game from the user's list in front is Gaming at any load, so a lobby counts too (Roblox open at 56 W read as
         // Desktop, 2026-10-27). Before the steady-load Compute rule: a GPU-bound windowed game is still a game.
         if (GameSource(Games, GameFolders, app, latest.ProcessPath) is { } source)
         {
-            LightListedGame = load < 40;
+            // A band around 40 %: Roblox at 83-125 W wobbled across a single line, and each crossing swapped the
+            // Desktop and Gaming profiles, swinging the fans 55 -> 71 -> 30 % in 12 s (log, 2026-10-27).
+            LightListedGame = wasLight ? load < 45 : load < 35;
             return (ActivityKind.Gaming, $"{app} ({source}) at {load:F0}% load");
         }
         if (enc >= 20 && !fullscreen) return (ActivityKind.Compute, $"video encoder at {enc:F0}%");

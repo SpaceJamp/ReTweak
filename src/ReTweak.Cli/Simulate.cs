@@ -1053,6 +1053,37 @@ static class Simulate
               && bumpGame.FanPercent.Skip(30).Zip(bumpDesk.FanPercent.Skip(30)).All(p => Math.Abs(p.First - p.Second) <= 1),
               $"max fan: game {bumpGame.FanPercent.Skip(30).Max()}%, desktop {bumpDesk.FanPercent.Skip(30).Max()}%");
 
+        // Roblox wobbling around 40 % load (83-125 W, 2026-10-27) flipped between the light (Desktop) and Gaming profiles.
+        var wobbleCls = new ActivityClassifier { Games = ["RobloxPlayerBeta"] };
+        int profileFlips = 0;
+        bool? lastLight = null;
+        for (int s = 0; s < 120; s++)
+        {
+            double wobbleLoad = s < 20 ? 12 : (s / 10) % 2 == 0 ? 37 : 43; // a lobby, then 10 s at 37 %, 10 s at 43 %, ...
+            wobbleCls.Update(new ActivitySample(wobbleLoad, 5, 0, 0, wobbleLoad / 200, false, "RobloxPlayerBeta", robloxPath));
+            if (s >= 20 && lastLight is bool was && was != wobbleCls.LightListedGame) profileFlips++;
+            lastLight = wobbleCls.LightListedGame;
+        }
+        Check("Games: a game wobbling around 40 % load keeps one profile", profileFlips == 0, $"{profileFlips} profile switches in 100 s");
+
+        // The same game getting busy (90 -> 120 W) moves from Desktop's profile (40 °C, Balanced) to Gaming's (65 °C, Tight).
+        // The lobby already ran above 40 °C at ~90 W; a target easing up from 40 °C under the new, tighter tuning met a big
+        // error at once and swung the fans 55 -> 71 -> 30 % in 12 s (log, 2026-10-27).
+        var busyOpts = gameOpts with
+        {
+            SmartInput = SmartInput.Average,
+            Activities = new Dictionary<ActivityKind, ActivityProfile>(gameOpts.Activities) { [ActivityKind.Gaming] = new(65, SmartPriority.Tight, 5) },
+        };
+        var busy = RunPlant(busyOpts, t => t < 100 ? 90 : 120, 200, startC: 40, spreadPerWatt: 0.034, cooling: 0.5,
+                            activity: t => t < 100 ? new ActivitySample(25, 5, 0, 0, 0.22, false, "RobloxPlayerBeta", robloxPath)
+                                                   : new ActivitySample(60, 20, 0, 0, 0.3, false, "RobloxPlayerBeta", robloxPath));
+        var afterBusy = busy.FanPercent.Skip(100).Take(60).ToList();
+        // Coming down afterwards is right (Gaming's target is 25 °C higher); jumping up first isn't. The old ease: 82 -> 100%.
+        int busyPeak = afterBusy.Max(), busyBefore = busy.FanPercent[99], busyFall = busyPeak - afterBusy.Skip(afterBusy.IndexOf(busyPeak)).Min();
+        Check("Games: getting busy doesn't spike the fans before the higher target takes over", busyPeak - busyBefore <= 10,
+              $"{busyBefore}% before, peak {busyPeak}%, then down {busyFall}% towards the higher target; " +
+              $"lobby {busy.HotspotC[99] - 1.33:F1} °C average against a 40 °C target");
+
         // A loading screen in the middle of a game must not drop to Desktop; a real exit does, after 15 s.
         var cls = new ActivityClassifier();
         foreach (var s in Repeat(20, i => S(75 + i % 9, 0.62 + (i % 4) * 0.06, fs: true, app: "game"))) cls.Update(s);
