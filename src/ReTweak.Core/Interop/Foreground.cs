@@ -4,7 +4,8 @@ using System.Runtime.InteropServices;
 namespace ReTweak.Core.Interop;
 
 /// <summary>The program in front: its process name and whether its window fills its monitor.</summary>
-public readonly record struct ForegroundApp(string? ProcessName, bool Fullscreen)
+/// <summary><paramref name="ProcessPath"/>: the program's full path, for game folders and Steam libraries; null if Windows won't say.</summary>
+public readonly record struct ForegroundApp(string? ProcessName, bool Fullscreen, string? ProcessPath = null)
 {
     public static readonly ForegroundApp None = new(null, false);
 }
@@ -16,7 +17,7 @@ public readonly record struct ForegroundApp(string? ProcessName, bool Fullscreen
 public static unsafe partial class Foreground
 {
     private static int _cachedPid;
-    private static string? _cachedName;
+    private static string? _cachedName, _cachedPath;
 
     public static ForegroundApp Read()
     {
@@ -31,11 +32,28 @@ public static unsafe partial class Foreground
             if (pid != _cachedPid)
             {
                 using var p = Process.GetProcessById((int)pid);
-                (_cachedPid, _cachedName) = ((int)pid, p.ProcessName);
+                (_cachedPid, _cachedName, _cachedPath) = ((int)pid, p.ProcessName, ImagePath(pid));
             }
-            return new ForegroundApp(_cachedName, IsFullscreen(hwnd));
+            return new ForegroundApp(_cachedName, IsFullscreen(hwnd), _cachedPath);
         }
         catch (Exception) { return ForegroundApp.None; } // process exited, access denied: not worth failing a tick
+    }
+
+    /// <summary>
+    /// The program's full path. Limited query rights only, which Windows grants even for games with anti-cheat that
+    /// refuse a full open (what Process.MainModule needs). Null if refused anyway.
+    /// </summary>
+    private static string? ImagePath(uint pid)
+    {
+        nint h = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
+        if (h == 0) return null;
+        try
+        {
+            char* buf = stackalloc char[1024];
+            uint len = 1024;
+            return QueryFullProcessImageNameW(h, 0, buf, ref len) ? new string(buf, 0, (int)len) : null;
+        }
+        finally { CloseHandle(h); }
     }
 
     private static bool IsFullscreen(nint hwnd)
@@ -66,4 +84,7 @@ public static unsafe partial class Foreground
     [LibraryImport("user32.dll")] private static partial nint MonitorFromWindow(nint hwnd, uint flags);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool GetMonitorInfoW(nint monitor, ref MonitorInfo info);
     [LibraryImport("user32.dll")] private static partial int GetClassNameW(nint hwnd, char* name, int max);
+    [LibraryImport("kernel32.dll")] private static partial nint OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, uint pid);
+    [LibraryImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool QueryFullProcessImageNameW(nint process, uint flags, char* name, ref uint size);
+    [LibraryImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool CloseHandle(nint handle);
 }

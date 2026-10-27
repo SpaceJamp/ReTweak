@@ -215,6 +215,19 @@ internal static class SettingsDialog
         {
             Header = "Auto: look at the foreground app (fullscreen, program name; stays on this PC)", IsOn = f.UseForegroundApp,
         };
+        // One per line. A listed program, or anything run from a game folder or a Steam library, counts as Gaming when in front.
+        static string Lines(IEnumerable<string> items) => string.Join(Environment.NewLine, items);
+        static string[] FromLines(string text) => text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var games = new TextBox
+        {
+            Header = "Auto: games (program names, one per line; Steam games count without being listed)", Text = Lines(f.Games),
+            AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 64,
+        };
+        var gameFolders = new TextBox
+        {
+            Header = "Auto: game folders (anything run from these counts as a game, one per line)", Text = Lines(f.GameFolders),
+            AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 48,
+        };
         var kinds = new[] { ActivityKind.Idle, ActivityKind.Desktop, ActivityKind.Video, ActivityKind.Gaming, ActivityKind.Compute };
         var styles = new[] { "Quiet", "Balanced", "Tight" };
         var actTargets = new Dictionary<ActivityKind, NumberBox>();
@@ -327,6 +340,7 @@ internal static class SettingsDialog
             smartPriority.SelectedIndex = (int)d.SmartPriority; smartIdle.IsOn = d.SmartIdleStop; smartIdleBelow.Value = d.SmartIdleStopBelowC;
             smartInput.SelectedIndex = (int)d.SmartInput;
             ceiling.Value = d.CeilingC; adapt.IsOn = d.AdaptToActivity; foreground.IsOn = d.UseForegroundApp;
+            games.Text = Lines(d.Games); gameFolders.Text = Lines(d.GameFolders);
             FillActivities(d.Activities);
             fanFixed.Value = d.FixedPercent; fanHyst.Value = d.HysteresisC;
             rampUp.Value = d.RampUpPerSecond; rampDown.Value = d.RampDownPerSecond; smoothing.Value = d.SmoothingSeconds;
@@ -369,7 +383,7 @@ internal static class SettingsDialog
             Section("Alert thresholds"), grid, reset,
             Section("Power"), powerLimit, Caption(powerLimitInfo ?? "This card doesn't report its power limits."),
             Section("Fan control"), fanNote, Pairs((fanMode, fanSource)), fanFixed,
-            Section("Auto"), ceiling, adapt, foreground, activityGrid,
+            Section("Auto"), ceiling, adapt, foreground, games, gameFolders, activityGrid,
             Caption("When Auto can't tell what you're doing (no load readings), it uses these:"),
             Pairs((smartHot, smartCore), (smartPriority, smartInput)), smartIdle, smartIdleBelow,
             curveFold,
@@ -437,6 +451,8 @@ internal static class SettingsDialog
                 CeilingC = ceiling.Value,
                 AdaptToActivity = adapt.IsOn,
                 UseForegroundApp = foreground.IsOn,
+                Games = FromLines(games.Text),
+                GameFolders = FromLines(gameFolders.Text),
                 Activities = kinds.ToDictionary(k => k, k =>
                 {
                     var old = current.Fans.Activities.TryGetValue(k, out var v) ? v : FanOptions.DefaultActivities[k];

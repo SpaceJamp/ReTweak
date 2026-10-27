@@ -81,8 +81,7 @@ public sealed class GpuControl : IDisposable
         if (Diag.IsOn(DiagLevel.Info))
         {
             var o = Fan.Options;
-            double? target = o.Mode != FanMode.Smart ? null
-                : o.Activities.TryGetValue(st.Activity, out var profile) ? profile.TargetHotspotC : o.SmartTargetHotspotC;
+            double? target = o.Mode != FanMode.Smart ? null : Fan.SmartTargetC; // the one actually used (light-game rule included)
             if (_minute.Add(TimeSpan.FromMilliseconds(Environment.TickCount64), s, st, Fan.FailsafeActive, target) is { } summary)
                 Diag.Info(DiagCategory.Fan, "minute", summary);
         }

@@ -702,7 +702,10 @@ static class Simulate
         }
         var refusals = new[] { Refused("PowerLimit", "85"), Refused("PowerLimitPercent", "300"), Refused("PowerLimitPercent", "lots"),
                                Refused("Fans.Mode", "Turbo"), Refused("Fans.Mode", "99"), Refused("Fans.FailsafeTempC", "1000"),
-                               Refused("Toasts.Value", "1") };
+                               Refused("Toasts.Value", "1"), Refused("Fans.Games", "[\"\"]"),
+                               OperatingSystem.IsWindows() ? Refused("Fans.GameFolders", "[\"Games\"]") : "n/a: full paths are checked on Windows" };
+        // The default settings (game folder C:\Games) must load on Linux too, or every fan setting would reset there.
+        Check("Settings: the default game folder passes the checks on this OS", new FanOptions().Validate() is null, new FanOptions().Validate() ?? "valid");
         Check("--set refuses unknown names, bad values and settings the checks would reset", !refusals.Contains("accepted"),
               string.Join(" | ", refusals));
 
@@ -990,6 +993,47 @@ static class Simulate
         }
         Check("Activity: 120 s of real YouTube (decoder 1 % with 0 % dropouts) stays Video",
               yt.Current == ActivityKind.Video && ytChanges == 0, $"ended {yt.Current}, {ytChanges} changes after the first 10 s");
+
+        // ---- recognised games: on the list, in a Steam library, or in a game folder ----
+        ActivityKind FeedGame(double load, string app, string? path, string[]? folders = null)
+        {
+            var c = new ActivityClassifier { Games = ["robloxplayerbeta.exe"], GameFolders = folders ?? [] };
+            var last = ActivityKind.Unknown;
+            for (int i = 0; i < 20; i++) last = c.Update(new ActivitySample(load, 5, 0, 0, load / 200, false, app, path));
+            return last;
+        }
+        const string robloxPath = @"C:\Users\Yeti\AppData\Local\Roblox\Versions\version-9ac8595712b447a7\RobloxPlayerBeta.exe";
+        const string steamPath = @"C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive\game\bin\win64\cs2.exe";
+        Check("Games: Roblox in a lobby (11% load, listed as robloxplayerbeta.exe) is Gaming",
+              FeedGame(11, "RobloxPlayerBeta", robloxPath) == ActivityKind.Gaming, $"{FeedGame(11, "RobloxPlayerBeta", robloxPath)}");
+        Check("Games: anything from a Steam library is Gaming, even at 12% load",
+              FeedGame(12, "cs2", steamPath) == ActivityKind.Gaming, $"{FeedGame(12, "cs2", steamPath)}");
+        Check("Games: an unlisted program at 11% load stays Desktop",
+              FeedGame(11, "notepad", @"C:\Windows\System32\notepad.exe") == ActivityKind.Desktop, $"{FeedGame(11, "notepad", @"C:\Windows\System32\notepad.exe")}");
+        if (OperatingSystem.IsWindows()) // the foreground path only exists on Windows
+        {
+            var inFolder = FeedGame(15, "Hellraiser", @"C:\Games\CB's Hellraiser - Revival\Binaries\Win64\Hellraiser.exe", [@"C:\Games"]);
+            var nextDoor = FeedGame(15, "tool", @"C:\GamesTools\tool.exe", [@"C:\Games"]);
+            Check("Games: anything run from C:\\Games is Gaming; C:\\GamesTools isn't", inFolder == ActivityKind.Gaming && nextDoor == ActivityKind.Desktop,
+                  $"C:\\Games: {inFolder}, C:\\GamesTools: {nextDoor}");
+        }
+
+        // A recognised game that's light keeps the cooler target (Desktop 40 °C), heavy it uses Gaming's (57 °C).
+        var gameOpts = new FanOptions
+        {
+            Mode = FanMode.Smart, Games = ["RobloxPlayerBeta"],
+            Activities = new Dictionary<ActivityKind, ActivityProfile>(FanOptions.DefaultActivities)
+            {
+                [ActivityKind.Desktop] = new(40, SmartPriority.Balanced, 0),
+                [ActivityKind.Gaming] = new(57, SmartPriority.Balanced, 5),
+            },
+        };
+        var lobby = RunPlant(gameOpts, _ => 56, 180, activity: _ => new ActivitySample(11, 5, 0, 0, 0.14, false, "RobloxPlayerBeta", robloxPath));
+        var match = RunPlant(gameOpts, _ => 200, 180, activity: _ => new ActivitySample(65, 30, 0, 0, 0.5, false, "RobloxPlayerBeta", robloxPath));
+        Check("Games: a light game uses the cooler target (40 °C); a busy one Gaming's (57 °C)",
+              lobby.Statuses[^1].Activity == ActivityKind.Gaming && lobby.Statuses[^1].Text.Contains("→ 40 °C")
+              && match.Statuses[^1].Activity == ActivityKind.Gaming && match.Statuses[^1].Text.Contains("→ 57 °C"),
+              $"lobby: {lobby.Statuses[^1].Text}; match: {match.Statuses[^1].Text}");
 
         // A loading screen in the middle of a game must not drop to Desktop; a real exit does, after 15 s.
         var cls = new ActivityClassifier();
