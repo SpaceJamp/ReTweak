@@ -1066,6 +1066,17 @@ static class Simulate
         }
         Check("Games: a game wobbling around 40 % load keeps one profile", profileFlips == 0, $"{profileFlips} profile switches in 100 s");
 
+        // A game at 99 % with another window in front (Hogwarts Legacy, 2026-10-27) turned into Compute after 15 s.
+        const string hogwartsPath = @"C:\Program Files (x86)\Steam\steamapps\common\Hogwarts Legacy\Phoenix\Binaries\Win64\HogwartsLegacy.exe";
+        var tabbedCls = new ActivityClassifier { Games = [] };
+        for (int s = 0; s < 20; s++) tabbedCls.Update(new ActivitySample(99, 60, 0, 0, 0.88, true, "HogwartsLegacy", hogwartsPath));
+        for (int s = 0; s < 60; s++) tabbedCls.Update(new ActivitySample(99, 60, 0, 0, 0.88, false, "Discord", @"C:\Users\Yeti\AppData\Local\Discord\app\Discord.exe"));
+        var blender = new ActivityClassifier();
+        for (int s = 0; s < 30; s++) blender.Update(new ActivitySample(99, 40, 0, 0, 0.85, false, "blender", @"C:\Program Files\Blender\blender.exe"));
+        Check("Games: a game rendering behind another window stays Gaming (a render is still Compute)",
+              tabbedCls.Current == ActivityKind.Gaming && blender.Current == ActivityKind.Compute,
+              $"game behind Discord for 60 s: {tabbedCls.Current} ({tabbedCls.Reason}); Blender: {blender.Current}");
+
         // Switching to another window from a lobby: Gaming is held for a while, and must stay on the light profile.
         var awayCls = new ActivityClassifier { Games = ["RobloxPlayerBeta"] };
         for (int s = 0; s < 20; s++) awayCls.Update(new ActivitySample(15, 5, 0, 0, 0.15, false, "RobloxPlayerBeta", robloxPath));
