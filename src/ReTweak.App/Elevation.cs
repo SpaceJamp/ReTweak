@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Security.Principal;
 
 namespace ReTweak.App;
 
@@ -10,11 +9,13 @@ public static class Elevation
     /// <summary>Passed to the elevated copy so it waits for this one to exit instead of deferring to it.</summary>
     public const string RestartArg = "--elevated-restart";
 
-    public static bool IsAdmin { get; } = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+    /// <summary>Elevated on Windows, root on Linux.</summary>
+    public static bool IsAdmin { get; } = Environment.IsPrivilegedProcess;
 
-    /// <summary>Starts an elevated copy (UAC prompt). False if the user declined.</summary>
+    /// <summary>Starts an elevated copy (UAC prompt; Windows only). False if the user declined.</summary>
     public static bool StartElevatedCopy()
     {
+        if (!OperatingSystem.IsWindows()) return false;
         try
         {
             Process.Start(new ProcessStartInfo(Environment.ProcessPath!, RestartArg) { UseShellExecute = true, Verb = "runas" });

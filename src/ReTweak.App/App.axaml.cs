@@ -1,6 +1,9 @@
-using Microsoft.UI.Xaml;
-using ReTweak.App.Native;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Markup.Xaml;
 using ReTweak.Core;
+using TrayIcon = ReTweak.App.Native.TrayIcon; // ours (Win32), not Avalonia's
 
 namespace ReTweak.App;
 
@@ -13,10 +16,13 @@ public partial class App : Application
     private static Mutex? _elevatedInstance;
     private const string InstanceName = @"Local\ReTweak.SingleInstance", ElevatedName = @"Local\ReTweak.ElevatedInstance";
 
-    public App() => InitializeComponent();
+    public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
-    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    public override void OnFrameworkInitializationCompleted()
     {
+        base.OnFrameworkInitializationCompleted();
+        if (ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop) return;
+
         var cmdArgs = Environment.GetCommandLineArgs();
         bool first;
         try { _singleInstance = new Mutex(initiallyOwned: true, InstanceName, out first); }
@@ -25,7 +31,7 @@ public partial class App : Application
         if (!first && _singleInstance is not null && cmdArgs.Contains(Elevation.RestartArg))
             first = WaitForPreviousInstance(_singleInstance, TimeSpan.FromSeconds(10));
 
-        if (Elevation.IsAdmin)
+        if (Elevation.IsAdmin && OperatingSystem.IsWindows())
         {
             _elevatedInstance = new Mutex(initiallyOwned: true, ElevatedName, out bool firstElevated);
             // Run as administrator while a normal copy runs: that copy can't read the hotspot or set fans, so take over.
@@ -36,18 +42,17 @@ public partial class App : Application
 
         if (!first)
         {
-            TrayIcon.SignalRunningInstance(); // bring the running copy to the front instead
-            Exit();
+            if (OperatingSystem.IsWindows()) TrayIcon.SignalRunningInstance(); // bring the running copy to the front instead
+            desktop.Shutdown();
             return;
         }
 
         // --minimized: started with Windows; stay in the tray until the user opens the window.
-        bool minimized = cmdArgs.Contains("--minimized", StringComparer.OrdinalIgnoreCase);
+        bool minimized = cmdArgs.Contains("--minimized", StringComparer.OrdinalIgnoreCase) && OperatingSystem.IsWindows();
         var settings = AppSettings.Load();
         Diagnostics.Apply(settings.DiagnosticsLevel); // before anything else, so startup problems are logged
-        Diagnostics.HookCrashes(this);
+        Diagnostics.HookCrashes();
         foreach (var problem in AppSettings.LoadProblems) Diag.Warn(DiagCategory.Settings, problem);
-        Notifications.Register();
         GpuMonitor? monitor = null;
         try
         {
@@ -55,7 +60,7 @@ public partial class App : Application
             Diag.Info(DiagCategory.App, "started", Diagnostics.Describe(monitor, settings));
             _window = new MainWindow(new MainViewModel(monitor, settings));
             // Elevated, ReTweak may hold the fans at a manual speed: if it's killed, the watchdog hands them back.
-            if (Elevation.IsAdmin && monitor.Gpus.Any(g => monitor.FanCount(g.Index) > 0))
+            if (Elevation.IsAdmin && OperatingSystem.IsWindows() && monitor.Gpus.Any(g => monitor.FanCount(g.Index) > 0))
                 Diag.Info(DiagCategory.Fan, FanWatchdog.Start() ? "fan watchdog started" : "fan watchdog couldn't start");
         }
         catch (Exception ex)
@@ -67,20 +72,20 @@ public partial class App : Application
         }
         _window.Closed += (_, _) =>
         {
-            Notifications.Unregister();
             Diag.Info(DiagCategory.App, "exiting");
             Diag.Shutdown();
+            desktop.Shutdown();
         };
         _ = Task.Run(() =>
         {
             Autostart.MigrateIfElevated(); // build-folder task -> installed copy
-            if (!Diag.IsOn(DiagLevel.Info)) return;
+            if (!Diag.IsOn(DiagLevel.Info) || !OperatingSystem.IsWindows()) return;
             // After the migration, so the check sees the task as it now is.
             var findings = Diagnostics.RunSecurityCheck(settings);
             Diag.Write(findings.Any(x => x.Status >= CheckStatus.Warn) ? DiagLevel.Warn : DiagLevel.Info, DiagCategory.App, "security check",
                        findings.Where(x => x.Status != CheckStatus.Pass).Select(x => new { x.Area, x.Title, status = x.Status.ToString(), x.Detail }));
         });
-        if (!minimized) _window.Activate();
+        if (!minimized) _window.Show();
     }
 
     /// <summary>A normal copy is exiting (asked to, or after starting this one); take its place once it has.</summary>

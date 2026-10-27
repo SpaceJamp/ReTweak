@@ -1,0 +1,535 @@
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using ReTweak.Core;
+
+namespace ReTweak.App;
+
+/// <summary>Settings window. ShowDialog returns the saved settings, or null if cancelled.</summary>
+internal sealed class SettingsWindow : Window
+{
+    /// <summary>For the XAML previewer only.</summary>
+    public SettingsWindow() : this(new AppSettings(), null, () => "", null) { }
+
+    /// <param name="saveDiagnostics">Writes the diagnostics zip and returns its path.</param>
+    public SettingsWindow(AppSettings current, string? activeLogPath, Func<string> saveDiagnostics, string? powerLimitInfo)
+    {
+        Title = "ReTweak settings";
+        Width = 640;
+        Height = 760;
+        Icon = new WindowIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "ReTweak.ico"));
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        bool windows = OperatingSystem.IsWindows();
+        var o = current.Alerts;
+        // Avalonia's inputs have no Header: each control's caption, added when it's laid out (see Field).
+        var headers = new Dictionary<Control, string>();
+        T H<T>(T control, string header) where T : Control { headers[control] = header; return control; }
+
+        var startState = Autostart.State;
+        var autostart = new ToggleSwitch
+        {
+            Content = "Start with Windows as administrator (in the tray, no window)",
+            IsChecked = startState != AutostartState.Off,
+        };
+        var autostartNote = Caption(startState switch
+        {
+            AutostartState.Stale => "Registered for a ReTweak in another folder. Save to point it at this one" +
+                                    (Autostart.IsAdmin ? "." : "; Windows asks for permission once."),
+            _ => "Uses a Task Scheduler logon task with highest privileges, so ReTweak starts elevated without a prompt" +
+                 (Autostart.IsAdmin ? "." : ". Turning it on or off asks for administrator permission once."),
+        });
+        var tray = new ToggleSwitch { Content = "Keep monitoring in the tray when the window is closed", IsChecked = current.CloseToTray };
+        var toasts = new ToggleSwitch { Content = "Windows notifications for warnings and critical alerts", IsChecked = current.Toasts };
+        var log = new ToggleSwitch { Content = "Log connector readings to CSV", IsChecked = current.LogConnector };
+        var logFolder = H(new TextBox { Text = current.LogFolder }, "Log folder");
+        // Diagnostic log
+        var diagLevel = H(new ComboBox
+        {
+            MinWidth = 300,
+            ItemsSource = new[]
+            {
+                "Off",
+                "Events: startup, settings, alerts, errors, fan mode changes",
+                "Detailed: + every sensor reading, fan decision, driver-call timing",
+                "Everything: + raw 10 Hz hotspot reads (large files)",
+            },
+            SelectedIndex = current.DiagnosticsLevel switch { DiagLevel.Off => 0, DiagLevel.Info => 1, DiagLevel.Debug => 2, _ => 3 },
+            IsEnabled = !Diagnostics.ForcedByArg,
+        }, "Diagnostic log");
+        var diagNote = Caption((Diagnostics.Problem is { } problem ? problem + " " : "") +
+                               (Diagnostics.ForcedByArg ? "Started with --debug: logging everything for this run. " : "") +
+                               (Diag.CurrentFile is { } f0 ? $"Writing {f0}" : $"Files go to {Diagnostics.Folder} (10 MB each, the newest 100 MB kept)."));
+        var saveDiag = new Button { Content = "Save diagnostics to Desktop" };
+        var openDiag = new HyperlinkButton { Content = "Open log folder", IsVisible = windows };
+        saveDiag.Click += (_, _) =>
+        {
+            try
+            {
+                string zip = saveDiagnostics();
+                if (windows) Diagnostics.Reveal(zip);
+                else diagNote.Text = $"Saved {zip}";
+            }
+            catch (Exception ex) { diagNote.Text = $"Couldn't save diagnostics: {ex.Message}"; }
+        };
+        openDiag.Click += (_, _) =>
+        {
+            try
+            {
+                Directory.CreateDirectory(Diagnostics.Folder);
+                if (windows) TrustedPaths.OpenInExplorer(Diagnostics.Folder); // full path to explorer.exe, no ShellExecute
+            }
+            catch (Exception ex) { diagNote.Text = $"Couldn't open the folder: {ex.Message}"; }
+        };
+        var diagButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { saveDiag, openDiag } };
+
+        // Security check (Windows): runs off the UI thread (signature checks, registry, ACLs), results shown inline.
+        var securityResults = new StackPanel { Spacing = 6 };
+        var runSecurity = new Button { Content = "Run security check" };
+        runSecurity.Click += async (_, _) =>
+        {
+            runSecurity.IsEnabled = false;
+            securityResults.Children.Clear();
+            securityResults.Children.Add(new ProgressBar { IsIndeterminate = true, Width = 120, HorizontalAlignment = HorizontalAlignment.Left });
+            var findings = await Task.Run(() => Diagnostics.RunSecurityCheck(current));
+            securityResults.Children.Clear();
+            int warn = findings.Count(x => x.Status == CheckStatus.Warn), fail = findings.Count(x => x.Status == CheckStatus.Fail);
+            securityResults.Children.Add(InfoBox(fail > 0 ? Palette.Critical : warn > 0 ? Palette.Warn : Palette.Ok,
+                fail > 0 ? $"{fail} problem(s) found" : warn > 0 ? $"{warn} thing(s) to look at" : "All clear",
+                $"{findings.Count(x => x.Status == CheckStatus.Pass)} passed, {findings.Count(x => x.Status == CheckStatus.Info)} for information.").Box);
+            foreach (var x in findings.OrderByDescending(x => x.Status))
+            {
+                var item = new StackPanel { Spacing = 2 };
+                item.Children.Add(new TextBlock
+                {
+                    Text = $"{(x.Status switch { CheckStatus.Fail => "✖", CheckStatus.Warn => "⚠", CheckStatus.Info => "ℹ", _ => "✔" })}  {x.Area} · {x.Title}",
+                    FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap,
+                    Foreground = x.Status switch { CheckStatus.Fail => Palette.Critical, CheckStatus.Warn => Palette.Warn, CheckStatus.Pass => Palette.Ok, _ => Palette.Muted },
+                });
+                if (x.Detail.Length > 0) item.Children.Add(Caption(x.Detail));
+                if (x.Advice.Length > 0) item.Children.Add(Caption("→ " + x.Advice));
+                securityResults.Children.Add(item);
+            }
+            runSecurity.IsEnabled = true;
+        };
+
+        var logNote = Caption(activeLogPath is null ? "Not logging right now." : $"Logging to {activeLogPath}");
+
+        NumericUpDown Num(string header, double value, double step = 0.1) =>
+            H(new NumericUpDown { Value = (decimal)value, Increment = (decimal)step, MinWidth = 150 }, header);
+        static double V(NumericUpDown n) => n.Value is decimal d ? (double)d : double.NaN;
+        static bool On(ToggleSwitch t) => t.IsChecked == true;
+
+        var pinWarn = Num("Pin current warning (A)", o.PinWarnAmps);
+        var pinCrit = Num("Pin current critical (A)", o.PinCriticalAmps);
+        var lowWarn = Num("Low voltage warning (V)", o.WarnLowVolts, 0.01);
+        var lowCrit = Num("Low voltage critical (V)", o.CriticalLowVolts, 0.01);
+        var highWarn = Num("High voltage warning (V)", o.WarnHighVolts, 0.01);
+        var spreadWarn = Num("Pin voltage spread warning (mV)", o.WarnSpreadVolts * 1000, 5);
+        var spreadCrit = Num("Pin voltage spread critical (mV)", o.CriticalSpreadVolts * 1000, 5);
+        var imbWarn = Num("Current imbalance warning (×)", o.WarnImbalance, 0.01);
+        var imbCrit = Num("Current imbalance critical (×)", o.CriticalImbalance, 0.01);
+        var coreWarn = Num("GPU core temperature warning (°C)", o.WarnCoreTempC, 1);
+        var coreCrit = Num("GPU core temperature critical (°C)", o.CriticalCoreTempC, 1);
+        var memWarn = Num("Memory temperature warning (°C)", o.WarnMemoryTempC, 1);
+        var memCrit = Num("Memory temperature critical (°C)", o.CriticalMemoryTempC, 1);
+        var hotWarn = Num("Hotspot temperature warning (°C)", o.WarnHotspotTempC, 1);
+        var hotCrit = Num("Hotspot temperature critical (°C)", o.CriticalHotspotTempC, 1);
+        var dieWarn = Num("Die spread warning (°C above the coolest sensor)", o.WarnDieSpreadC, 1);
+        var dieCrit = Num("Die spread critical (°C)", o.CriticalDieSpreadC, 1);
+
+        Control Field(Control c) => headers.TryGetValue(c, out var h)
+            ? new StackPanel { Spacing = 4, Children = { new TextBlock { Text = h, FontSize = 12 }, c } }
+            : c;
+        Grid Pairs(params (Control, Control?)[] rows)
+        {
+            var g = new Grid { ColumnSpacing = 12, RowSpacing = 8, ColumnDefinitions = new ColumnDefinitions("*,*") };
+            for (int r = 0; r < rows.Length; r++)
+            {
+                g.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+                var a = Field(rows[r].Item1);
+                Grid.SetRow(a, r);
+                g.Children.Add(a);
+                if (rows[r].Item2 is { } b0)
+                {
+                    var b = Field(b0);
+                    Grid.SetRow(b, r);
+                    Grid.SetColumn(b, 1);
+                    g.Children.Add(b);
+                }
+            }
+            return g;
+        }
+
+        var grid = Pairs((pinWarn, pinCrit), (lowWarn, lowCrit), (highWarn, null), (spreadWarn, spreadCrit), (imbWarn, imbCrit),
+                         (coreWarn, coreCrit), (memWarn, memCrit), (hotWarn, hotCrit), (dieWarn, dieCrit));
+
+        var reset = new HyperlinkButton { Content = "Reset thresholds to defaults" };
+        reset.Click += (_, _) =>
+        {
+            var d = new AlertOptions();
+            pinWarn.Value = (decimal)d.PinWarnAmps; pinCrit.Value = (decimal)d.PinCriticalAmps;
+            lowWarn.Value = (decimal)d.WarnLowVolts; lowCrit.Value = (decimal)d.CriticalLowVolts; highWarn.Value = (decimal)d.WarnHighVolts;
+            spreadWarn.Value = (decimal)(d.WarnSpreadVolts * 1000); spreadCrit.Value = (decimal)(d.CriticalSpreadVolts * 1000);
+            imbWarn.Value = (decimal)d.WarnImbalance; imbCrit.Value = (decimal)d.CriticalImbalance;
+            coreWarn.Value = (decimal)d.WarnCoreTempC; coreCrit.Value = (decimal)d.CriticalCoreTempC;
+            memWarn.Value = (decimal)d.WarnMemoryTempC; memCrit.Value = (decimal)d.CriticalMemoryTempC;
+            hotWarn.Value = (decimal)d.WarnHotspotTempC; hotCrit.Value = (decimal)d.CriticalHotspotTempC;
+            dieWarn.Value = (decimal)d.WarnDieSpreadC; dieCrit.Value = (decimal)d.CriticalDieSpreadC;
+        };
+
+        // Fan control
+        var f = current.Fans;
+        var fanMode = H(new ComboBox
+        {
+            MinWidth = 220, SelectedIndex = Math.Max(0, Array.IndexOf(MainViewModel.FanModeOrder, f.Mode)),
+            ItemsSource = new[] { "Auto (ReTweak holds a target)", "Driver (card's curve + safety net)", "Fixed speed", "Curve" },
+        }, "Fan mode");
+        var smartHot = Num("Auto: hold the hotspot at (°C)", f.SmartTargetHotspotC, 1);
+        var smartCore = Num("Auto: without a hotspot, hold the core at (°C)", f.SmartTargetCoreC, 1);
+        var smartInput = H(new ComboBox
+        {
+            MinWidth = 220, SelectedIndex = (int)f.SmartInput,
+            ItemsSource = new[] { "Hotspot (fastest)", "Average of core and hotspot (steadier)" },
+        }, "Auto: hold the target on");
+        ToolTip.SetTip(smartInput, "The average moves less with every load change. It runs below the hotspot (about 2 °C at idle, " +
+                                   "about 5 °C in games on an RTX 5080), so pick targets for it. Failsafes, the ceiling and the memory " +
+                                   "and VRM limits always watch each sensor on its own.");
+        var smartPriority = H(new ComboBox
+        {
+            MinWidth = 220, SelectedIndex = (int)f.SmartPriority,
+            ItemsSource = new[] { "Quiet (slow, rare changes)", "Balanced", "Tight (holds within ~1 °C)" },
+        }, "Auto: favour");
+        var smartIdle = new ToggleSwitch { Content = "Auto: 0 RPM at light load (idle, desktop, video)", IsChecked = f.SmartIdleStop };
+        var powerLimit = Num("Power limit (% of the card's default)", current.PowerLimitPercent, 5);
+        powerLimit.IsEnabled = powerLimitInfo is not null;
+        ToolTip.SetTip(powerLimit, "Less power means less heat for the fans to move, for a few % of performance (often less with DLSS). " +
+                                   "100 % is the card's default. The driver resets it at reboot; ReTweak sets it again when it starts.");
+        var smartIdleBelow = Num("Auto: 0 RPM below (°C hotspot; fans return 5 °C above)", f.SmartIdleStopBelowC, 1);
+        var ceiling = Num("Auto: keep the hotspot under (°C, 0 = no ceiling)", f.CeilingC, 1);
+        var adapt = new ToggleSwitch { Content = "Auto: adapt to what you're doing (idle, video, gaming, rendering)", IsChecked = f.AdaptToActivity };
+        var foreground = new ToggleSwitch
+        {
+            Content = "Auto: look at the foreground app (fullscreen, program name; stays on this PC)", IsChecked = f.UseForegroundApp,
+        };
+        // One per line. A listed program, or anything run from a game folder or a Steam library, counts as Gaming when in front.
+        static string Lines(IEnumerable<string> items) => string.Join(Environment.NewLine, items);
+        static string[] FromLines(string? text) => (text ?? "").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var games = H(new TextBox { Text = Lines(f.Games), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 64 },
+                      "Auto: games (program names, one per line; Steam games count without being listed)");
+        var gameFolders = H(new TextBox { Text = Lines(f.GameFolders), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 48 },
+                            "Auto: game folders (anything run from these counts as a game, one per line)");
+        var addGameFolder = new Button { Content = "Add folder…" };
+        AutomationProperties.SetName(addGameFolder, "Add a game folder");
+        addGameFolder.Click += async (_, _) =>
+        {
+            var picked = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Choose a folder your games run from" });
+            if (picked.Count == 0 || picked[0].TryGetLocalPath() is not { } folder) return;
+            var folders = FromLines(gameFolders.Text).ToList();
+            if (!folders.Contains(folder, StringComparer.OrdinalIgnoreCase)) folders.Add(folder);
+            gameFolders.Text = Lines(folders);
+        };
+        var kinds = new[] { ActivityKind.Idle, ActivityKind.Desktop, ActivityKind.Video, ActivityKind.Gaming, ActivityKind.Compute };
+        var styles = new[] { "Quiet", "Balanced", "Tight" };
+        var actTargets = new Dictionary<ActivityKind, NumericUpDown>();
+        var actStyles = new Dictionary<ActivityKind, ComboBox>();
+        void FillActivities(IReadOnlyDictionary<ActivityKind, ActivityProfile> profiles)
+        {
+            foreach (var k in kinds)
+            {
+                var prof = profiles.TryGetValue(k, out var v) ? v : FanOptions.DefaultActivities[k];
+                actTargets[k].Value = (decimal)prof.TargetHotspotC;
+                actStyles[k].SelectedIndex = (int)prof.Priority;
+            }
+        }
+        foreach (var k in kinds)
+        {
+            actTargets[k] = Num($"{k}: hotspot target (°C)", 0, 1);
+            actStyles[k] = H(new ComboBox { ItemsSource = styles, MinWidth = 150 }, $"{k}: style");
+        }
+        FillActivities(f.Activities);
+        var activityGrid = Pairs(kinds.Select(k => ((Control)actTargets[k], (Control?)actStyles[k])).ToArray());
+        var fanSource = H(new ComboBox
+        {
+            MinWidth = 220, SelectedIndex = (int)f.Source,
+            ItemsSource = new[] { "Core temperature", "Hotspot (needs PawnIO; else core)", "Memory temperature", "Hottest of the three" },
+        }, "Curve follows");
+        var fanFixed = Num("Fixed fan speed (%)", f.FixedPercent, 1);
+        var fanHyst = Num("Curve hysteresis (°C)", f.HysteresisC, 0.5);
+        var rampUp = Num("Speed up at most (%/s, 0 = instant)", f.RampUpPerSecond, 1);
+        var rampDown = Num("Slow down at most (%/s, 0 = instant)", f.RampDownPerSecond, 1);
+        var smoothing = Num("Average temperature over (s)", f.SmoothingSeconds, 0.5);
+        var zeroRpm = new ToggleSwitch { Content = "Curve: let the driver stop the fans (0 RPM) when cool", IsChecked = f.ZeroRpm };
+        var zeroBelow = Num("Zero RPM below (°C)", f.ZeroRpmBelowC, 1);
+        var failCore = Num("Full speed at core (°C)", f.FailsafeTempC, 1);
+        var failHot = Num("Full speed at hotspot (°C)", f.FailsafeHotspotC, 1);
+        var failMem = Num("Full speed at memory (°C)", f.FailsafeMemoryC, 1);
+        var assist = new ToggleSwitch { Content = "Auto: step in when the driver's curve isn't enough", IsChecked = f.AutoAssist };
+        var assistHot = Num("Step in at hotspot (°C)", f.AssistHotspotC, 1);
+        var assistMem = Num("Step in at memory (°C)", f.AssistMemoryC, 1);
+        var assistGap = Num("Step in at hotspot above core (°C)", f.AssistGapC, 1);
+        var assistBoost = Num("Boost over the driver's speed (%)", f.AssistBoostPercent, 1);
+        var assistHold = Num("Hand back after cool for (s)", f.AssistHoldSeconds, 1);
+        var assistMargin = Num("Cool means below by (°C)", f.AssistReleaseMarginC, 1);
+
+        const int CurvePoints = 5;
+        var curveTemps = new NumericUpDown[CurvePoints];
+        var curvePcts = new NumericUpDown[CurvePoints];
+        for (int i = 0; i < CurvePoints; i++)
+        {
+            curveTemps[i] = Num($"Point {i + 1} · °C", 0, 1);
+            curvePcts[i] = Num($"Point {i + 1} · fan %", 0, 1);
+        }
+        var curveGrid = Pairs(Enumerable.Range(0, CurvePoints).Select(i => ((Control)curveTemps[i], (Control?)curvePcts[i])).ToArray());
+        void FillCurve(IReadOnlyList<FanPoint> pts)
+        {
+            for (int i = 0; i < CurvePoints; i++)
+            {
+                var p = pts[Math.Min(i, pts.Count - 1)]; // shorter saved curves: repeat the last point (rejected on save)
+                curveTemps[i].Value = (decimal)p.TempC;
+                curvePcts[i].Value = p.Percent;
+            }
+        }
+        FillCurve(f.Curve.Count == CurvePoints ? f.Curve : new FanOptions().Curve);
+
+        var presetRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        presetRow.Children.Add(new TextBlock { Text = "Load preset:", VerticalAlignment = VerticalAlignment.Center });
+        foreach (var (name, pts) in FanOptions.Presets)
+        {
+            var b = new HyperlinkButton { Content = name };
+            b.Click += (_, _) => FillCurve(pts);
+            presetRow.Children.Add(b);
+        }
+
+        var fanNote = Caption("Fixed, Curve and the Auto safety net write to the card and need ReTweak to run as administrator" +
+                              (windows ? "" : " (root on Linux)") + ". " +
+                              "Switching to Auto without the safety net, closing ReTweak or losing the temperature reading hands the fans " +
+                              "back to the driver. Close GPU Tweak III and other fan tools first, or they'll fight over the fans.");
+        var assistNote = Caption("The driver's own curve only sees the core. The safety net watches the hotspot and memory too, and " +
+                                 "a hotspot far above the core, a sign of poor cooler contact. Thresholds are starting points, not load-tested.");
+        var fanReset = new HyperlinkButton { Content = "Reset fan settings to defaults" };
+        fanReset.Click += (_, _) =>
+        {
+            var d = new FanOptions();
+            fanSource.SelectedIndex = (int)d.Source;
+            smartHot.Value = (decimal)d.SmartTargetHotspotC; smartCore.Value = (decimal)d.SmartTargetCoreC;
+            smartPriority.SelectedIndex = (int)d.SmartPriority; smartIdle.IsChecked = d.SmartIdleStop; smartIdleBelow.Value = (decimal)d.SmartIdleStopBelowC;
+            smartInput.SelectedIndex = (int)d.SmartInput;
+            ceiling.Value = (decimal)d.CeilingC; adapt.IsChecked = d.AdaptToActivity; foreground.IsChecked = d.UseForegroundApp;
+            games.Text = Lines(d.Games); gameFolders.Text = Lines(d.GameFolders);
+            FillActivities(d.Activities);
+            fanFixed.Value = d.FixedPercent; fanHyst.Value = (decimal)d.HysteresisC;
+            rampUp.Value = (decimal)d.RampUpPerSecond; rampDown.Value = (decimal)d.RampDownPerSecond; smoothing.Value = (decimal)d.SmoothingSeconds;
+            zeroRpm.IsChecked = d.ZeroRpm; zeroBelow.Value = (decimal)d.ZeroRpmBelowC;
+            failCore.Value = (decimal)d.FailsafeTempC; failHot.Value = (decimal)d.FailsafeHotspotC; failMem.Value = (decimal)d.FailsafeMemoryC;
+            assist.IsChecked = d.AutoAssist; assistHot.Value = (decimal)d.AssistHotspotC; assistMem.Value = (decimal)d.AssistMemoryC; assistGap.Value = (decimal)d.AssistGapC;
+            assistBoost.Value = d.AssistBoostPercent; assistHold.Value = (decimal)d.AssistHoldSeconds; assistMargin.Value = (decimal)d.AssistReleaseMarginC;
+            FillCurve(d.Curve);
+        };
+
+        var error = InfoBox(Palette.Critical, "Can't save", "");
+        error.Box.IsVisible = false;
+
+        static TextBlock Section(string text) => new() { Text = text, FontSize = 14, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 0) };
+        // Folded unless their mode is in use: settings you don't see were blocking saves you did make (log, 2026-10-21).
+        Expander Fold(string header, bool open, params Control[] items)
+        {
+            var body = new StackPanel { Spacing = 8 };
+            foreach (var i in items) body.Children.Add(Field(i));
+            return new Expander { Header = header, IsExpanded = open, Content = body, HorizontalAlignment = HorizontalAlignment.Stretch,
+                                  HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        }
+        var curveFold = Fold("Curve", f.Mode == FanMode.Curve,
+                             presetRow, curveGrid, Pairs((fanHyst, smoothing), (rampUp, rampDown)), zeroRpm, zeroBelow);
+        var assistFold = Fold("Auto safety net (Driver mode)", f.Mode == FanMode.Driver,
+                              assistNote, assist, Pairs((assistHot, assistMem), (assistGap, assistBoost), (assistHold, assistMargin)));
+        var panel = new StackPanel { Spacing = 8, Margin = new Thickness(20, 12, 24, 12) };
+        // Windows only: Start with Windows (Task Scheduler), notifications (tray), the security check (registry, ACLs).
+        var items = new List<Control> { error.Box, Section("General") };
+        if (windows) items.AddRange([autostart, autostartNote, tray, toasts]);
+        items.AddRange([
+            Section("Logging"), log, logFolder, logNote,
+            Section("Diagnostics"), diagLevel, diagNote, diagButtons,
+            Section("About"), Caption($"ReTweak {BuildInfo.Display}"),
+        ]);
+        if (windows)
+            items.AddRange([Section("Security"), Caption("Checks ReTweak's files, autostart, the PawnIO driver, data folders, known UAC-bypass entries, " +
+                                                         "risky drivers and Windows protections. Read-only."), runSecurity, securityResults]);
+        items.AddRange([
+            Section("Alert thresholds"), grid, reset,
+            Section("Power"), powerLimit, Caption(powerLimitInfo ?? "This card doesn't report its power limits."),
+            Section("Fan control"), fanNote, Pairs((fanMode, fanSource)), fanFixed,
+            Section("Auto"), ceiling, adapt, foreground, games, gameFolders, addGameFolder, activityGrid,
+            Caption("When Auto can't tell what you're doing (no load readings), it uses these:"),
+            Pairs((smartHot, smartCore), (smartPriority, smartInput)), smartIdle, smartIdleBelow,
+            curveFold,
+            Section("Failsafes (all modes that write)"), Pairs((failCore, failHot), (failMem, null)),
+            assistFold,
+            fanReset,
+        ]);
+        foreach (var e in items) panel.Children.Add(Field(e));
+
+        var save = new Button { Content = "Save", Classes = { "accent" }, IsDefault = true, MinWidth = 90 };
+        var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 90 };
+        cancel.Click += (_, _) => Close(null);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right,
+                                       Margin = new Thickness(20, 12), Children = { save, cancel } };
+        DockPanel.SetDock(buttons, Dock.Bottom);
+        Content = new DockPanel { Children = { buttons, new ScrollViewer { Content = panel } } };
+
+        save.Click += async (_, _) =>
+        {
+            string? problem = null;
+            var boxes = new[] { pinWarn, pinCrit, lowWarn, lowCrit, highWarn, spreadWarn, spreadCrit, imbWarn, imbCrit, coreWarn, coreCrit, memWarn, memCrit, hotWarn, hotCrit, dieWarn, dieCrit };
+            if (boxes.Any(b => double.IsNaN(V(b)))) problem = "Every threshold needs a number.";
+
+            var alerts = current.Alerts with
+            {
+                PinWarnAmps = V(pinWarn),
+                PinCriticalAmps = V(pinCrit),
+                WarnLowVolts = V(lowWarn),
+                CriticalLowVolts = V(lowCrit),
+                WarnHighVolts = V(highWarn),
+                WarnSpreadVolts = V(spreadWarn) / 1000,
+                CriticalSpreadVolts = V(spreadCrit) / 1000,
+                WarnImbalance = V(imbWarn),
+                CriticalImbalance = V(imbCrit),
+                WarnCoreTempC = V(coreWarn),
+                CriticalCoreTempC = V(coreCrit),
+                WarnMemoryTempC = V(memWarn),
+                CriticalMemoryTempC = V(memCrit),
+                WarnHotspotTempC = V(hotWarn),
+                CriticalHotspotTempC = V(hotCrit),
+                WarnDieSpreadC = V(dieWarn),
+                CriticalDieSpreadC = V(dieCrit),
+            };
+            problem ??= AppSettings.Validate(alerts);
+            if (!(V(powerLimit) >= AppSettings.PowerLimitMinPercent && V(powerLimit) <= AppSettings.PowerLimitMaxPercent))
+                problem ??= $"Power limit must be {AppSettings.PowerLimitMinPercent}-{AppSettings.PowerLimitMaxPercent} % (the driver's own range applies on top).";
+
+            var fanBoxes = curveTemps.Concat(curvePcts).Concat(new[]
+            {
+                fanFixed, fanHyst, rampUp, rampDown, smoothing, zeroBelow, failCore, failHot, failMem, smartHot, smartCore, ceiling, smartIdleBelow,
+                assistHot, assistMem, assistGap, assistBoost, assistHold, assistMargin,
+            }).Concat(actTargets.Values);
+            if (problem is null && fanBoxes.Any(b => double.IsNaN(V(b)))) problem = "Every fan setting needs a number.";
+            var fans = current.Fans with
+            {
+                Mode = MainViewModel.FanModeOrder[Math.Max(0, fanMode.SelectedIndex)],
+                SmartTargetHotspotC = V(smartHot),
+                SmartTargetCoreC = V(smartCore),
+                SmartPriority = (SmartPriority)Math.Max(0, smartPriority.SelectedIndex),
+                SmartInput = (SmartInput)Math.Max(0, smartInput.SelectedIndex),
+                SmartIdleStop = On(smartIdle),
+                SmartIdleStopBelowC = V(smartIdleBelow),
+                CeilingC = V(ceiling),
+                AdaptToActivity = On(adapt),
+                UseForegroundApp = On(foreground),
+                Games = FromLines(games.Text),
+                GameFolders = FromLines(gameFolders.Text),
+                Activities = kinds.ToDictionary(k => k, k =>
+                {
+                    var old = current.Fans.Activities.TryGetValue(k, out var v) ? v : FanOptions.DefaultActivities[k];
+                    return old with { TargetHotspotC = V(actTargets[k]), Priority = (SmartPriority)Math.Max(0, actStyles[k].SelectedIndex) };
+                }),
+                Source = (FanSource)Math.Max(0, fanSource.SelectedIndex),
+                FixedPercent = (int)Math.Round(V(fanFixed)),
+                Curve = Enumerable.Range(0, CurvePoints).Select(i => new FanPoint(V(curveTemps[i]), (int)Math.Round(V(curvePcts[i])))).ToList(),
+                HysteresisC = V(fanHyst),
+                RampUpPerSecond = V(rampUp),
+                RampDownPerSecond = V(rampDown),
+                SmoothingSeconds = V(smoothing),
+                ZeroRpm = On(zeroRpm),
+                ZeroRpmBelowC = V(zeroBelow),
+                FailsafeTempC = V(failCore),
+                FailsafeHotspotC = V(failHot),
+                FailsafeMemoryC = V(failMem),
+                AutoAssist = On(assist),
+                AssistHotspotC = V(assistHot),
+                AssistMemoryC = V(assistMem),
+                AssistGapC = V(assistGap),
+                AssistBoostPercent = (int)Math.Round(V(assistBoost)),
+                AssistHoldSeconds = V(assistHold),
+                AssistReleaseMarginC = V(assistMargin),
+            };
+            problem ??= fans.Validate();
+            if (problem is null && On(log) && string.IsNullOrWhiteSpace(logFolder.Text)) problem = "Choose a log folder or turn logging off.";
+
+            var updated = current with
+            {
+                Alerts = alerts,
+                Fans = fans,
+                CloseToTray = On(tray),
+                Toasts = On(toasts),
+                LogConnector = On(log),
+                LogFolder = (logFolder.Text ?? "").Trim(),
+                PowerLimitPercent = double.IsNaN(V(powerLimit)) ? 100 : (int)Math.Round(V(powerLimit)),
+                DiagnosticsLevel = Diagnostics.ForcedByArg ? current.DiagnosticsLevel
+                    : diagLevel.SelectedIndex switch { 1 => DiagLevel.Info, 2 => DiagLevel.Debug, 3 => DiagLevel.Trace, _ => DiagLevel.Off },
+            };
+
+            bool wantStart = On(autostart);
+            if (problem is null && windows && (wantStart != (startState != AutostartState.Off) || (wantStart && startState != AutostartState.On)))
+            {
+                // Registering the task can show a UAC prompt: wait for it off the UI thread.
+                save.IsEnabled = false;
+                try
+                {
+                    string? why = await Task.Run(() => Autostart.Set(wantStart, elevate: true));
+                    if (why is not null) problem = $"Start with Windows wasn't {(wantStart ? "set up" : "turned off")}: {why}";
+                    else startState = wantStart ? AutostartState.On : AutostartState.Off;
+                }
+                catch (Exception ex) { problem = $"Start with Windows wasn't changed: {ex.Message}"; }
+                finally { save.IsEnabled = true; }
+            }
+
+            if (problem is null)
+            {
+                try { updated.Save(); }
+                catch (Exception ex) { problem = $"Couldn't save settings: {ex.Message}"; }
+            }
+            if (problem is not null)
+            {
+                Diag.Warn(DiagCategory.Settings, "settings not saved", new { problem });
+                error.Message.Text = problem;
+                error.Box.IsVisible = true;
+                curveFold.IsExpanded = assistFold.IsExpanded = true; // the box at fault may be folded away
+                // It sits at the top of a long, scrolled window: Save was pressed 20+ times with it out of sight (log, 2026-10-21).
+                error.Box.BringIntoView();
+                return; // stay open so the user can fix it
+            }
+            Close(updated);
+        };
+    }
+
+    private static TextBlock Caption(string text) =>
+        new() { Text = text, FontSize = 12, Foreground = Palette.Secondary, TextWrapping = TextWrapping.Wrap };
+
+    /// <summary>Stands in for WinUI's InfoBar: a card with a coloured edge, a title and a message.</summary>
+    private static (Border Box, TextBlock Message) InfoBox(IBrush edge, string title, string message)
+    {
+        var text = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap };
+        var box = new Border
+        {
+            Classes = { "infobar" }, BorderBrush = edge,
+            Child = new StackPanel { Spacing = 2, Children = { new TextBlock { Text = title, FontWeight = FontWeight.SemiBold }, text } },
+        };
+        return (box, text);
+    }
+
+    /// <summary>A small message window with OK.</summary>
+    public static Task Message(Window owner, string title, string text)
+    {
+        var ok = new Button { Content = "OK", IsDefault = true, IsCancel = true, MinWidth = 90, HorizontalAlignment = HorizontalAlignment.Right };
+        var w = new Window
+        {
+            Title = title, Width = 420, SizeToContent = SizeToContent.Height, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new StackPanel { Margin = new Thickness(20), Spacing = 16, Children = { new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, ok } },
+        };
+        ok.Click += (_, _) => w.Close();
+        return w.ShowDialog(owner);
+    }
+}

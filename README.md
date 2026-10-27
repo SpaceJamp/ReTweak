@@ -33,7 +33,7 @@ going wrong.
   memory failsafe in every mode that writes. The Auto safety net leaves the driver in charge and only steps in
   when the hotspot or memory gets too hot, or the hotspot runs far ahead of the core (poor cooler contact)
 - Detailed **diagnostic log** and a one-click diagnostics bundle (see [below](#diagnostic-log))
-- Native Windows notifications for alerts
+- Windows notifications for alerts (from the tray icon)
 - Runs in the notification area: closing the window keeps monitoring; the tray icon shows the worst active alert
 - Optional start with Windows as administrator (`--minimized`, tray only; see below), CSV logging and adjustable thresholds in Settings
   (stored in `%LocalAppData%\ReTweak\settings.json`)
@@ -72,8 +72,12 @@ How the register was found: [docs/power-detector.md](docs/power-detector.md#hots
 
 The CLI runs on Linux (`dotnet publish src/ReTweak.Cli -c Release -r linux-x64 --self-contained`), through NVML:
 monitoring, `--fans`, `--fan`, and `--run`, which runs the app's control loop headless with your saved settings
-(fans, power limit, emergency cut, alerts). Writing needs root. Not on Linux yet: the app window and the RTX 30/40
-hotspot.
+(fans, power limit, emergency cut, alerts). Writing needs root. Not on Linux yet: the RTX 30/40 hotspot.
+
+The app window (Avalonia) builds for Linux too: `dotnet publish src/ReTweak.App -c Release -r linux-x64 --self-contained`.
+Run as your user it monitors; fan and power changes need root, so leave those to the `--run` service. It needs a desktop
+session's X11 libraries (libICE, libSM, libX11; every desktop Arch or Fedora install has them). No tray icon,
+notifications or Start with Windows on Linux.
 
 - **Connector pins (ASUS Power Detector+):** read as root through the nvidia driver's I2C bus. Load i2c-dev once and at
   every boot: `sudo modprobe i2c-dev` and `echo i2c-dev | sudo tee /etc/modules-load.d/i2c-dev.conf`. The snapshot
@@ -150,7 +154,7 @@ diagnostic log records `<version>+<commits>.<hash>` (`.dirty` when modified), an
 | Path | What |
 |---|---|
 | `src/ReTweak.Core` | NVML/NVAPI interop, ASUS sensor, background sampler, alert engine, CSV logger |
-| `src/ReTweak.App` | WinUI 3 dashboard (Windows App SDK, unpackaged) |
+| `src/ReTweak.App` | Avalonia dashboard (Windows and Linux; tray and notifications on Windows) |
 | `src/ReTweak.Cli` | Console readout, live alerts, benchmark, simulations, log replay |
 | `tools/analyze_load.py` | Analyze a logged load test |
 | `research/` | Reverse-engineering scripts used to recover the sensor protocol |
@@ -170,7 +174,7 @@ ReTweak runs in the tray brings its window up). If Start with Windows is on, the
 itself. Run it again to update. Settings and learned data stay in `%LocalAppData%\ReTweak`.
 
 To uninstall, run it with `-Uninstall`: it closes ReTweak (the fans go back to the driver) and removes the Program Files
-folder, the Start menu entry, the Start with Windows task and the notification registration. Your settings, learned data
+folder, the Start menu entry, the Start with Windows task and the notification registration older builds made. Your settings, learned data
 and diagnostic logs stay, and it says where.
 
 ## Build and run

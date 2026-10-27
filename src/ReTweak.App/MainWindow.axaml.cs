@@ -1,20 +1,20 @@
-using Microsoft.UI.Windowing;
-using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Hosting;
-using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
-using Microsoft.UI.Xaml.Shapes;
-using ReTweak.App.Native;
+using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Animation.Easings;
+using Avalonia.Collections;
+using Avalonia.Controls;
+using Avalonia.Controls.Shapes;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media;
 using ReTweak.Core;
-using Windows.Foundation;
-using Windows.Graphics;
+using TrayIcon = ReTweak.App.Native.TrayIcon; // ours (Win32), not Avalonia's
 
 namespace ReTweak.App;
 
 public sealed partial class MainWindow : Window
 {
-    private readonly TrayIcon _tray = new();
+    private readonly TrayIcon? _tray; // Windows only
     private bool _exiting, _toldAboutTray;
     private AlertSeverity _traySeverity = (AlertSeverity)(-1);
     private string _trayText = "";
@@ -22,85 +22,64 @@ public sealed partial class MainWindow : Window
 
     public MainViewModel ViewModel { get; }
 
+    /// <summary>For the XAML previewer only.</summary>
+    public MainWindow() : this(null!) { }
+
     public MainWindow(MainViewModel viewModel)
     {
         ViewModel = viewModel;
+        DataContext = viewModel;
         InitializeComponent();
-
-        ExtendsContentIntoTitleBar = true;
-        SetTitleBar(TitleBar);
-        AppWindow.SetIcon(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "ReTweak.ico")); // title bar, taskbar, Alt+Tab
-        // Resize takes physical pixels; scale so the layout gets the same room at 125-200% display scaling.
-        double scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
-        // shortcut: picked once at startup; a window dragged to a monitor with another scale keeps this one (slightly soft there).
-        // The sizes are whatever make-icons.ps1 drew (Assets/title-<px>.png), so the list lives in one place.
-        var titleSizes = Directory.GetFiles(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets"), "title-*.png")
-            .Select(f => int.TryParse(System.IO.Path.GetFileNameWithoutExtension(f).AsSpan("title-".Length), out int px) ? px : 0)
-            .Where(px => px > 0).ToArray();
-        if (titleSizes.Length > 0)
-        {
-            int titlePx = titleSizes.MinBy(px => Math.Abs(px - 18 * scale));
-            TitleIcon.Source = new BitmapImage(new Uri($"ms-appx:///Assets/title-{titlePx}.png"));
-            TitleIcon.Width = TitleIcon.Height = titlePx / scale;
-        }
+        Title = $"ReTweak {VersionText}" + (viewModel is null ? "" : $" · {viewModel.GpuName}");
+        Icon = new WindowIcon(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "ReTweak.ico"));
         // Never larger than the screen's usable area (a laptop at 125 % has less than 900 px of height).
-        var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
-        AppWindow.Resize(new SizeInt32(Math.Min((int)(1180 * scale), work.Width), Math.Min((int)(900 * scale), work.Height)));
-        // Narrower than this, the five tile columns cut values like "15001 MHz" off.
-        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        if (Screens.ScreenFromWindow(this) is { } screen)
         {
-            presenter.PreferredMinimumWidth = Math.Min((int)(960 * scale), work.Width);
-            presenter.PreferredMinimumHeight = Math.Min((int)(560 * scale), work.Height);
+            var work = screen.WorkingArea.Size.ToSize(screen.Scaling);
+            (Width, Height) = (Math.Min(Width, work.Width), Math.Min(Height, work.Height));
+            (MinWidth, MinHeight) = (Math.Min(MinWidth, work.Width), Math.Min(MinHeight, work.Height));
         }
+        if (viewModel is null) return;
 
         ViewModel.HistoryChanged += RedrawCharts;
         ViewModel.FanChanged += DrawFanCurve;
         ViewModel.AlertRaised += Notifications.Show;
-        ViewModel.StatusChanged += UpdateTray;
-        UpdateTray();
+        FanChart.SizeChanged += (_, _) => DrawFanCurve();
+        PowerChart.SizeChanged += (_, _) => RedrawCharts();
+        VoltChart.SizeChanged += (_, _) => RedrawCharts();
 
-        _tray.OpenRequested += ShowFromTray;
-        _tray.ExitRequested += ExitApp;
-        AppWindow.Closing += OnClosing;
+        if (OperatingSystem.IsWindows())
+        {
+            _tray = new TrayIcon();
+            Notifications.Tray = _tray;
+            ViewModel.StatusChanged += UpdateTray;
+            UpdateTray();
+            _tray.OpenRequested += ShowFromTray;
+            _tray.ExitRequested += ExitApp;
+            Closing += OnClosing;
+        }
         Closed += (_, _) =>
         {
+            Notifications.Tray = null;
             ViewModel.Dispose();
-            _tray.Dispose();
+            _tray?.Dispose();
         };
     }
 
-    public static Visibility Not(bool value) => value ? Visibility.Collapsed : Visibility.Visible;
-    /// <summary>Dimmed like a disabled control (for panels that have no IsEnabled of their own).</summary>
-    public static double EnabledOpacity(bool enabled) => enabled ? 1 : 0.4;
-
-    /// <summary>"v0.9.0 · build 36" in the title bar; the tooltip has the commit.</summary>
+    /// <summary>"v0.9.0 · build 36" in the title bar; Settings → About has the commit.</summary>
     public static string VersionText { get; } = $"v{BuildInfo.Version} · build {BuildInfo.Build}{(BuildInfo.Dirty ? "+" : "")}";
-    public static string VersionTooltip { get; } = $"ReTweak {BuildInfo.Display}";
-    /// <summary>Column widths of a 0-100 % bar: the filled part and the rest.</summary>
-    public static GridLength Filled(double percent) => new(Math.Clamp(percent, 0, 100), GridUnitType.Star);
-    public static GridLength Unfilled(double percent) => new(100 - Math.Clamp(percent, 0, 100), GridUnitType.Star);
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern uint GetDpiForWindow(nint hwnd);
 
     /// <summary>Fallback window when no NVIDIA driver/GPU is available.</summary>
-    public static Window ForError(string message)
+    public static Window ForError(string message) => new()
     {
-        var w = new Window { Title = "ReTweak" };
-        w.Content = new TextBlock
-        {
-            Text = $"ReTweak couldn't start monitoring.\n\n{message}",
-            Margin = new Thickness(24),
-            TextWrapping = TextWrapping.Wrap,
-        };
-        w.AppWindow.Resize(new SizeInt32(560, 240));
-        return w;
-    }
+        Title = "ReTweak", Width = 560, Height = 240,
+        Content = new TextBlock { Text = $"ReTweak couldn't start monitoring.\n\n{message}", Margin = new Thickness(24), TextWrapping = TextWrapping.Wrap },
+    };
 
     public void ShowFromTray()
     {
-        AppWindow.Show();
-        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } p) p.Restore();
+        Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
     }
 
@@ -110,12 +89,12 @@ public sealed partial class MainWindow : Window
         Close();
     }
 
-    private void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    private void OnClosing(object? sender, WindowClosingEventArgs args)
     {
         if (_exiting || !ViewModel.Settings.CloseToTray) return;
         // Closing the window shouldn't stop protecting the connector: hide to the tray instead.
         args.Cancel = true;
-        AppWindow.Hide();
+        Hide();
         if (!_toldAboutTray)
         {
             _toldAboutTray = true;
@@ -133,29 +112,26 @@ public sealed partial class MainWindow : Window
         _traySeverity = sev;
         _trayText = text;
         _trayUpdated = DateTime.Now;
-        _tray.SetStatus(sev, text);
+        _tray?.SetStatus(sev, text);
     }
 
-    private async void Settings_Click(object sender, RoutedEventArgs e)
+    private async void Settings_Click(object? sender, RoutedEventArgs e)
     {
-        var saved = await SettingsDialog.ShowAsync(Content.XamlRoot, ViewModel.Settings, ViewModel.LogPath, ViewModel.SaveDiagnostics,
-                                                 ViewModel.PowerLimitInfo);
+        var saved = await new SettingsWindow(ViewModel.Settings, ViewModel.LogPath, ViewModel.SaveDiagnostics, ViewModel.PowerLimitInfo)
+            .ShowDialog<AppSettings?>(this);
         if (saved is not null) ViewModel.Apply(saved);
     }
 
     /// <summary>Opens pawnio.eu through Explorer, not ShellExecute in this (possibly elevated) process.</summary>
-    private void GetPawnIo_Click(object sender, RoutedEventArgs e) => TrustedPaths.OpenLink(new Uri("https://pawnio.eu/"));
+    private void GetPawnIo_Click(object? sender, RoutedEventArgs e)
+    {
+        if (OperatingSystem.IsWindows()) TrustedPaths.OpenLink(new Uri("https://pawnio.eu/"));
+    }
 
-    private void RestartElevated_Click(object sender, RoutedEventArgs e)
+    private void RestartElevated_Click(object? sender, RoutedEventArgs e)
     {
         // Only exit once the UAC prompt was accepted; the elevated copy waits for this one to finish.
         if (Elevation.StartElevatedCopy()) ExitApp();
-    }
-
-    private void Chart_SizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        RedrawCharts();
-        DrawFanCurve();
     }
 
     private const double FanChartMinC = 20, FanChartMaxC = 110, DragGrabRadius = 14;
@@ -164,24 +140,24 @@ public sealed partial class MainWindow : Window
     private List<FanPoint>? _dragCurve; // working copy while a point is being dragged
     private int _dragIndex = -1;
 
-    private async void FanPreset_Click(object sender, RoutedEventArgs e)
+    private async void FanPreset_Click(object? sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.Tag is string name && FanOptions.Presets.TryGetValue(name, out var curve)
+        if ((sender as Control)?.Tag is string name && FanOptions.Presets.TryGetValue(name, out var curve)
             && ViewModel.SetFanCurve(curve, switchToCurve: true) is { } problem)
-            await new ContentDialog { Title = "Can't use that preset", Content = problem, CloseButtonText = "OK", XamlRoot = Content.XamlRoot }.ShowAsync();
+            await SettingsWindow.Message(this, "Can't use that preset", problem);
     }
 
     /// <summary>Size of the plot area (the canvas minus the axes).</summary>
     private (double W, double H) FanChartSize =>
-        (FanChart.ActualWidth - PlotLeft - PlotRight, FanChart.ActualHeight - PlotTop - PlotBottom);
+        (FanChart.Bounds.Width - PlotLeft - PlotRight, FanChart.Bounds.Height - PlotTop - PlotBottom);
     private double FanX(double c) => PlotLeft + Math.Clamp((c - FanChartMinC) / (FanChartMaxC - FanChartMinC), 0, 1) * FanChartSize.W;
     private double FanY(double pct) => PlotTop + FanChartSize.H - Math.Clamp(pct / 100, 0, 1) * FanChartSize.H;
 
-    private void FanChart_PointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    private void FanChart_PointerPressed(object? sender, PointerPressedEventArgs e)
     {
         var o = ViewModel.FanOptions;
         if (o.Mode != FanMode.Curve) return;
-        var pos = e.GetCurrentPoint(FanChart).Position;
+        var pos = e.GetPosition(FanChart);
         int nearest = -1;
         double best = DragGrabRadius;
         for (int i = 0; i < o.Curve.Count; i++)
@@ -192,15 +168,15 @@ public sealed partial class MainWindow : Window
         if (nearest < 0) return;
         _dragCurve = [.. o.Curve];
         _dragIndex = nearest;
-        FanChart.CapturePointer(e.Pointer);
+        e.Pointer.Capture(FanChart);
         e.Handled = true;
         DrawFanCurve();
     }
 
-    private void FanChart_PointerMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    private void FanChart_PointerMoved(object? sender, PointerEventArgs e)
     {
         if (_dragCurve is null) return;
-        var pos = e.GetCurrentPoint(FanChart).Position;
+        var pos = e.GetPosition(FanChart);
         var (w, h) = FanChartSize;
         if (w <= 0 || h <= 0) return;
         int i = _dragIndex;
@@ -216,19 +192,19 @@ public sealed partial class MainWindow : Window
         DrawFanCurve();
     }
 
-    private async void FanChart_PointerReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    private async void FanChart_PointerReleased(object? sender, PointerReleasedEventArgs e)
     {
         if (_dragCurve is not { } curve) return;
         _dragCurve = null;
         _dragIndex = -1;
-        FanChart.ReleasePointerCapture(e.Pointer);
+        e.Pointer.Capture(null);
         e.Handled = true;
         if (ViewModel.SetFanCurve(curve, switchToCurve: false) is { } problem)
-            await new ContentDialog { Title = "Can't save the curve", Content = problem, CloseButtonText = "OK", XamlRoot = Content.XamlRoot }.ShowAsync();
+            await SettingsWindow.Message(this, "Can't save the curve", problem);
         DrawFanCurve();
     }
 
-    private void FanChart_PointerCaptureLost(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    private void FanChart_PointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
     {
         if (_dragCurve is null) return;
         _dragCurve = null; // drag cancelled (window lost focus...): keep the saved curve
@@ -241,9 +217,21 @@ public sealed partial class MainWindow : Window
     private (double W, double H, FanOptions? Options, ActivityKind Activity)? _fanChartKey;
     private Ellipse? _fanNowDot;
 
+    private static Line Rule(double x1, double y1, double x2, double y2, IBrush stroke, double thickness, params double[] dashes) => new()
+    {
+        StartPoint = new Point(x1, y1), EndPoint = new Point(x2, y2), Stroke = stroke, StrokeThickness = thickness,
+        StrokeDashArray = dashes.Length > 0 ? new AvaloniaList<double>(dashes) : null,
+    };
+
+    private static void Place(Control c, double x, double y)
+    {
+        Canvas.SetLeft(c, x);
+        Canvas.SetTop(c, y);
+    }
+
     private void DrawFanCurve()
     {
-        if (!AppWindow.IsVisible || !ViewModel.HasFanControl) return;
+        if (!IsVisible || !ViewModel.HasFanControl) return;
         var canvas = FanChart;
         var (w, h) = FanChartSize;
         if (w <= 0 || h <= 0) return;
@@ -261,51 +249,44 @@ public sealed partial class MainWindow : Window
         var curve = _dragCurve ?? o.Curve;
         double X(double c) => FanX(c);
         double Y(double pct) => FanY(pct);
-        var grid = (Brush)Application.Current.Resources["ControlStrongStrokeColorDisabledBrush"];
-        var label = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
 
         double left = PlotLeft, top = PlotTop, right = PlotLeft + w, bottom = PlotTop + h;
-        var axis = (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"];
-        TextBlock Label(string text, double size = 11) => new() { Text = text, FontSize = size, Foreground = label };
+        TextBlock Label(string text, double size = 11, IBrush? brush = null)
+        {
+            var t = new TextBlock { Text = text, FontSize = size, Foreground = brush ?? Palette.Secondary };
+            t.Measure(Size.Infinity);
+            return t;
+        }
 
         // Fan speed axis (y): gridline and label every 25 %.
         for (int pct = 0; pct <= 100; pct += 25)
         {
-            canvas.Children.Add(new Line { X1 = left, X2 = right, Y1 = Y(pct), Y2 = Y(pct), Stroke = grid, StrokeThickness = pct == 0 ? 1.5 : 0.5 });
+            canvas.Children.Add(Rule(left, Y(pct), right, Y(pct), Palette.GridLine, pct == 0 ? 1.5 : 0.5));
             var t = Label($"{pct}%");
-            t.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            Canvas.SetLeft(t, left - 6 - t.DesiredSize.Width);
-            Canvas.SetTop(t, Y(pct) - t.DesiredSize.Height / 2);
+            Place(t, left - 6 - t.DesiredSize.Width, Y(pct) - t.DesiredSize.Height / 2);
             canvas.Children.Add(t);
         }
         // Temperature axis (x): gridline every 10 °C, label every 20 °C (every 10 °C when there's room).
         double labelStep = w >= 420 ? 10 : 20;
         for (double c = FanChartMinC; c <= FanChartMaxC; c += 10)
         {
-            canvas.Children.Add(new Line { X1 = X(c), X2 = X(c), Y1 = top, Y2 = bottom, Stroke = grid, StrokeThickness = c == FanChartMinC ? 1.5 : 0.5 });
+            canvas.Children.Add(Rule(X(c), top, X(c), bottom, Palette.GridLine, c == FanChartMinC ? 1.5 : 0.5));
             if ((c - FanChartMinC) % labelStep != 0) continue;
             var t = Label($"{c:F0}");
-            t.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            Canvas.SetLeft(t, X(c) - t.DesiredSize.Width / 2);
-            Canvas.SetTop(t, bottom + 3);
+            Place(t, X(c) - t.DesiredSize.Width / 2, bottom + 3);
             canvas.Children.Add(t);
         }
         // Axis titles.
         var axisSource = o.Mode switch { FanMode.Driver => FanSource.Core, FanMode.Smart => FanSource.Hotspot, _ => o.Source };
         string axisName = o.Mode == FanMode.Smart && o.SmartInput == SmartInput.Average ? "Average (core, hotspot)"
             : FanOptions.SourceName(axisSource) switch { "core" => "GPU core", "hottest" => "Hottest sensor", var n => char.ToUpper(n[0]) + n[1..] };
-        var xTitle = Label($"{axisName} temperature (°C)", 12);
-        xTitle.Foreground = axis;
-        xTitle.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        Canvas.SetLeft(xTitle, left + (w - xTitle.DesiredSize.Width) / 2);
-        Canvas.SetTop(xTitle, bottom + 18);
+        var xTitle = Label($"{axisName} temperature (°C)", 12, Palette.Tertiary);
+        Place(xTitle, left + (w - xTitle.DesiredSize.Width) / 2, bottom + 18);
         canvas.Children.Add(xTitle);
-        var yTitle = Label("Fan speed (%)", 12);
-        yTitle.Foreground = axis;
-        yTitle.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        yTitle.RenderTransform = new RotateTransform { Angle = -90 };
-        Canvas.SetLeft(yTitle, 0);
-        Canvas.SetTop(yTitle, top + (h + yTitle.DesiredSize.Width) / 2);
+        var yTitle = Label("Fan speed (%)", 12, Palette.Tertiary);
+        // Rotated about its own centre, then centred on the axis.
+        yTitle.RenderTransform = new RotateTransform(-90);
+        Place(yTitle, 8 - yTitle.DesiredSize.Width / 2, top + h / 2 - yTitle.DesiredSize.Height / 2);
         canvas.Children.Add(yTitle);
 
         // The x axis is the curve's input; the core failsafe line only lines up when that's the core.
@@ -314,24 +295,18 @@ public sealed partial class MainWindow : Window
                           : o.Source == FanSource.Memory ? o.FailsafeMemoryC : null;
         // Only Curve and Fixed plot against that input; Auto's axis is its own, with the ceiling as its red line.
         if (o.Mode is FanMode.Curve or FanMode.Fixed && failsafeC is double fs)
-            canvas.Children.Add(new Line
-            {
-                X1 = X(fs), X2 = X(fs), Y1 = top, Y2 = bottom,
-                Stroke = Theme.Critical, StrokeThickness = 1, StrokeDashArray = [4, 4],
-            });
+            canvas.Children.Add(Rule(X(fs), top, X(fs), bottom, Palette.Critical, 1, 4, 4));
 
         double? zeroBelow = o.Mode == FanMode.Curve && o.ZeroRpm ? o.ZeroRpmBelowC
                           : o.Mode == FanMode.Smart && o.SmartIdleStop ? o.SmartIdleStopBelowC : null;
         if (zeroBelow is double zb)
         {
             // Below this the driver has the fans and may stop them (Auto: at light load only).
-            var zone = new Rectangle { Width = Math.Max(0, X(zb) - left), Height = h, Fill = Theme.Muted, Opacity = 0.15 };
-            Canvas.SetLeft(zone, left);
-            Canvas.SetTop(zone, top);
+            var zone = new Rectangle { Width = Math.Max(0, X(zb) - left), Height = h, Fill = Palette.Muted, Opacity = 0.15 };
+            Place(zone, left, top);
             canvas.Children.Add(zone);
-            var t = new TextBlock { Text = "0 RPM", FontSize = 12, Foreground = label };
-            Canvas.SetLeft(t, left + 4);
-            Canvas.SetTop(t, bottom - 18);
+            var t = Label("0 RPM", 12);
+            Place(t, left + 4, bottom - 18);
             canvas.Children.Add(t);
         }
         string caption = "";
@@ -345,24 +320,15 @@ public sealed partial class MainWindow : Window
             var tune = FanOptions.SmartTuning.For(priority);
             double target = ViewModel.FanTargetC;
             if (o.CeilingC > 0)
-                canvas.Children.Add(new Line
-                {
-                    X1 = X(o.CeilingC), X2 = X(o.CeilingC), Y1 = top, Y2 = bottom,
-                    Stroke = Theme.Critical, StrokeThickness = 1.5, StrokeDashArray = [4, 4],
-                });
+                canvas.Children.Add(Rule(X(o.CeilingC), top, X(o.CeilingC), bottom, Palette.Critical, 1.5, 4, 4));
             var band = new Rectangle
             {
                 Width = Math.Max(1, X(target + tune.DeadbandC) - X(target - tune.DeadbandC)), Height = h,
-                Fill = Theme.Info, Opacity = 0.12,
+                Fill = Palette.Info, Opacity = 0.12,
             };
-            Canvas.SetLeft(band, X(target - tune.DeadbandC));
-            Canvas.SetTop(band, top);
+            Place(band, X(target - tune.DeadbandC), top);
             canvas.Children.Add(band);
-            canvas.Children.Add(new Line
-            {
-                X1 = X(target), X2 = X(target), Y1 = top, Y2 = bottom,
-                Stroke = Theme.Info, StrokeThickness = 2, StrokeDashArray = [4, 3],
-            });
+            canvas.Children.Add(Rule(X(target), top, X(target), bottom, Palette.Info, 2, 4, 3));
             caption = (activity == ActivityKind.Unknown ? "" : $"{activity}: ") +
                       $"Auto holds the {(o.SmartInput == SmartInput.Average ? "core/hotspot average" : "hotspot")} at {target:F0} °C ({priority}, blue line)" +
                       (o.CeilingC > 0 ? $" and keeps the hotspot under {o.CeilingC:F0} °C (red line)." : ".") +
@@ -371,36 +337,35 @@ public sealed partial class MainWindow : Window
         else if (o.Mode != FanMode.Driver)
         {
             var preview = o with { Curve = curve };
-            var line = new Polyline { Stroke = Theme.Info, StrokeThickness = 2, StrokeLineJoin = PenLineJoin.Round };
+            var points = new List<Point>();
             for (double c = FanChartMinC; c <= FanChartMaxC; c += 0.5)
             {
                 double pct = failsafeC is double f && c >= f ? 100 : o.Mode == FanMode.Fixed ? o.FixedPercent : preview.CurvePercent(c);
-                line.Points.Add(new Point(X(c), Y(pct)));
+                points.Add(new Point(X(c), Y(pct)));
             }
-            canvas.Children.Add(line);
+            canvas.Children.Add(new Polyline { Points = points, Stroke = Palette.Info, StrokeThickness = 2, StrokeJoin = PenLineJoin.Round });
         }
         else
             caption = o.AutoAssist
                 ? $"Driver's curve. Safety net steps in at hotspot {o.AssistHotspotC:F0} °C, memory {o.AssistMemoryC:F0} °C, or hotspot {o.AssistGapC:F0} °C above core."
                 : "Driver's curve. ReTweak doesn't touch the fans.";
         FanChartCaption.Text = caption;
-        FanChartCaption.Visibility = caption.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        FanChartCaption.IsVisible = caption.Length > 0;
 
         if (o.Mode == FanMode.Curve)
             for (int i = 0; i < curve.Count; i++)
             {
                 bool dragging = i == _dragIndex;
-                canvas.Children.Add(Dot(X(curve[i].TempC), Y(curve[i].Percent), dragging ? 12 : 9, Theme.Info));
+                canvas.Children.Add(Dot(X(curve[i].TempC), Y(curve[i].Percent), dragging ? 12 : 9, Palette.Info));
                 if (dragging)
                 {
-                    var tag = new TextBlock { Text = $"{curve[i].TempC:F0} °C · {curve[i].Percent}%", FontSize = 12, Foreground = label };
-                    Canvas.SetLeft(tag, Math.Clamp(X(curve[i].TempC) + 8, left, Math.Max(left, right - 90)));
-                    Canvas.SetTop(tag, Math.Clamp(Y(curve[i].Percent) - 22, top, bottom));
+                    var tag = Label($"{curve[i].TempC:F0} °C · {curve[i].Percent}%", 12);
+                    Place(tag, Math.Clamp(X(curve[i].TempC) + 8, left, Math.Max(left, right - 90)), Math.Clamp(Y(curve[i].Percent) - 22, top, bottom));
                     canvas.Children.Add(tag);
                 }
             }
 
-        _fanNowDot = Dot(0, 0, 10, Theme.Muted);
+        _fanNowDot = Dot(0, 0, 10, Palette.Muted);
         canvas.Children.Add(_fanNowDot);
         PlaceNowDot(_fanNowDot, o);
         Glide(_fanNowDot); // after the first placement, so a rebuilt chart doesn't fly the dot in from the corner
@@ -409,43 +374,38 @@ public sealed partial class MainWindow : Window
     /// <summary>Moves the live dot to the current temperature and fan speed.</summary>
     private void PlaceNowDot(Ellipse dot, FanOptions o)
     {
-        if (ViewModel.FanTempC is not double now) { dot.Visibility = Visibility.Collapsed; return; }
+        if (ViewModel.FanTempC is not double now) { dot.IsVisible = false; return; }
         double pct = ViewModel.FanAppliedPercent ?? ViewModel.CurrentFanPercent ?? 0;
-        dot.Visibility = Visibility.Visible;
-        dot.Fill = o.Mode != FanMode.Driver || ViewModel.FanAppliedPercent is not null ? Theme.Ok : Theme.Muted;
-        Canvas.SetLeft(dot, FanX(now) - dot.Width / 2);
-        Canvas.SetTop(dot, FanY(pct) - dot.Height / 2);
+        dot.IsVisible = true;
+        dot.Fill = o.Mode != FanMode.Driver || ViewModel.FanAppliedPercent is not null ? Palette.Ok : Palette.Muted;
+        Place(dot, FanX(now) - dot.Width / 2, FanY(pct) - dot.Height / 2);
     }
 
     /// <summary>
     /// Every later move of <paramref name="e"/> glides instead of jumping, on Hyprland's default curve
     /// (bezier 0.05, 0.9, 0.1, 1.05: quick start, a touch of overshoot). Shorter than the 1 s update.
     /// </summary>
-    private static void Glide(UIElement e)
+    private static void Glide(Control e)
     {
-        var visual = ElementCompositionPreview.GetElementVisual(e);
-        var c = visual.Compositor;
-        var move = c.CreateVector3KeyFrameAnimation();
-        move.Target = "Offset";
-        move.InsertExpressionKeyFrame(1f, "this.FinalValue",
-            c.CreateCubicBezierEasingFunction(new System.Numerics.Vector2(0.05f, 0.9f), new System.Numerics.Vector2(0.1f, 1.05f)));
-        move.Duration = TimeSpan.FromMilliseconds(600);
-        var implicitAnimations = c.CreateImplicitAnimationCollection();
-        implicitAnimations["Offset"] = move;
-        visual.ImplicitAnimations = implicitAnimations;
+        var easing = new SplineEasing(0.05, 0.9, 0.1, 1.05);
+        var duration = TimeSpan.FromMilliseconds(600);
+        e.Transitions =
+        [
+            new DoubleTransition { Property = Canvas.LeftProperty, Duration = duration, Easing = easing },
+            new DoubleTransition { Property = Canvas.TopProperty, Duration = duration, Easing = easing },
+        ];
     }
 
-    private static Ellipse Dot(double x, double y, double size, Brush fill)
+    private static Ellipse Dot(double x, double y, double size, IBrush fill)
     {
         var e = new Ellipse { Width = size, Height = size, Fill = fill };
-        Canvas.SetLeft(e, x - size / 2);
-        Canvas.SetTop(e, y - size / 2);
+        Place(e, x - size / 2, y - size / 2);
         return e;
     }
 
     private void RedrawCharts()
     {
-        if (!AppWindow.IsVisible) return; // nothing to draw while hidden in the tray
+        if (!IsVisible) return; // nothing to draw while hidden in the tray
         var o = ViewModel.AlertOptions;
         double peak = ViewModel.PowerHistory.Count > 0 ? ViewModel.PowerHistory.Max() : 0;
         Draw(PowerChart, ViewModel.PowerHistory, 0, Math.Max(50, peak * 1.2), []);
@@ -462,19 +422,14 @@ public sealed partial class MainWindow : Window
 
     private void Draw(Canvas canvas, IReadOnlyList<double> data, double min, double max, double[] thresholds)
     {
-        double w = canvas.ActualWidth, h = canvas.ActualHeight;
+        double w = canvas.Bounds.Width, h = canvas.Bounds.Height;
         if (w <= 0 || h <= 0) return;
 
         if (!_historyCharts.TryGetValue(canvas, out var chart) || chart.Thresholds.Length != thresholds.Length)
         {
             canvas.Children.Clear();
-            var lines = thresholds.Select((_, i) => new Line
-            {
-                Stroke = i == 0 ? Theme.Warn : Theme.Critical,
-                StrokeThickness = 1,
-                StrokeDashArray = [4, 4],
-            }).ToArray();
-            var poly = new Polyline { Stroke = Theme.Info, StrokeThickness = 2, StrokeLineJoin = PenLineJoin.Round };
+            var lines = thresholds.Select((_, i) => Rule(0, 0, 0, 0, i == 0 ? Palette.Warn : Palette.Critical, 1, 4, 4)).ToArray();
+            var poly = new Polyline { Stroke = Palette.Info, StrokeThickness = 2, StrokeJoin = PenLineJoin.Round };
             foreach (var l in lines) canvas.Children.Add(l);
             canvas.Children.Add(poly);
             _historyCharts[canvas] = chart = new HistoryChart(lines, poly);
@@ -484,11 +439,11 @@ public sealed partial class MainWindow : Window
 
         for (int i = 0; i < thresholds.Length; i++)
         {
-            var l = chart.Thresholds[i];
-            (l.X1, l.X2, l.Y1, l.Y2) = (0, w, Y(thresholds[i]), Y(thresholds[i]));
+            chart.Thresholds[i].StartPoint = new Point(0, Y(thresholds[i]));
+            chart.Thresholds[i].EndPoint = new Point(w, Y(thresholds[i]));
         }
 
-        var points = new PointCollection();
+        var points = new List<Point>();
         if (data.Count >= 2)
         {
             double step = w / (MainViewModel.HistoryLength - 1);

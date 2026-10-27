@@ -45,7 +45,7 @@ public static class Diagnostics
     }
 
     /// <summary>Logs every unhandled exception, wherever it comes from, before the process goes down.</summary>
-    public static void HookCrashes(Microsoft.UI.Xaml.Application app)
+    public static void HookCrashes()
     {
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
@@ -53,7 +53,8 @@ public static class Diagnostics
             if (e.IsTerminating) Diag.Shutdown();
         };
         TaskScheduler.UnobservedTaskException += (_, e) => Diag.Error(DiagCategory.Error, "unobserved task exception", e.Exception);
-        app.UnhandledException += (_, e) => Diag.Error(DiagCategory.Error, "unhandled UI exception", e.Exception, new { e.Message });
+        Avalonia.Threading.Dispatcher.UIThread.UnhandledException +=
+            (_, e) => Diag.Error(DiagCategory.Error, "unhandled UI exception", e.Exception, new { e.Exception.Message });
     }
 
     /// <summary>Everything about the machine and ReTweak's setup that helps explain a log.</summary>
@@ -90,6 +91,7 @@ public static class Diagnostics
 
     private static string? PawnIoVersion()
     {
+        if (!OperatingSystem.IsWindows()) return null;
         try
         {
             using var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
@@ -157,6 +159,9 @@ public static class Diagnostics
         SecurityCheck.Run(dataFolder: AppSettings.Folder, diagnosticsFolder: Folder,
                           logFolder: settings.LogConnector ? settings.LogFolder : null);
 
-    /// <summary>Opens Explorer with the file selected (full path to explorer.exe, no ShellExecute).</summary>
-    public static void Reveal(string path) => TrustedPaths.OpenInExplorer(path, select: true);
+    /// <summary>Opens Explorer with the file selected (full path to explorer.exe, no ShellExecute). Windows only.</summary>
+    public static void Reveal(string path)
+    {
+        if (OperatingSystem.IsWindows()) TrustedPaths.OpenInExplorer(path, select: true);
+    }
 }

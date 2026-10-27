@@ -48,7 +48,7 @@ if (-not $Elevated) {
     $publish = Join-Path $repo 'artifacts\publish'
     Write-Host "Building ReTweak (Release, self-contained)..."
     if (Test-Path $publish) { Remove-Item $publish -Recurse -Force }
-    & dotnet publish (Join-Path $repo 'src\ReTweak.App') -c Release -r win-x64 --self-contained true -p:Platform=x64 -o $publish -nologo -v q
+    & dotnet publish (Join-Path $repo 'src\ReTweak.App') -c Release -r win-x64 --self-contained true -o $publish -nologo -v q
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)." }
     if (-not (Test-Path (Join-Path $publish 'ReTweak.exe'))) { throw "The build has no ReTweak.exe." }
     Write-Host "Installing to $target (Windows will ask for administrator rights)..."
@@ -91,7 +91,7 @@ try {
             Remove-Item $target -Recurse -Force
             Write-Host "Removed $target."
         }
-        # The notification registration the installed copy made (its taskbar identity and toast icon). HKCU is the
+        # The notification registration builds before the Avalonia switch made (taskbar identity, toast icon). HKCU is the
         # account that ran the script. shortcut: an admin elevating as a different account leaves it, under that user.
         $byExe = 'HKCU:\Software\Classes\AppUserModelId\' + ((Join-Path $target 'ReTweak.exe') -replace '\\', '.')
         if (Test-Path $byExe) {
