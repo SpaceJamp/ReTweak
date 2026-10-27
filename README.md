@@ -24,7 +24,7 @@ has (the RTX 50 hotspot included), and runs **Auto**, its own fan controller.
 - **Diagnostic log** and a one-click diagnostics bundle.
 - **Windows:** runs in the notification area (closing the window keeps monitoring; the icon shows the worst active
   alert), notifications for alerts, optional start with Windows as administrator.
-- **Linux:** the same window, a CLI, and a systemd service that runs the control loop at boot.
+- **Linux:** the same window (Wayland desktops), a CLI, and a systemd service that runs the control loop at boot.
 
 ## Install
 
@@ -54,9 +54,9 @@ dotnet publish src/ReTweak.App -c Release -r linux-x64 --self-contained   # the 
 dotnet publish src/ReTweak.Cli -c Release -r linux-x64 --self-contained   # the CLI and the service
 ```
 
-The window needs a desktop session's X11 libraries; desktop installs have them, minimal ones may not
-(`sudo pacman -S libice libsm libx11 fontconfig` on Arch, `sudo dnf install libICE libSM libX11 fontconfig` on Fedora).
-Run as your user, it monitors; fan and power changes need root, so leave those to the service. See [Linux details](#linux-details) for
+The window is **Wayland only** (no X11 or XWayland): it needs a Wayland desktop such as GNOME, KDE Plasma, Hyprland or
+Sway. Without one (an X11 session, a console, or WSL, whose compositor is too old) it says so and exits, and the CLI does
+everything except the window. Run as your user, it monitors; fan and power changes need root, so leave those to the service. See [Linux details](#linux-details) for
 the service, the connector pins and the hotspot module.
 
 ## Fan control
@@ -245,7 +245,7 @@ development, but use the installed copy for Start with Windows.
 | Path | What |
 |---|---|
 | `src/ReTweak.Core` | NVML/NVAPI interop, sensors, fan controller, alert engine, loggers |
-| `src/ReTweak.App` | Avalonia dashboard (Windows and Linux; tray and notifications on Windows) |
+| `src/ReTweak.App` | Avalonia dashboard (Windows, and Wayland on Linux; tray and notifications on Windows) |
 | `src/ReTweak.Cli` | Console readout, alerts, benchmark, simulations, log replay, the headless control loop |
 | `linux/` | systemd service and the hotspot kernel module |
 | `tools/` | Installer, icon generator, load-test analysis |
