@@ -222,7 +222,9 @@ public static class Diag
         string path = Path.Combine(folder, $"diag-{DateTime.Now:yyyyMMdd-HHmmss-fff}-{Environment.ProcessId}.jsonl");
         var writer = new StreamWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read)) { AutoFlush = false };
         _currentFile = path;
-        foreach (var old in FilesToDelete(Directory.GetFiles(folder, "diag-*.jsonl").Select(f => (f, new FileInfo(f).Length))))
+        // Sizes from the listing itself: asking each file for its size again threw when another ReTweak (the app and an
+        // elevated CLI share this folder) deleted it in between, and that ended this writer for the session.
+        foreach (var old in FilesToDelete(new DirectoryInfo(folder).GetFiles("diag-*.jsonl").Select(f => (f.FullName, f.Length))))
         {
             try
             {
