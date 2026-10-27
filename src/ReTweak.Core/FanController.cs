@@ -319,6 +319,17 @@ public sealed class FanController : IDisposable
     /// 86% → 68% in a real game (log, 2026-10-20); a longer ease alone didn't fix it.
     /// </summary>
     public const double HeavyEaseDownSeconds = 8, HeavyHoldSeconds = 6, HoldBandC = 1.5;
+    /// <summary>
+    /// Auto keeps the fans where they are until its target moves at least this far. At a steady 310 W the temperature
+    /// wanders ~2 °C every 30 s, and following it moved the fans 84 times (88-100%) in 11 minutes (log, 2026-10-27).
+    /// The integral still builds on a lasting error, so a real change crosses the band within seconds.
+    /// </summary>
+    public const int OutputHoldPercent = 5;
+    /// <summary>How much more urgent each °C over the ceiling's start (3 °C below it) is than a °C over the target.</summary>
+    public const double CeilingGain = 2;
+    private double? _ceilingEnv;
+    private TimeSpan _ceilingHeldUntil;
+    private double? _heldDemand;
     private TimeSpan? _idleExitAt;
     private string? _smartInput;     // "hotspot" or "core": switching resets the controller
     private object? _lastSmart;      // this tick's controller terms, for the diagnostic log
@@ -597,7 +608,7 @@ public sealed class FanController : IDisposable
         Vote("memory", t.MemoryC, o.MemoryTargetC, o.FailsafeMemoryC);
         Vote("memory chips", t.MemoryChipMaxC, o.MemoryChipTargetC, o.MemoryChipLimitC);
         Vote("VRM", t.VrmMaxC, o.VrmTargetC, o.VrmLimitC);
-        // The ceiling: starts pushing 3 °C below it and counts as being at a limit when the hotspot reaches it.
+        // The ceiling: starts pushing 3 °C below it.
         // Measured on the 1 s average, not the peak: the peak jumps ~±4 °C second to second, and steering on it
         // made the fans hunt between ~67% and 96% in a real game (diagnostic log, 2026-10-20). Failsafes still
         // use the peak.
@@ -605,7 +616,21 @@ public sealed class FanController : IDisposable
         string ceilingName = t.HotspotC is not null ? "hotspot" : "core";
         double? ceilingInput = t.HotspotC ?? t.CoreC;
         double ceiling = t.HotspotC is not null ? o.CeilingC : o.CeilingC - 8;
-        if (o.CeilingC > 0) Vote($"{ceilingName} ceiling", ceilingInput, ceiling - 3, ceiling);
+        // Held like the target's high: rises count at once, readings within the normal jitter keep the high, and only a
+        // real drop eases in. The raw reading jumps ~0.75 °C a second, which flipped steering between the ceiling and
+        // the target and swung the fans 44-100% (simulation).
+        // Twice as urgent per °C as the primary target, not scaled like the other votes: squeezing the whole
+        // target-to-failsafe span into this 3 °C band made ~47% fan per °C on Tight. The integral holds it at the
+        // start point; full fans come once it's well over.
+        if (ceilingInput is not double cv) _ceilingEnv = null;
+        else if (_ceilingEnv is not double ce || cv >= ce - HoldBandC)
+        {
+            _ceilingEnv = Math.Max(_ceilingEnv ?? cv, cv);
+            _ceilingHeldUntil = nowT + TimeSpan.FromSeconds(HeavyHoldSeconds);
+        }
+        else if (nowT >= _ceilingHeldUntil) _ceilingEnv = ce + (cv - ce) * dt / (HeavyEaseDownSeconds + dt);
+        if (o.CeilingC > 0 && _ceilingEnv is double cenv)
+            votes.Add(($"{ceilingName} ceiling", cenv, ceiling - 3, (cenv - (ceiling - 3)) * CeilingGain));
         var steer = votes.MaxBy(v => v.Error);
         double error = steer.Error;
 
@@ -668,6 +693,8 @@ public sealed class FanController : IDisposable
             double bumpless = now0 - feedForward - tune.Kp * effective;
             _integral = bumpless * effective < 0 ? 0 : Math.Clamp(bumpless, -60, 60);
             _smartRunning = true;
+            _heldDemand = null;
+            _ceilingEnv = null;
         }
 
         double unclamped = feedForward + tune.Kp * effective + _integral;
@@ -690,7 +717,13 @@ public sealed class FanController : IDisposable
             _integral -= learned; // the estimate rose by exactly this, so the output doesn't move
         }
 
-        int target100 = failsafe is not null ? 100 : (int)Math.Round(Math.Clamp(feedForward + tune.Kp * effective + _integral, _range.Min, _range.Max));
+        // Small moves are the temperature's wobble: hold. On the uncapped demand, so full speed is left as easily as it's
+        // reached: holding the capped value kept the fans at 100% for 5 minutes under target (log, 2026-10-27).
+        double demand = feedForward + tune.Kp * effective + _integral;
+        bool hold = _heldDemand is double h && Math.Abs(demand - h) < OutputHoldPercent;
+        if (hold) demand = _heldDemand!.Value;
+        else _heldDemand = demand;
+        int target100 = failsafe is not null ? 100 : (int)Math.Round(Math.Clamp(demand, _range.Min, _range.Max));
         _lastSmart = new
         {
             activity = activity.ToString(), activityReason = _activity.Reason, profile,
@@ -698,7 +731,7 @@ public sealed class FanController : IDisposable
             power = Math.Round(power, 3), slope = Math.Round(slope, 4), predicted = Math.Round(predicted, 3),
             feedForward = Math.Round(feedForward, 2), proportional = Math.Round(tune.Kp * effective, 2),
             integral = Math.Round(_integral, 2), unclamped = Math.Round(unclamped, 2), pinnedHigh, pinnedLow,
-            learned = Math.Round(learned, 4), stableTicks = _stableTicks, target = target100,
+            learned = Math.Round(learned, 4), stableTicks = _stableTicks, target = target100, held = hold,
         };
 
         var ramped = o with { RampUpPerSecond = tune.RampUp, RampDownPerSecond = tune.RampDown };
