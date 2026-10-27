@@ -1035,6 +1035,17 @@ static class Simulate
               && match.Statuses[^1].Activity == ActivityKind.Gaming && match.Statuses[^1].Text.Contains("→ 57 °C"),
               $"lobby: {lobby.Statuses[^1].Text}; match: {match.Statuses[^1].Text}");
 
+        // ...and runs like the desktop through a bump: Gaming's tighter tuning and hold took the fans 30% -> 72% at
+        // 60 W (log, 2026-10-27). Same bump, listed game vs an unlisted app: the fans should match.
+        var tightGame = gameOpts with { Activities = new Dictionary<ActivityKind, ActivityProfile>(gameOpts.Activities) { [ActivityKind.Gaming] = new(57, SmartPriority.Tight, 5) } };
+        Func<int, double> bump = s => s is >= 60 and < 80 ? 75 : 56;
+        var bumpGame = RunPlant(tightGame, bump, 180, startC: 40, activity: _ => new ActivitySample(11, 5, 0, 0, 0.14, false, "RobloxPlayerBeta", robloxPath));
+        var bumpDesk = RunPlant(tightGame, bump, 180, startC: 40, activity: _ => new ActivitySample(11, 5, 0, 0, 0.14, false, "notepad", @"C:\Windows\notepad.exe"));
+        Check("Games: a light game's fans follow a bump like the desktop's (not Gaming's tuning)",
+              bumpGame.Statuses[^1].Activity == ActivityKind.Gaming && bumpDesk.Statuses[^1].Activity == ActivityKind.Desktop
+              && bumpGame.FanPercent.Skip(30).Zip(bumpDesk.FanPercent.Skip(30)).All(p => Math.Abs(p.First - p.Second) <= 1),
+              $"max fan: game {bumpGame.FanPercent.Skip(30).Max()}%, desktop {bumpDesk.FanPercent.Skip(30).Max()}%");
+
         // A loading screen in the middle of a game must not drop to Desktop; a real exit does, after 15 s.
         var cls = new ActivityClassifier();
         foreach (var s in Repeat(20, i => S(75 + i % 9, 0.62 + (i % 4) * 0.06, fs: true, app: "game"))) cls.Update(s);
