@@ -228,6 +228,16 @@ internal static class SettingsDialog
             Header = "Auto: game folders (anything run from these counts as a game, one per line)", Text = Lines(f.GameFolders),
             AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 48,
         };
+        var addGameFolder = new Button { Content = "Add folder…" };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(addGameFolder, "Add a game folder");
+        addGameFolder.Click += (_, _) =>
+        {
+            nint owner = Microsoft.UI.Win32Interop.GetWindowFromWindowId(root.ContentIslandEnvironment.AppWindowId);
+            if (Native.FolderDialog.Pick(owner, "Choose a folder your games run from") is not { } folder) return;
+            var folders = FromLines(gameFolders.Text).ToList();
+            if (!folders.Contains(folder, StringComparer.OrdinalIgnoreCase)) folders.Add(folder);
+            gameFolders.Text = Lines(folders);
+        };
         var kinds = new[] { ActivityKind.Idle, ActivityKind.Desktop, ActivityKind.Video, ActivityKind.Gaming, ActivityKind.Compute };
         var styles = new[] { "Quiet", "Balanced", "Tight" };
         var actTargets = new Dictionary<ActivityKind, NumberBox>();
@@ -383,7 +393,7 @@ internal static class SettingsDialog
             Section("Alert thresholds"), grid, reset,
             Section("Power"), powerLimit, Caption(powerLimitInfo ?? "This card doesn't report its power limits."),
             Section("Fan control"), fanNote, Pairs((fanMode, fanSource)), fanFixed,
-            Section("Auto"), ceiling, adapt, foreground, games, gameFolders, activityGrid,
+            Section("Auto"), ceiling, adapt, foreground, games, gameFolders, addGameFolder, activityGrid,
             Caption("When Auto can't tell what you're doing (no load readings), it uses these:"),
             Pairs((smartHot, smartCore), (smartPriority, smartInput)), smartIdle, smartIdleBelow,
             curveFold,
