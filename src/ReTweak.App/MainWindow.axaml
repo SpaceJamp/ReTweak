@@ -6,7 +6,8 @@
         Width="1180" Height="900" MinWidth="960" MinHeight="560">
 
     <ScrollViewer>
-        <StackPanel Margin="20,12,20,20" Spacing="16">
+        <!-- Capped and centred: maximized on a wide screen the tiles stretched edge to edge. -->
+        <StackPanel Margin="20,12,20,20" Spacing="16" MaxWidth="1400">
 
             <!-- Header -->
             <Grid ColumnDefinitions="*,Auto">
