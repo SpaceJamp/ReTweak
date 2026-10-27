@@ -56,7 +56,7 @@ dotnet publish src/ReTweak.Cli -c Release -r linux-x64 --self-contained   # the 
 
 The window needs a desktop session's X11 libraries; desktop installs have them, minimal ones may not
 (`sudo pacman -S libice libsm libx11 fontconfig` on Arch, `sudo dnf install libICE libSM libX11 fontconfig` on Fedora).
-Run as your user, it monitors; fan and power changes need root, so leave those to the service. See [Linux](#linux) for
+Run as your user, it monitors; fan and power changes need root, so leave those to the service. See [Linux details](#linux-details) for
 the service, the connector pins and the hotspot module.
 
 ## Fan control
@@ -132,7 +132,7 @@ which most distro kernels block. The RTX 30/40 hotspot isn't read on Linux yet.
 
 How the register was found: [docs/power-detector.md](docs/power-detector.md#hotspot-on-rtx-50-2026-10-19).
 
-## Linux
+## Linux details
 
 The CLI runs on Linux through NVML: monitoring, `--fans`, `--fan`, and `--run`, which runs the app's control loop
 headless with your saved settings (fans, power limit, emergency cut, alerts). Writing needs root.
