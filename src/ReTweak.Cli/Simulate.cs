@@ -1090,6 +1090,23 @@ static class Simulate
                             activity: t => t < 100 ? new ActivitySample(25, 5, 0, 0, 0.22, false, "RobloxPlayerBeta", robloxPath)
                                                    : new ActivitySample(60, 20, 0, 0, 0.3, false, "RobloxPlayerBeta", robloxPath));
         var afterBusy = busy.FanPercent.Skip(100).Take(60).ToList();
+        // A light game drawing short power bursts (Roblox at 10-20 % load, 55 -> 100 W for a few seconds, 2026-10-27): the
+        // load estimate followed each burst and swung the fans 32-71 % while the temperature moved 38.5-44 °C.
+        var burstOpts = gameOpts with { SmartInput = SmartInput.Average };
+        Func<int, double> bursts = t => t % 45 < 12 ? 95 : 55;
+        // The RTX 5080's learned airflow table that day: steep between 55 W (-4.6) and 95 W (+13.2), as in the log.
+        double[] learnedAirflow = [0, -4.612, 13.151, 3.296, 0.032, 4.195, 2.34, 28.723, 11.025, 0, 0, 0];
+        var burst = RunPlant(burstOpts, bursts, 600, startC: 40, spreadPerWatt: 0.034, cooling: 0.6, airflow: learnedAirflow,
+                             activity: t => new ActivitySample(15, 5, 0, 0, bursts(t) / 400, false, "RobloxPlayerBeta", robloxPath));
+        var burstFans = burst.FanPercent.Skip(120).ToList();
+        var burstDie = burst.HotspotC.Skip(120).ToList();
+        // Following live power (before the light profiles averaged it): 312 % of fan movement, 77 changes, fans 37-65 %,
+        // die 42.95 °C average, 45.03 °C peak. Much less movement at about the same temperature.
+        Check("Games: a light game's power bursts don't swing the fans",
+              SpeedTravel(burstFans) <= 312 * 0.6 && Math.Abs(burstDie.Average() - 42.95) <= 0.3 && burstDie.Max() <= 45.03 + 0.5,
+              $"{SpeedTravel(burstFans)}% of fan movement (312% without averaging), {SpeedChanges(burstFans)} changes, fans {burstFans.Min()}-{burstFans.Max()}%, " +
+              $"die {burstDie.Average():F2} °C average, {burstDie.Max():F2} °C peak");
+
         // Coming down afterwards is right (Gaming's target is 25 °C higher); jumping up first isn't. The old ease: 82 -> 100%.
         int busyPeak = afterBusy.Max(), busyBefore = busy.FanPercent[99], busyFall = busyPeak - afterBusy.Skip(afterBusy.IndexOf(busyPeak)).Min();
         Check("Games: getting busy doesn't spike the fans before the higher target takes over", busyPeak - busyBefore <= 10,

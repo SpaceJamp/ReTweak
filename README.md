@@ -87,7 +87,9 @@ each with its own tuning: Quiet, Balanced or Tight) under an **80 °C hotspot ce
   on the Desktop settings when they're cooler. Windows only.
 - **Steady speed:** Auto holds a speed through the temperature's normal wobble and moves once the change needed is 5 %
   or more.
-- **Look-ahead:** a rising load is projected a few seconds ahead (per activity; off for idle, desktop and video).
+- **Look-ahead:** a rising load is projected a few seconds ahead (per activity; off for idle, desktop and video). On the
+  light profiles (idle, desktop, video, a light game) the load estimate follows power averaged over about 20 s instead,
+  so a few seconds' burst doesn't swing the fans.
 - **Learning:** Auto learns how much airflow your card needs at each power level, per GPU.
 - **0 RPM (optional):** at light load (idle, desktop, video, under 25 % power) and below a hotspot temperature you choose,
   the driver gets the fans so they can stop. They come back 5 °C higher and then run at least a minute.
