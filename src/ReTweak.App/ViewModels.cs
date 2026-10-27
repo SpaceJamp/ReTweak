@@ -1,9 +1,8 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using Microsoft.UI.Dispatching;
-using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
+using Avalonia.Media;
+using Avalonia.Threading;
 using ReTweak.Core;
 
 namespace ReTweak.App;
@@ -26,24 +25,24 @@ public sealed partial class PinViewModel(int pin) : Observable
 
     private string _volts = "-", _amps = "-";
     private double _barHeight;
-    private SolidColorBrush _brush = Theme.Ok;
+    private IBrush _brush = Palette.Ok;
 
     public string Label { get; } = $"Pin {pin}";
     public string Volts { get => _volts; private set => Set(ref _volts, value); }
     public string Amps { get => _amps; private set => Set(ref _amps, value); }
     /// <summary>Bar height in px; a full track is 110% of the pin rating.</summary>
     public double BarHeight { get => _barHeight; private set => Set(ref _barHeight, value); }
-    public SolidColorBrush Brush { get => _brush; private set => Set(ref _brush, value); }
+    public IBrush Brush { get => _brush; private set => Set(ref _brush, value); }
 
     public void Update(PinReading p, AlertOptions o)
     {
-        if (!p.Valid) { Amps = "bad read"; Brush = Theme.Muted; return; }
+        if (!p.Valid) { Amps = "bad read"; Brush = Palette.Muted; return; }
         Volts = $"{p.Volts:F3} V";
         Amps = $"{p.Amps:F2} A";
         BarHeight = Math.Clamp(p.Amps / (o.PinCriticalAmps * 1.1), 0, 1) * BarTrackHeight;
-        Brush = p.Amps >= o.PinCriticalAmps || p.Volts < o.CriticalLowVolts ? Theme.Critical
-              : p.Amps >= o.PinWarnAmps || p.Volts < o.WarnLowVolts ? Theme.Warn
-              : Theme.Ok;
+        Brush = p.Amps >= o.PinCriticalAmps || p.Volts < o.CriticalLowVolts ? Palette.Critical
+              : p.Amps >= o.PinWarnAmps || p.Volts < o.WarnLowVolts ? Palette.Warn
+              : Palette.Ok;
     }
 }
 
@@ -54,11 +53,15 @@ public sealed partial class BoardTempViewModel(string name) : Observable
     public string Value { get => _value; set => Set(ref _value, value); }
 }
 
-public sealed record AlertViewModel(string Key, string Title, string Detail, InfoBarSeverity Severity);
+public sealed record AlertViewModel(string Key, string Title, string Detail, IBrush Brush);
 
 public sealed partial class MainViewModel : Observable, IDisposable
 {
-    public const int HistoryLength = 300; // 60 s at the chip's ~5 Hz
+    /// <summary>
+    /// The connector charts' span. Kept by age, not count: the chip's rate varies (~5 Hz, but 1.9 Hz measured on an
+    /// RTX 5080 Astral, 2026-10-27), and a fixed 300 points stretched "last 60 s" to over 2.5 minutes.
+    /// </summary>
+    public const double HistorySeconds = 60;
 
     private readonly GpuMonitor _monitor;
     private readonly ConnectorSampler? _sampler;
@@ -66,14 +69,13 @@ public sealed partial class MainViewModel : Observable, IDisposable
     private readonly GpuControl _control;
     private FanController? _fan => _control.Fan;
     private readonly AlertEngine _alerts; // shared: connector frames (sampler thread) + GPU temps (UI thread)
-    private readonly DispatcherQueueTimer _timer;
-    private readonly DispatcherQueue _ui = DispatcherQueue.GetForCurrentThread();
+    private readonly DispatcherTimer _timer;
     private readonly int _gpu;
 
     private string _temp = "-", _core = "-", _mem = "-", _load = "-", _power = "-", _powerLimit = "", _fans = "-", _vram = "-";
     private double _powerPercent, _vramPercent;
     private string _connAmps = "-", _connWatts = "-", _spread = "-", _imbalance = "-", _status = "All clear";
-    private SolidColorBrush _statusBrush = Theme.Ok;
+    private IBrush _statusBrush = Palette.Ok;
 
     private AppSettings _settings;
     private AlertSeverity _worst;
@@ -132,19 +134,19 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public string Spread { get => _spread; private set => Set(ref _spread, value); }
     public string Imbalance { get => _imbalance; private set => Set(ref _imbalance, value); }
     public string Status { get => _status; private set => Set(ref _status, value); }
-    public SolidColorBrush StatusBrush { get => _statusBrush; private set => Set(ref _statusBrush, value); }
+    public IBrush StatusBrush { get => _statusBrush; private set => Set(ref _statusBrush, value); }
 
     public ObservableCollection<AlertViewModel> Alerts { get; } = [];
 
     private string _fanStatus = "", _fanSpeedRange = "";
-    private SolidColorBrush _fanBrush = Theme.Muted;
+    private IBrush _fanBrush = Palette.Muted;
     private bool _fanNeedsAdmin;
     private int _fanModeIndex;
     public bool HasFanControl => _fan is not null;
     /// <summary>False while another ReTweak (the CLI's --run / --fan) controls the fans: changing the mode here would do nothing.</summary>
     public bool FanControlsEnabled => !(GpuControl.CanWrite && !_control.InControl);
     public string FanStatus { get => _fanStatus; private set => Set(ref _fanStatus, value); }
-    public SolidColorBrush FanStatusBrush { get => _fanBrush; private set => Set(ref _fanBrush, value); }
+    public IBrush FanStatusBrush { get => _fanBrush; private set => Set(ref _fanBrush, value); }
     public bool FanNeedsAdmin { get => _fanNeedsAdmin; private set => Set(ref _fanNeedsAdmin, value); }
     public string FanSpeedRange { get => _fanSpeedRange; private set => Set(ref _fanSpeedRange, value); }
     /// <summary>Order of the mode buttons and Settings list: Auto (smart) first, then Driver, Fixed, Curve.</summary>
@@ -185,8 +187,9 @@ public sealed partial class MainViewModel : Observable, IDisposable
     /// <summary>Raised on the UI thread when the fan status or curve changes.</summary>
     public event Action? FanChanged;
 
-    public List<double> PowerHistory { get; } = [];
-    public List<double> VoltHistory { get; } = [];
+    /// <summary>(seconds since boot, value) per connector frame, oldest first, the last <see cref="HistorySeconds"/>.</summary>
+    public List<(double T, double V)> PowerHistory { get; } = [];
+    public List<(double T, double V)> VoltHistory { get; } = [];
     public event Action? HistoryChanged;
 
     /// <summary>Raised on the UI thread when an alert appears or escalates.</summary>
@@ -215,6 +218,9 @@ public sealed partial class MainViewModel : Observable, IDisposable
         };
         HotspotHelp = hotspotState == HotspotAvailability.NotApplicable
             ? "This card's driver doesn't report a hotspot."
+            : !OperatingSystem.IsWindows()
+            ? "RTX 50 drivers no longer report the hotspot. On Linux ReTweak reads it from the GPU's temperature registers " +
+              "through its retweak-hotspot kernel module (read-only; see the README's Linux section)."
             : "RTX 50 drivers no longer report the hotspot. ReTweak can read it from the GPU's temperature " +
               "registers through PawnIO, an open-source, signed driver also used by LibreHardwareMonitor and " +
               "FanControl. ReTweak only loads PawnIO's signed NVIDIA module, which can only read those registers. " +
@@ -222,13 +228,13 @@ public sealed partial class MainViewModel : Observable, IDisposable
 
         _alerts = new AlertEngine(settings.Alerts);
         // Raised on the sampler thread or the UI thread; always marshal so handlers run on the UI thread.
-        _alerts.Raised += a => _ui.TryEnqueue(() => OnAlert(a));
-        _alerts.Cleared += k => _ui.TryEnqueue(() => OnCleared(k));
+        _alerts.Raised += a => Dispatcher.UIThread.Post(() => OnAlert(a));
+        _alerts.Cleared += k => Dispatcher.UIThread.Post(() => OnCleared(k));
 
         if (monitor.HasConnectorSensor(_gpu))
         {
             _sampler = new ConnectorSampler(monitor, _gpu, _alerts);
-            _sampler.FrameReceived += f => _ui.TryEnqueue(() => OnFrame(f));
+            _sampler.FrameReceived += f => Dispatcher.UIThread.Post(() => OnFrame(f));
             _sampler.Start();
         }
 
@@ -244,8 +250,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         }
 
         Apply(settings);
-        _timer = _ui.CreateTimer();
-        _timer.Interval = TimeSpan.FromSeconds(1);
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += (_, _) => PollGpu();
         _timer.Start();
         PollGpu();
@@ -368,25 +373,28 @@ public sealed partial class MainViewModel : Observable, IDisposable
         inputs.Add("load, power, video engines");
         if (_fan.Options.UseForegroundApp) inputs.Add("foreground app");
         FanInputs = _fan.Options.Mode != FanMode.Smart ? "" // only Auto uses them
-            : (s.HotspotC is not null ? "Auto sees (PawnIO): " : "Auto sees (install PawnIO for more): ") + string.Join(", ", inputs);
-        FanNeedsAdmin = st.NeedsAdmin && !autoUnelevated && !Elevation.IsAdmin;
-        FanStatusBrush = st.Severity > AlertSeverity.None ? Theme.For(st.Severity) : st.Mode == FanMode.Driver ? Theme.Muted : Theme.Ok;
+            : (s.HotspotC is not null ? (OperatingSystem.IsWindows() ? "Auto sees (PawnIO): " : "Auto sees: ")
+               : OperatingSystem.IsWindows() ? "Auto sees (install PawnIO for more): " : "Auto sees (load retweak-hotspot for more): ")
+              + string.Join(", ", inputs);
+        // The restart button is a UAC prompt: Windows only (on Linux the status says it needs root).
+        FanNeedsAdmin = st.NeedsAdmin && !autoUnelevated && !Elevation.IsAdmin && OperatingSystem.IsWindows();
+        FanStatusBrush = st.Severity > AlertSeverity.None ? Palette.For(st.Severity) : st.Mode == FanMode.Driver ? Palette.Muted : Palette.Ok;
         if (_control.EmergencyActive)
         {
             FanStatus = (_control.EmergencyFailed
                             ? "Emergency: fans are at full speed and still at a failsafe, and the power limit couldn't be lowered. "
                             : $"Emergency power cut to {_control.EmergencyWatts:F0} W: fans are at full speed and still at a failsafe. " +
                               $"Your limit comes back after {PowerEmergency.ReleaseAfter.TotalSeconds:F0} s without one. ") + FanStatus;
-            FanStatusBrush = Theme.Critical;
+            FanStatusBrush = Palette.Critical;
         }
         FanChanged?.Invoke();
     }
 
     public FanOptions FanOptions => _settings.Fans;
-    /// <summary>What Auto thinks you're doing right now, and the hotspot target it's holding for it.</summary>
+    /// <summary>What Auto thinks you're doing right now, and the profile it's holding for it.</summary>
     public ActivityKind FanActivity => _fan?.Status.Activity ?? ActivityKind.Unknown;
-    public double FanTargetC => FanActivity != ActivityKind.Unknown && FanOptions.Activities.TryGetValue(FanActivity, out var p)
-        ? p.TargetHotspotC : FanOptions.SmartTargetHotspotC;
+    /// <summary>From the controller, not worked out again here: a light listed game runs on the Desktop profile.</summary>
+    public ActivityProfile FanProfile => _fan?.SmartProfile ?? new ActivityProfile(FanOptions.SmartTargetHotspotC, FanOptions.SmartPriority, 3);
     /// <summary>Which sensors Auto can use: more with PawnIO (hotspot, its sensors, memory chips).</summary>
     private string _fanInputs = "";
     public string FanInputs { get => _fanInputs; private set => Set(ref _fanInputs, value); }
@@ -419,17 +427,19 @@ public sealed partial class MainViewModel : Observable, IDisposable
         }
     }
 
-    private static void Push(List<double> list, double value)
+    private static void Push(List<(double T, double V)> list, double value)
     {
-        list.Add(value);
-        if (list.Count > HistoryLength) list.RemoveAt(0);
+        double now = Environment.TickCount64 / 1000.0;
+        list.Add((now, value));
+        int recent = list.FindIndex(p => p.T >= now - HistorySeconds); // never -1: the newest point is recent
+        if (recent > 0) list.RemoveRange(0, recent);
     }
 
     private void OnAlert(Alert a)
     {
         Diag.Write(a.Severity >= AlertSeverity.Warning ? DiagLevel.Warn : DiagLevel.Info, DiagCategory.Alert, "alert",
                    new { a.Key, severity = a.Severity.ToString(), a.Title, a.Detail, a.Since });
-        var vm = new AlertViewModel(a.Key, a.Title, a.Detail, Theme.InfoBar(a.Severity));
+        var vm = new AlertViewModel(a.Key, a.Title, a.Detail, Palette.For(a.Severity));
         var existing = Alerts.FirstOrDefault(x => x.Key == a.Key);
         if (existing is not null) Alerts[Alerts.IndexOf(existing)] = vm;
         else Alerts.Insert(0, vm);
@@ -449,12 +459,12 @@ public sealed partial class MainViewModel : Observable, IDisposable
     {
         var worst = _alerts.Active.FirstOrDefault();
         Status = worst is null ? "All clear" : $"{worst.Severity}: {worst.Title}";
-        StatusBrush = Theme.For(worst?.Severity ?? AlertSeverity.None);
+        StatusBrush = Palette.For(worst?.Severity ?? AlertSeverity.None);
         _worst = worst?.Severity ?? AlertSeverity.None;
         if (_control.EmergencyActive) // outranks any alert: ReTweak itself is holding the card back right now
         {
             Status = _control.EmergencyFailed ? "Emergency: couldn't lower power" : $"Emergency power cut · {_control.EmergencyWatts:F0} W";
-            StatusBrush = Theme.Critical;
+            StatusBrush = Palette.Critical;
             _worst = AlertSeverity.Critical;
         }
         StatusChanged?.Invoke();

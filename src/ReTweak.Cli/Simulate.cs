@@ -706,6 +706,8 @@ static class Simulate
                                OperatingSystem.IsWindows() ? Refused("Fans.GameFolders", "[\"Games\"]") : "n/a: full paths are checked on Windows" };
         // The default settings (game folder C:\Games) must load on Linux too, or every fan setting would reset there.
         Check("Settings: the default game folder passes the checks on this OS", new FanOptions().Validate() is null, new FanOptions().Validate() ?? "valid");
+        // A missing ~/.local/share once made it the relative "ReTweak", under whatever folder ReTweak started in.
+        Check("Settings: the settings folder is a full path", Path.IsPathFullyQualified(AppSettings.Folder), AppSettings.Folder);
         Check("--set refuses unknown names, bad values and settings the checks would reset", !refusals.Contains("accepted"),
               string.Join(" | ", refusals));
 
@@ -1019,6 +1021,8 @@ static class Simulate
             var nextDoor = FeedGame(15, "tool", @"C:\GamesTools\tool.exe", [@"C:\Games"]);
             Check("Games: anything run from C:\\Games is Gaming; C:\\GamesTools isn't", inFolder == ActivityKind.Gaming && nextDoor == ActivityKind.Desktop,
                   $"C:\\Games: {inFolder}, C:\\GamesTools: {nextDoor}");
+            var wholeDrive = FeedGame(11, "notepad", @"C:\Windows\System32\notepad.exe", [@"C:\"]);
+            Check("Games: a whole drive as a game folder doesn't make everything a game", wholeDrive == ActivityKind.Desktop, $"{wholeDrive}");
         }
 
         // A recognised game that's light keeps the cooler target (Desktop 40 °C), heavy it uses Gaming's (57 °C).

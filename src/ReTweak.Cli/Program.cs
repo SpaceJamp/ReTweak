@@ -27,10 +27,7 @@ if (diagLevel != DiagLevel.Off)
 {
     // Same rule as the app: elevated, only into the admin-only %ProgramData% folder. Root on Linux: /var/log, root-only already.
     bool windowsAdmin = TrustedPaths.IsElevated && OperatingSystem.IsWindows();
-    string diagFolder = windowsAdmin
-        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ReTweak", "diagnostics")
-        : TrustedPaths.IsElevated ? "/var/log/retweak"
-        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ReTweak", "diagnostics");
+    string diagFolder = Diag.DefaultFolder;
     if (windowsAdmin && !TrustedPaths.EnsureAdminOnlyFolder(diagFolder))
     {
         Console.WriteLine($"Couldn't secure {diagFolder}; running without the diagnostic log.");
@@ -58,8 +55,7 @@ if (args.Contains("--security-check"))
 {
     // It audits Windows things (registry, services, ACLs); Registry throws PlatformNotSupportedException elsewhere.
     if (!OperatingSystem.IsWindows()) { Console.WriteLine("--security-check is Windows-only."); return; }
-    string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ReTweak");
-    var findings = SecurityCheck.Run(dataFolder: data,
+    var findings = SecurityCheck.Run(dataFolder: AppSettings.Folder,
         diagnosticsFolder: Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ReTweak", "diagnostics"));
     Console.WriteLine(SecurityCheck.Format(findings));
     Environment.ExitCode = findings.Any(x => x.Status == CheckStatus.Fail) ? 2 : findings.Any(x => x.Status == CheckStatus.Warn) ? 1 : 0;

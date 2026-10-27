@@ -19,20 +19,21 @@ public enum AutostartState
 public static class Autostart
 {
     private const string Arguments = "--minimized";
-    private static readonly LogonTask LogonTask = new("ReTweak");
+    // Created on first use: LogonTask is Windows-only, and Linux never gets here.
+    private static LogonTask LogonTask => field ??= new("ReTweak");
 
     private static string Exe => Environment.ProcessPath!;
     /// <summary>This exe is under Program Files, where only administrators can change it.</summary>
     public static bool IsInstalledCopy => TrustedPaths.IsUnder(Exe, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles));
 
-    public static bool IsAdmin => ReTweak.Core.LogonTask.IsElevated;
+    public static bool IsAdmin => Elevation.IsAdmin;
 
-    /// <summary>Runs schtasks.exe, so call it once per use rather than per property read.</summary>
+    /// <summary>Runs schtasks.exe, so call it once per use rather than per property read. Always Off outside Windows.</summary>
     public static AutostartState State
     {
         get
         {
-            if (LogonTask.Query() is { } t)
+            if (OperatingSystem.IsWindows() && LogonTask.Query() is { } t)
                 return string.Equals(t.Command, Exe, StringComparison.OrdinalIgnoreCase) && t.Arguments == Arguments
                     ? AutostartState.On : AutostartState.Stale;
             return AutostartState.Off;
@@ -57,7 +58,7 @@ public static class Autostart
     /// </summary>
     public static void MigrateIfElevated()
     {
-        if (!IsAdmin) return;
+        if (!IsAdmin || !OperatingSystem.IsWindows()) return;
         try
         {
             // Only toward a protected copy, never away from one, so running a dev build doesn't undo an install.

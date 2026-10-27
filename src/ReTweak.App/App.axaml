@@ -1,0 +1,64 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:ReTweak.App"
+             x:Class="ReTweak.App.App"
+             RequestedThemeVariant="Dark">
+    <Application.Styles>
+        <FluentTheme />
+
+        <!-- Dark gray, not Fluent's black; the main window uses Mica over it on Windows 11. -->
+        <Style Selector="Window">
+            <Setter Property="Background" Value="{x:Static local:Palette.Window}" />
+        </Style>
+
+        <Style Selector="Border.card">
+            <Setter Property="Background" Value="{x:Static local:Palette.Card}" />
+            <Setter Property="BorderBrush" Value="{x:Static local:Palette.CardStroke}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="16,12" />
+        </Style>
+        <!-- WinUI's type ramp: Caption 12, Body Strong 14 semibold, Subtitle 20 semibold, Title 28 semibold. -->
+        <Style Selector="TextBlock.caption">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{x:Static local:Palette.Secondary}" />
+        </Style>
+        <Style Selector="TextBlock.label">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{x:Static local:Palette.Secondary}" />
+        </Style>
+        <Style Selector="TextBlock.value">
+            <Setter Property="FontSize" Value="20" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,4,0,0" />
+        </Style>
+        <Style Selector="TextBlock.strong">
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="TextBlock.title">
+            <Setter Property="FontSize" Value="28" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <!-- The fan mode picker: a rounded strip like the cards, the chosen mode as a rounded pill. -->
+        <Style Selector="ListBox.segmented">
+            <Setter Property="Background" Value="{x:Static local:Palette.Card}" />
+            <Setter Property="BorderBrush" Value="{x:Static local:Palette.CardStroke}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="3" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+        </Style>
+        <Style Selector="ListBox.segmented ListBoxItem">
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="16,6" />
+        </Style>
+        <!-- Stands in for WinUI's InfoBar: a tinted card with a coloured edge (BorderBrush set where it's used). -->
+        <Style Selector="Border.infobar">
+            <Setter Property="Background" Value="{x:Static local:Palette.Card}" />
+            <Setter Property="BorderThickness" Value="4,1,1,1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="14,10" />
+        </Style>
+    </Application.Styles>
+</Application>

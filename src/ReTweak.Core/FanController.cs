@@ -343,8 +343,8 @@ public sealed class FanController : IDisposable
     /// <summary>Airflow the card needs per power level, learned in Auto; persist it with <see cref="AirflowModel.Corrections"/>.</summary>
     public AirflowModel Airflow { get; } = new();
     public string ActivityReason => _activity.Reason;
-    /// <summary>The activity target Auto used on its last tick (after the light-game rule), or null outside Auto.</summary>
-    public double? SmartTargetC { get; private set; }
+    /// <summary>The activity profile Auto used on its last tick (after the light-game rule), or null outside Auto.</summary>
+    public ActivityProfile? SmartProfile { get; private set; }
     private string? _blocked;        // write failed; retried after BlockedRetry unless it was a permission error
     private bool _blockedByPermission;
     private TimeSpan _blockedAt;
@@ -559,7 +559,7 @@ public sealed class FanController : IDisposable
         bool lightGame = activity == ActivityKind.Gaming && _activity.LightListedGame
                          && o.Activities.TryGetValue(ActivityKind.Desktop, out var desktop) && desktop.TargetHotspotC < profile.TargetHotspotC;
         if (lightGame) profile = o.Activities[ActivityKind.Desktop];
-        SmartTargetC = profile.TargetHotspotC;
+        SmartProfile = profile;
         var tune = FanOptions.SmartTuning.For(profile.Priority);
         // Games and renders dip for a few seconds (a menu, a lighter scene) and the hotspot follows the power
         // within a second. Taken at face value each dip read as far below target and the fans swung 100% → 52%

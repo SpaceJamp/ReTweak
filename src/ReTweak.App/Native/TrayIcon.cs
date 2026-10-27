@@ -4,7 +4,7 @@ using ReTweak.Core;
 namespace ReTweak.App.Native;
 
 /// <summary>
-/// Notification-area icon via Shell_NotifyIcon (WinUI 3 has no tray API). Owns a hidden
+/// Notification-area icon via Shell_NotifyIcon (Windows only). Owns a hidden
 /// top-level window, created on the UI thread, that receives the icon's mouse messages,
 /// Explorer restarts (TaskbarCreated) and "show yourself" requests from a second instance.
 /// </summary>
@@ -20,7 +20,8 @@ internal sealed partial class TrayIcon : IDisposable
     private const uint WmTrayCallback = WmApp + 1;
     private const uint WmLButtonUp = 0x0202, WmLButtonDblClk = 0x0203, WmRButtonUp = 0x0205, WmNull = 0x0000;
     private const uint NimAdd = 0, NimModify = 1, NimDelete = 2;
-    private const uint NifMessage = 0x1, NifIcon = 0x2, NifTip = 0x4;
+    private const uint NifMessage = 0x1, NifIcon = 0x2, NifTip = 0x4, NifInfo = 0x10;
+    private const uint NiifInfo = 0x1, NiifWarning = 0x2, NiifError = 0x3;
     private const uint MfString = 0x0, MfSeparator = 0x800;
     private const uint TpmRightButton = 0x2, TpmReturnCmd = 0x100;
     private const int IdiApplication = 32512, IdiError = 32513, IdiWarning = 32515;
@@ -86,12 +87,20 @@ internal sealed partial class TrayIcon : IDisposable
         Notify(NimModify);
     }
 
+    /// <summary>A notification from the tray icon (a toast on Windows 10/11). Never throws.</summary>
+    public void ShowBalloon(string title, string text, AlertSeverity severity)
+    {
+        uint icon = severity switch { AlertSeverity.Critical => NiifError, AlertSeverity.Warning => NiifWarning, _ => NiifInfo };
+        try { Notify(NimModify, NifInfo, title.Length > 63 ? title[..63] : title, text.Length > 255 ? text[..255] : text, icon); }
+        catch (Exception) { /* never let a notification failure break monitoring */ }
+    }
+
     private void Add()
     {
         _added = Notify(NimAdd);
     }
 
-    private bool Notify(uint message)
+    private bool Notify(uint message, uint flags = NifMessage | NifIcon | NifTip, string infoTitle = "", string info = "", uint infoFlags = 0)
     {
         if (_disposed) return false;
         var data = new NotifyIconData
@@ -99,10 +108,13 @@ internal sealed partial class TrayIcon : IDisposable
             cbSize = (uint)Marshal.SizeOf<NotifyIconData>(),
             hWnd = _hwnd,
             uID = 1,
-            uFlags = NifMessage | NifIcon | NifTip,
+            uFlags = flags,
             uCallbackMessage = WmTrayCallback,
             hIcon = _icon,
             szTip = _tip,
+            szInfoTitle = infoTitle,
+            szInfo = info,
+            dwInfoFlags = infoFlags,
         };
         return Shell_NotifyIcon(message, ref data);
     }

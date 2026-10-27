@@ -8,8 +8,10 @@ namespace ReTweak.Core;
 /// <summary>User settings, stored as JSON in %LocalAppData%\ReTweak\settings.json (~/.local/share/ReTweak on Linux).</summary>
 public sealed record AppSettings
 {
+    // Create: without it .NET returns "" when ~/.local/share doesn't exist yet (a fresh Linux account), and settings and
+    // logs landed in "ReTweak" under whatever folder ReTweak was started from (seen in Arch WSL, 2026-10-27).
     public static string Folder { get; } =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ReTweak");
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "ReTweak");
     public static string FilePath =>Path.Combine(Folder, "settings.json");
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 

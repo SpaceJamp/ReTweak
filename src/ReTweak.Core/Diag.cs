@@ -41,6 +41,16 @@ public static class Diag
 
     public static DiagLevel Level => _level;
     public static string? Folder => _folder;
+
+    /// <summary>
+    /// Where the app and the CLI log. Elevated on Windows: %ProgramData%\ReTweak\diagnostics, which only administrators
+    /// can change (secure it with TrustedPaths.EnsureAdminOnlyFolder). Root on Linux: /var/log/retweak, root-only
+    /// already. Otherwise the user's own data folder.
+    /// </summary>
+    public static string DefaultFolder { get; } =
+        !TrustedPaths.IsElevated ? Path.Combine(AppSettings.Folder, "diagnostics")
+        : OperatingSystem.IsWindows() ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ReTweak", "diagnostics")
+        : "/var/log/retweak";
     /// <summary>File being written now, or null when off.</summary>
     public static string? CurrentFile => _currentFile;
 

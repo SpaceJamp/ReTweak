@@ -1,0 +1,262 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:ReTweak.App"
+        x:Class="ReTweak.App.MainWindow"
+        x:DataType="local:MainViewModel"
+        Width="1180" Height="900" MinWidth="960" MinHeight="560">
+
+    <ScrollViewer>
+        <!-- Capped and centred: maximized on a wide screen the tiles stretched edge to edge. -->
+        <StackPanel Margin="20,12,20,20" Spacing="16" MaxWidth="1400">
+
+            <!-- Header -->
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel>
+                    <TextBlock Text="{Binding GpuName}" Classes="title" />
+                    <TextBlock Text="{Binding Subtitle}" Classes="caption" Margin="0,2,0,0" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Border CornerRadius="14" Padding="14,6" Background="{x:Static local:Palette.Card}"
+                            BorderBrush="{Binding StatusBrush}" BorderThickness="1">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Ellipse Width="10" Height="10" Fill="{Binding StatusBrush}" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding Status}" />
+                        </StackPanel>
+                    </Border>
+                    <Button Content="Settings" Click="Settings_Click" ToolTip.Tip="Settings" />
+                </StackPanel>
+            </Grid>
+
+            <!-- Active alerts -->
+            <ItemsControl ItemsSource="{Binding Alerts}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="local:AlertViewModel">
+                        <Border Classes="infobar" BorderBrush="{Binding Brush}" Margin="0,0,0,6">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="{Binding Title}" Classes="strong" />
+                                <TextBlock Text="{Binding Detail}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <!-- GPU tiles -->
+            <Grid ColumnDefinitions="*,*,*,*,*" RowDefinitions="*,*" ColumnSpacing="12" RowSpacing="12">
+                <Border Classes="card">
+                    <StackPanel>
+                        <TextBlock Text="GPU core temperature" Classes="label" />
+                        <TextBlock Text="{Binding Temperature}" Classes="value" />
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="1" Classes="card">
+                    <StackPanel>
+                        <TextBlock Text="Memory temperature" Classes="label" />
+                        <TextBlock Text="{Binding MemoryTemperature}" Classes="value" />
+                        <TextBlock Text="Not reported by this card" IsVisible="{Binding !HasMemoryTemp}" Classes="caption" />
+                        <TextBlock Text="{Binding MemoryTempSource}" IsVisible="{Binding HasMemoryTemp}" Classes="caption" />
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="2" Classes="card">
+                    <StackPanel>
+                        <TextBlock Text="GPU load" Classes="label" />
+                        <TextBlock Text="{Binding Load}" Classes="value" />
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="3" Classes="card">
+                    <StackPanel>
+                        <TextBlock Text="Fans" Classes="label" />
+                        <TextBlock Text="{Binding Fans}" Classes="value" />
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="4" Classes="card">
+                    <StackPanel>
+                        <TextBlock Text="Core clock" Classes="label" />
+                        <TextBlock Text="{Binding CoreClock}" Classes="value" />
+                    </StackPanel>
+                </Border>
+                <Border Grid.Row="1" Grid.Column="3" Classes="card">
+                    <StackPanel>
+                        <TextBlock Text="Memory clock" Classes="label" />
+                        <TextBlock Text="{Binding MemoryClock}" Classes="value" />
+                    </StackPanel>
+                </Border>
+                <Border Grid.Row="1" Grid.Column="2" Classes="card">
+                    <!-- Details live in the tooltip: on the tile they wrapped to five lines and stretched the whole row. -->
+                    <ToolTip.Tip>
+                        <StackPanel Spacing="6" MaxWidth="360">
+                            <TextBlock Text="{Binding HotspotChannels}" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding HotspotSpread}" TextWrapping="Wrap" />
+                            <TextBlock Text="The hotspot is the hottest of the GPU's four thermal sensors (register #5), read 10 times a second; the value is the last second's average, failsafes use the peak. Die spread is the hotspot minus the coolest sensor: about 4 °C at idle and 25-32 °C at full load on an RTX 5080, far more points to poor cooler contact."
+                                       TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding HotspotHelp}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </ToolTip.Tip>
+                    <StackPanel>
+                        <TextBlock Text="GPU hotspot" Classes="label" />
+                        <TextBlock Text="{Binding Hotspot}" Classes="value" />
+                        <TextBlock Text="{Binding HotspotPeak}" TextWrapping="Wrap" Classes="caption" />
+                        <TextBlock Text="{Binding HotspotNote}" TextWrapping="Wrap" Classes="caption" />
+                        <HyperlinkButton Content="Get PawnIO" Padding="0" Margin="0,2,0,0" Click="GetPawnIo_Click"
+                                         IsVisible="{Binding OfferPawnIo}" />
+                    </StackPanel>
+                </Border>
+                <Border Grid.Row="1" Grid.ColumnSpan="2" Classes="card">
+                    <StackPanel>
+                        <TextBlock Text="Board power" Classes="label" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="{Binding Power}" Classes="value" />
+                            <TextBlock Text="{Binding PowerLimit}" VerticalAlignment="Bottom" Margin="0,0,0,3"
+                                       Foreground="{x:Static local:Palette.Secondary}" />
+                        </StackPanel>
+                        <ProgressBar Value="{Binding PowerPercent}" Maximum="100" Height="4" MinHeight="4" Margin="0,8,0,0"
+                                     Background="{x:Static local:Palette.Track}" />
+                    </StackPanel>
+                </Border>
+                <Border Grid.Row="1" Grid.Column="4" Classes="card">
+                    <StackPanel>
+                        <TextBlock Text="VRAM" Classes="label" />
+                        <TextBlock Text="{Binding Vram}" Classes="value" />
+                        <ProgressBar Value="{Binding VramPercent}" Maximum="100" Height="4" MinHeight="4" Margin="0,8,0,0"
+                                     Background="{x:Static local:Palette.Track}" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Fan control -->
+            <Border Classes="card" IsVisible="{Binding HasFanControl}">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="24">
+                    <StackPanel Spacing="10" MinWidth="320" MaxWidth="340">
+                        <TextBlock Text="Fan control" Classes="strong" />
+                        <ListBox SelectedIndex="{Binding FanModeIndex, Mode=TwoWay}" IsEnabled="{Binding FanControlsEnabled}"
+                                 AutomationProperties.Name="Fan control" Classes="segmented">
+                            <ListBox.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ListBox.ItemsPanel>
+                            <ListBoxItem Content="Auto" />
+                            <ListBoxItem Content="Driver" />
+                            <ListBoxItem Content="Fixed" />
+                            <ListBoxItem Content="Curve" />
+                        </ListBox>
+                        <!-- A Grid, not a horizontal StackPanel: the text wraps at the column's width, keeping "46 °C" together. -->
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                            <Ellipse Width="10" Height="10" Fill="{Binding FanStatusBrush}" VerticalAlignment="Top" Margin="0,5,0,0" />
+                            <TextBlock Grid.Column="1" Text="{Binding FanStatus}" TextWrapping="Wrap" />
+                        </Grid>
+                        <Button Content="Restart as administrator" Click="RestartElevated_Click" Classes="accent"
+                                IsVisible="{Binding FanNeedsAdmin}" />
+                        <StackPanel Orientation="Horizontal" Spacing="6" IsEnabled="{Binding FanControlsEnabled}">
+                            <TextBlock Text="Curve presets" VerticalAlignment="Center" Classes="caption" />
+                            <Button Content="Quiet" Tag="Quiet" Click="FanPreset_Click" Padding="10,3" />
+                            <Button Content="Balanced" Tag="Balanced" Click="FanPreset_Click" Padding="10,3" />
+                            <Button Content="Performance" Tag="Performance" Click="FanPreset_Click" Padding="10,3" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding FanInputs}" TextWrapping="Wrap" FontSize="12" Foreground="{x:Static local:Palette.Tertiary}" />
+                        <TextBlock Text="{Binding FanHelp}" TextWrapping="Wrap" Classes="caption" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Spacing="6">
+                        <TextBlock Classes="label">
+                            <Run Text="{Binding FanChartLabel}" />
+                            <Run Text="{Binding FanSpeedRange}" Foreground="{x:Static local:Palette.Tertiary}" />
+                        </TextBlock>
+                        <!-- What Auto / the driver does, above the plot: inside it, it was squeezed into the gap left of the target. -->
+                        <TextBlock x:Name="FanChartCaption" TextWrapping="Wrap" Classes="caption" IsVisible="False" />
+                        <Canvas x:Name="FanChart" Height="230" Background="Transparent" IsHitTestVisible="{Binding FanControlsEnabled}"
+                                PointerPressed="FanChart_PointerPressed" PointerMoved="FanChart_PointerMoved"
+                                PointerReleased="FanChart_PointerReleased" PointerCaptureLost="FanChart_PointerCaptureLost" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- ASUS board temperature sensors -->
+            <Border Classes="card" IsVisible="{Binding HasBoardTemps}">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="Board temperatures · ASUS sensors" Classes="strong" />
+                    <ItemsControl ItemsSource="{Binding BoardTemps}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" Spacing="28" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="local:BoardTempViewModel">
+                                <StackPanel MinWidth="90">
+                                    <TextBlock Text="{Binding Name}" Classes="label" />
+                                    <TextBlock Text="{Binding Value}" Classes="strong" Margin="0,2,0,0" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- 12V-2x6 connector -->
+            <Border Classes="card" IsVisible="{Binding HasConnector}">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="24">
+                    <StackPanel Spacing="10">
+                        <TextBlock Text="12V-2x6 connector · per pin" Classes="strong" />
+                        <ItemsControl ItemsSource="{Binding Pins}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" Spacing="14" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="local:PinViewModel">
+                                    <StackPanel Width="64" Spacing="4">
+                                        <Border Height="160" Width="28" HorizontalAlignment="Center" CornerRadius="4" ClipToBounds="True"
+                                                Background="{x:Static local:Palette.Track}">
+                                            <Rectangle VerticalAlignment="Bottom" RadiusX="4" RadiusY="4"
+                                                       Height="{Binding BarHeight}" Fill="{Binding Brush}" />
+                                        </Border>
+                                        <TextBlock Text="{Binding Label}" HorizontalAlignment="Center" Classes="caption" />
+                                        <TextBlock Text="{Binding Amps}" HorizontalAlignment="Center" FontWeight="SemiBold" />
+                                        <TextBlock Text="{Binding Volts}" HorizontalAlignment="Center" FontSize="12" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Spacing="12">
+                        <!-- 2 x 2 so the stats stay readable next to the pin bars at smaller window widths -->
+                        <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="8">
+                            <StackPanel>
+                                <TextBlock Text="Connector power" Classes="label" />
+                                <TextBlock Text="{Binding ConnectorWatts}" Classes="value" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Text="Total current" Classes="label" />
+                                <TextBlock Text="{Binding ConnectorAmps}" Classes="value" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="1">
+                                <TextBlock Text="Voltage spread" Classes="label" />
+                                <TextBlock Text="{Binding Spread}" Classes="value" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="1" Grid.Column="1">
+                                <TextBlock Text="Imbalance" Classes="label" />
+                                <TextBlock Text="{Binding Imbalance}" Classes="value" />
+                            </StackPanel>
+                        </Grid>
+
+                        <TextBlock Text="Connector power · last 60 s" Classes="label" />
+                        <Canvas x:Name="PowerChart" Height="80" Background="Transparent" />
+
+                        <TextBlock Text="Lowest pin voltage · last 60 s (dashed: warn / critical)" Classes="label" />
+                        <Canvas x:Name="VoltChart" Height="80" Background="Transparent" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <Border Classes="infobar" BorderBrush="{x:Static local:Palette.Info}" IsVisible="{Binding !HasConnector}">
+                <StackPanel Spacing="2">
+                    <TextBlock Text="No per-pin connector sensor" Classes="strong" />
+                    <TextBlock Text="{Binding NoConnectorMessage}" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Window>
