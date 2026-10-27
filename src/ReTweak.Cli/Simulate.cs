@@ -706,6 +706,8 @@ static class Simulate
                                OperatingSystem.IsWindows() ? Refused("Fans.GameFolders", "[\"Games\"]") : "n/a: full paths are checked on Windows" };
         // The default settings (game folder C:\Games) must load on Linux too, or every fan setting would reset there.
         Check("Settings: the default game folder passes the checks on this OS", new FanOptions().Validate() is null, new FanOptions().Validate() ?? "valid");
+        // A missing ~/.local/share once made it the relative "ReTweak", under whatever folder ReTweak started in.
+        Check("Settings: the settings folder is a full path", Path.IsPathFullyQualified(AppSettings.Folder), AppSettings.Folder);
         Check("--set refuses unknown names, bad values and settings the checks would reset", !refusals.Contains("accepted"),
               string.Join(" | ", refusals));
 

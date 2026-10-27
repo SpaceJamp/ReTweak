@@ -213,6 +213,9 @@ public sealed partial class MainViewModel : Observable, IDisposable
         };
         HotspotHelp = hotspotState == HotspotAvailability.NotApplicable
             ? "This card's driver doesn't report a hotspot."
+            : !OperatingSystem.IsWindows()
+            ? "RTX 50 drivers no longer report the hotspot. On Linux ReTweak reads it from the GPU's temperature registers " +
+              "through its retweak-hotspot kernel module (read-only; see the README's Linux section)."
             : "RTX 50 drivers no longer report the hotspot. ReTweak can read it from the GPU's temperature " +
               "registers through PawnIO, an open-source, signed driver also used by LibreHardwareMonitor and " +
               "FanControl. ReTweak only loads PawnIO's signed NVIDIA module, which can only read those registers. " +
@@ -365,7 +368,9 @@ public sealed partial class MainViewModel : Observable, IDisposable
         inputs.Add("load, power, video engines");
         if (_fan.Options.UseForegroundApp) inputs.Add("foreground app");
         FanInputs = _fan.Options.Mode != FanMode.Smart ? "" // only Auto uses them
-            : (s.HotspotC is not null ? "Auto sees (PawnIO): " : "Auto sees (install PawnIO for more): ") + string.Join(", ", inputs);
+            : (s.HotspotC is not null ? (OperatingSystem.IsWindows() ? "Auto sees (PawnIO): " : "Auto sees: ")
+               : OperatingSystem.IsWindows() ? "Auto sees (install PawnIO for more): " : "Auto sees (load retweak-hotspot for more): ")
+              + string.Join(", ", inputs);
         // The restart button is a UAC prompt: Windows only (on Linux the status says it needs root).
         FanNeedsAdmin = st.NeedsAdmin && !autoUnelevated && !Elevation.IsAdmin && OperatingSystem.IsWindows();
         FanStatusBrush = st.Severity > AlertSeverity.None ? Palette.For(st.Severity) : st.Mode == FanMode.Driver ? Palette.Muted : Palette.Ok;
