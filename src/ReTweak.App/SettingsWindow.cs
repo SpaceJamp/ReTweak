@@ -374,7 +374,7 @@ internal sealed class SettingsWindow : Window
         var save = new Button { Content = "Save", Classes = { "accent" }, IsDefault = true, MinWidth = 90 };
         var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 90 };
         cancel.Click += (_, _) => Close(null);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right,
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center,
                                        Margin = new Thickness(20, 12), Children = { save, cancel } };
         DockPanel.SetDock(buttons, Dock.Bottom);
         Content = new DockPanel { Children = { buttons, new ScrollViewer { Content = panel } } };
