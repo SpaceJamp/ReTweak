@@ -49,10 +49,24 @@ Close GPU Tweak III and other fan tools first. ReTweak warns when another progra
 
 ### Linux
 
+One AppImage holds the window and the CLI. Build it with the .NET 10 SDK and
+[appimagetool](https://github.com/AppImage/appimagetool/releases) on your PATH:
+
 ```bash
-dotnet publish src/ReTweak.App -c Release -r linux-x64 --self-contained   # the window
-dotnet publish src/ReTweak.Cli -c Release -r linux-x64 --self-contained   # the CLI and the service
+tools/make-appimage.sh   # artifacts/appimage/ReTweak-x86_64.AppImage
 ```
+
+```bash
+./ReTweak-x86_64.AppImage                # the window
+./ReTweak-x86_64.AppImage cli            # the CLI: a snapshot; add --fans, --run, --settings...
+./ReTweak-x86_64.AppImage cli --simulate
+```
+
+An AppImage needs FUSE, which desktop installs have; without it, add `--appimage-extract-and-run`. For the
+[service](#linux-details), unpack it instead (`./ReTweak-x86_64.AppImage --appimage-extract`, then copy
+`squashfs-root/usr/bin` to `/opt/retweak`): the service hands the fans back when it stops, and that shouldn't depend on
+mounting an image. Or build the two programs yourself with `dotnet publish src/ReTweak.App` and
+`dotnet publish src/ReTweak.Cli` (`-c Release -r linux-x64 --self-contained`).
 
 The window is **Wayland only** (no X11 or XWayland): it needs a Wayland desktop such as GNOME, KDE Plasma, Hyprland or
 Sway. Without one (an X11 session, a console, or WSL, whose compositor is too old) it says so and exits, and the CLI does
@@ -248,7 +262,7 @@ development, but use the installed copy for Start with Windows.
 | `src/ReTweak.App` | Avalonia dashboard (Windows, and Wayland on Linux; tray and notifications on Windows) |
 | `src/ReTweak.Cli` | Console readout, alerts, benchmark, simulations, log replay, the headless control loop |
 | `linux/` | systemd service and the hotspot kernel module |
-| `tools/` | Installer, icon generator, load-test analysis |
+| `tools/` | Windows installer, Linux AppImage builder, icon generator, load-test analysis |
 | `research/` | Reverse-engineering scripts used to recover the sensor protocol |
 | `docs/` | Protocol and measurement notes |
 
