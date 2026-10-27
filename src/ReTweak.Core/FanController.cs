@@ -543,10 +543,11 @@ public sealed class FanController : IDisposable
         var activity = o.AdaptToActivity && t.Activity is { } sample ? _activity.Update(sample) : ActivityKind.Unknown;
         var profile = activity != ActivityKind.Unknown && o.Activities.TryGetValue(activity, out var p)
             ? p : new ActivityProfile(o.SmartTargetHotspotC, o.SmartPriority, 3);
-        // A listed game in a lobby is Gaming, but no warmer than the desktop it's as light as.
-        if (activity == ActivityKind.Gaming && _activity.LightListedGame
-            && o.Activities.TryGetValue(ActivityKind.Desktop, out var desktop) && desktop.TargetHotspotC < profile.TargetHotspotC)
-            profile = profile with { TargetHotspotC = desktop.TargetHotspotC };
+        // A listed game in a lobby is Gaming, but runs like the desktop it's as light as: its target, tuning and no
+        // gaming hold. With only the target borrowed, a 2 °C bump at 60 W held the fans up to 72% (log, 2026-10-27).
+        bool lightGame = activity == ActivityKind.Gaming && _activity.LightListedGame
+                         && o.Activities.TryGetValue(ActivityKind.Desktop, out var desktop) && desktop.TargetHotspotC < profile.TargetHotspotC;
+        if (lightGame) profile = o.Activities[ActivityKind.Desktop];
         SmartTargetC = profile.TargetHotspotC;
         var tune = FanOptions.SmartTuning.For(profile.Priority);
         // Games and renders dip for a few seconds (a menu, a lighter scene) and the hotspot follows the power
@@ -556,7 +557,7 @@ public sealed class FanController : IDisposable
         // on the way up, so no limit cycle at a steady load.
         // Attack/release: a new high counts at once and is held for HeavyHoldSeconds, then eases down. A loading
         // screen shorter than the hold doesn't register at all.
-        bool heavy = activity is ActivityKind.Gaming or ActivityKind.Compute;
+        bool heavy = activity is ActivityKind.Gaming or ActivityKind.Compute && !lightGame;
         var nowT = _clock();
         // A dip just ended (load back at its held level): the die cooled a little during it and needs a few seconds
         // to warm back up. One more hold covers that, so the fans don't ease off just as the load returns.
