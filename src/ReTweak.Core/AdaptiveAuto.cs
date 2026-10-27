@@ -158,7 +158,10 @@ public sealed class ActivityClassifier
             return (ActivityKind.Gaming, $"{app} ({source}) at {load:F0}% load");
         }
         if (enc >= 20 && !fullscreen) return (ActivityKind.Compute, $"video encoder at {enc:F0}%");
-        if (load >= 85 && swing < 0.03 && !fullscreen) return (ActivityKind.Compute, $"steady {load:F0}% load");
+        // Not from Gaming: a game still rendering at 99 % with another window in front turned into Compute after 15 s
+        // and took Compute's settings (Hogwarts Legacy, 2026-10-27). Renders are still caught by name above.
+        if (load >= 85 && swing < 0.03 && !fullscreen && _current != ActivityKind.Gaming)
+            return (ActivityKind.Compute, $"steady {load:F0}% load");
         // Counted in seconds, not averaged: an RTX 5080 decodes YouTube at 1 % with the odd 0 % second (whole percents
         // only), and reads exactly 0 with nothing playing. A 1 % average fell short in 82 of 111 ten-second windows of a
         // real recording (2026-10-24), flipping to Desktop 13 times in 27 min; the fewest active seconds was 5 of 10.
