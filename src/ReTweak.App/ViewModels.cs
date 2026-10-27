@@ -58,8 +58,9 @@ public sealed record AlertViewModel(string Key, string Title, string Detail, IBr
 public sealed partial class MainViewModel : Observable, IDisposable
 {
     /// <summary>
-    /// The connector charts' span. Kept by age, not count: the chip's rate varies (~5 Hz, but 1.9 Hz measured on an
-    /// RTX 5080 Astral, 2026-10-27), and a fixed 300 points stretched "last 60 s" to over 2.5 minutes.
+    /// The connector charts' span. Kept by age, not count: the chip publishes a frame every ~600 ms
+    /// (docs/power-detector.md; 1.9 a second measured 2026-10-27), and 300 points, meant as 60 s at 5 Hz, stretched
+    /// "last 60 s" to over 2.5 minutes.
     /// </summary>
     public const double HistorySeconds = 60;
 
