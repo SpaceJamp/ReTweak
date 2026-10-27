@@ -1066,6 +1066,18 @@ static class Simulate
         }
         Check("Games: a game wobbling around 40 % load keeps one profile", profileFlips == 0, $"{profileFlips} profile switches in 100 s");
 
+        // Switching to another window from a lobby: Gaming is held for a while, and must stay on the light profile.
+        var awayCls = new ActivityClassifier { Games = ["RobloxPlayerBeta"] };
+        for (int s = 0; s < 20; s++) awayCls.Update(new ActivitySample(15, 5, 0, 0, 0.15, false, "RobloxPlayerBeta", robloxPath));
+        bool lightAway = true;
+        for (int s = 0; s < 10; s++)
+        {
+            awayCls.Update(new ActivitySample(15, 5, 0, 0, 0.15, false, "Claude", @"C:\Program Files\Claude\Claude.exe"));
+            if (awayCls.Current == ActivityKind.Gaming) lightAway &= awayCls.LightListedGame;
+        }
+        Check("Games: switching away from a lobby keeps the light profile while Gaming is held",
+              lightAway && awayCls.Current == ActivityKind.Gaming, $"still {awayCls.Current} after 10 s away, light the whole time: {lightAway}");
+
         // The same game getting busy (90 -> 120 W) moves from Desktop's profile (40 °C, Balanced) to Gaming's (65 °C, Tight).
         // The lobby already ran above 40 °C at ~90 W; a target easing up from 40 °C under the new, tighter tuning met a big
         // error at once and swung the fans 55 -> 71 -> 30 % in 12 s (log, 2026-10-27).

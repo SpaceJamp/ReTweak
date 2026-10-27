@@ -143,8 +143,10 @@ public sealed class ActivityClassifier
         bool fullscreen = latest.Fullscreen;
         string? computeApp = ComputeApps.FirstOrDefault(a => app.Contains(a, StringComparison.OrdinalIgnoreCase));
 
-        bool wasLight = LightListedGame;
-        LightListedGame = false;
+        // Stays light while Gaming is held after the game leaves the front (15 s) and the load stays under the busy point:
+        // switching to another window flipped a lobby to Gaming's profile at 15 % load (log, 2026-10-27 18:51).
+        bool wasLight = LightListedGame && _current == ActivityKind.Gaming;
+        LightListedGame = wasLight && load < 45;
         if (computeApp is not null && load >= 20) return (ActivityKind.Compute, $"{app} with {load:F0}% GPU load");
         // A game from the user's list in front is Gaming at any load, so a lobby counts too (Roblox open at 56 W read as
         // Desktop, 2026-10-27). Before the steady-load Compute rule: a GPU-bound windowed game is still a game.
