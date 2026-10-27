@@ -28,8 +28,8 @@ public readonly record struct ActivitySample(double? GpuLoad, double? MemoryLoad
 /// <item>Compute: a known render/AI/encode program with real GPU load; or the encoder busy outside a
 /// fullscreen app; or very high, steady load (power varies little) outside a fullscreen app.</item>
 /// <item>Video: the decode engine busy while the 3D load stays moderate.</item>
-/// <item>Gaming: a fullscreen app with real GPU load (not a browser or media player); or high load whose
-/// power swings frame to frame.</item>
+/// <item>Gaming: a fullscreen app with real GPU load (not a browser or media player); or 40 %+ GPU load in any
+/// window, steady or swinging.</item>
 /// <item>Idle: next to no load or power.</item>
 /// <item>Desktop: anything else.</item>
 /// </list>
@@ -122,7 +122,11 @@ public sealed class ActivityClassifier
         if (decActive >= 3 && load < 50) return (ActivityKind.Video, $"video decoder active {decActive} of the last {_recent.Count} s");
         bool notGame = FullscreenNotGames.Any(a => app.Contains(a, StringComparison.OrdinalIgnoreCase));
         if (fullscreen && load >= 25 && !notGame) return (ActivityKind.Gaming, $"fullscreen {app} at {load:F0}% load");
-        if (load >= 40 && swing >= 0.03) return (ActivityKind.Gaming, $"{load:F0}% load, power swinging ±{swing * 100:F0}%");
+        // Any 40 %+ load left after Compute and Video is a game, steady or not. Requiring the power to swing dropped a
+        // windowed game running steady at ~240 W to Desktop 13 times (log, 2026-10-26), and the Desktop target sent
+        // the fans to 100 % for 10 minutes. Steady compute work is caught by the rules above.
+        if (load >= 40)
+            return (ActivityKind.Gaming, swing >= 0.03 ? $"{load:F0}% load, power swinging ±{swing * 100:F0}%" : $"{load:F0}% load, steady");
         // Idle with hysteresis: idle load wanders around 3-7%, which flipped Idle/Desktop every 15-30 s (log, 2026-10-20).
         bool idle = _current == ActivityKind.Idle
             ? load < 10 && (power ?? 0) < 0.18 && (dec ?? 0) < 3
