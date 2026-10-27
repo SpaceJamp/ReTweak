@@ -681,8 +681,8 @@ static class Simulate
             var st = new FanStatus(FanMode.Smart, fan, "", Activity: ActivityKind.Desktop);
             summary = minute.Add(TimeSpan.FromSeconds(t), snap, st, failsafe: false, targetC: 42);
         }
-        Check("Logs: the minute summary keeps a short surge and the driver's ticks",
-              summary is { Ticks: 61, FanMax: 100, DriverTicks: 1, CoreMaxC: 42, AverageMaxC: 43, TargetC: 42, Activity: "Desktop" }
+        Check("Logs: the minute summary keeps a short surge, the driver's ticks and how much the fans moved",
+              summary is { Ticks: 61, FanMax: 100, FanMin: 34, FanChanges: 2, FanTravel: 132, DriverTicks: 1, CoreMaxC: 42, AverageMaxC: 43, TargetC: 42, Activity: "Desktop" }
               && summary.FanAvg is > 34 and < 40,
               summary is null ? "no summary after 60 s" : $"{summary}");
     }

@@ -157,7 +157,7 @@ everyone can read it), otherwise `%LocalAppData%\ReTweak\diagnostics`.
 
 | Level | Adds |
 |---|---|
-| Events | startup environment (driver, GPU, PawnIO, admin, other fan tools running), settings changes, alerts raised and cleared, fan mode and activity changes, a fan summary every minute (activity, target, fan % and temperatures, average and max), errors and crashes with stack traces |
+| Events | startup environment (driver, GPU, PawnIO, admin, other fan tools running), settings changes, alerts raised and cleared, fan mode and activity changes, a game switching between light and busy, a fan summary every minute (activity, target, fan % average, highest and lowest, how often and how far the fans moved, temperatures), errors and crashes with stack traces |
 | Detailed | every sensor snapshot (all temperatures, clocks, load, power, fans), every connector frame, every fan-controller decision with its internal terms, driver-call timing (count, mean, p95, max, failures per NVML / NVAPI / I2C / PawnIO call every 10 s, plus any slow or failed call) |
 | Everything | raw hotspot register reads at 10 Hz |
 

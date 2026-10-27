@@ -312,6 +312,7 @@ public sealed class FanController : IDisposable
     private bool _loadWasLow;
     private double? _easedTarget;
     private double _easeTo; // the target being eased towards; a new one may start the ease from the temperature
+    private bool _wasGaming, _wasLightGame; // last tick's Gaming state, to log light <-> busy switches
     /// <summary>How long a change of target (another activity, or a new setting) takes to arrive in full.</summary>
     public const double TargetEaseSeconds = 20;
     /// <summary>
@@ -560,6 +561,12 @@ public sealed class FanController : IDisposable
         bool lightGame = activity == ActivityKind.Gaming && _activity.LightListedGame
                          && o.Activities.TryGetValue(ActivityKind.Desktop, out var desktop) && desktop.TargetHotspotC < profile.TargetHotspotC;
         if (lightGame) profile = o.Activities[ActivityKind.Desktop];
+        // Within Gaming, light <-> busy swaps the whole profile but isn't an activity change: log it as its own event
+        // (the 55 -> 71 -> 30 % swing of 2026-10-27 was one, and only the Debug ticks showed it).
+        if (activity == ActivityKind.Gaming && SmartProfile is not null && _wasGaming && lightGame != _wasLightGame)
+            Diag.Info(DiagCategory.Fan, "game profile changed",
+                      new { to = lightGame ? "light (Desktop's profile)" : "busy (Gaming's profile)", reason = _activity.Reason, profile });
+        (_wasGaming, _wasLightGame) = (activity == ActivityKind.Gaming, lightGame);
         SmartProfile = profile;
         var tune = FanOptions.SmartTuning.For(profile.Priority);
         // Games and renders dip for a few seconds (a menu, a lighter scene) and the hotspot follows the power
