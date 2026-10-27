@@ -22,7 +22,8 @@ going wrong.
   settings (target, tuning, look-ahead) when they're cooler (Windows; set in Settings → Auto).
   Every sensor votes against its own limit (hotspot and its 4 sensors, core, memory or each memory chip,
   ASUS VRMs) and the one closest to its limit sets the speed; a rising load is projected a few seconds
-  ahead, and it learns how much airflow your card needs at each power level. With PawnIO it sees the
+  ahead, and it learns how much airflow your card needs at each power level. It holds a speed through the
+  temperature's normal wobble and moves once the change needed is 5% or more. With PawnIO it sees the
   hotspot and per-chip memory temperatures too. Optional 0 RPM in Auto: at light load (idle, desktop, video,
   under 25% power) and below a hotspot temperature you choose, the driver gets the fans so they can stop; they
   come back 5 °C higher and then run at least a minute. Also: Driver (the card's own curve) with a safety net, a fixed speed, or a 5-point curve (drag the points

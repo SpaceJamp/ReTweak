@@ -829,6 +829,8 @@ static class Simulate
     }
 
     private static int SpeedChanges(IEnumerable<int> fan) => fan.Zip(fan.Skip(1)).Count(x => x.First != x.Second);
+    /// <summary>Total fan movement, % summed over every change: a 10% step counts ten times a 1% one.</summary>
+    private static int SpeedTravel(IEnumerable<int> fan) => fan.Zip(fan.Skip(1)).Sum(x => Math.Abs(x.First - x.Second));
 
     private static void SmartCheck()
     {
@@ -890,8 +892,9 @@ static class Simulate
         var tight = RunPlant(smart with { SmartPriority = SmartPriority.Tight }, t => 250 + 60 * Math.Sin(t / 20.0), 500);
         double Rms(PlantRun r) => Math.Sqrt(r.HotspotC.Skip(200).Average(h => (h - 80) * (h - 80)));
         Check("Auto (smart): Tight holds closer, Quiet changes speed less (varying load)",
-              Rms(tight) < Rms(quiet) && SpeedChanges(quiet.FanPercent.Skip(200)) < SpeedChanges(tight.FanPercent.Skip(200)),
-              $"RMS error Quiet {Rms(quiet):F1} / Tight {Rms(tight):F1} °C; speed changes Quiet {SpeedChanges(quiet.FanPercent.Skip(200))} / Tight {SpeedChanges(tight.FanPercent.Skip(200))}");
+              Rms(tight) < Rms(quiet) && SpeedTravel(quiet.FanPercent.Skip(200)) < SpeedTravel(tight.FanPercent.Skip(200)),
+              $"RMS error Quiet {Rms(quiet):F1} / Tight {Rms(tight):F1} °C; fan movement Quiet {SpeedTravel(quiet.FanPercent.Skip(200))}% / Tight {SpeedTravel(tight.FanPercent.Skip(200))}% " +
+              $"({SpeedChanges(quiet.FanPercent.Skip(200))} / {SpeedChanges(tight.FanPercent.Skip(200))} steps)");
 
         var bumpless = RunPlant(smart, _ => 300, 3, startC: 80, driverSpeed: 55);
         Check("Auto (smart) takes over from wherever the driver had the fans", Math.Abs(bumpless.FanPercent[0] - 55) <= 10,
@@ -1065,6 +1068,44 @@ static class Simulate
         double gamingErr = gaming.HotspotC.Skip(350).Max(h => Math.Abs(h - gTarget));
         Check($"Auto while gaming holds the Gaming target ({gTarget:F0} °C)", gamingErr <= 2.5 && gaming.Statuses[^1].Activity == ActivityKind.Gaming,
               $"within {gamingErr:F1} °C of {gTarget:F0}; {gaming.Statuses[^1].Text}");
+
+        // A steady game at 310 W on Tight, steering on the average (Hellraiser, 2026-10-27): the temperature's own wobble
+        // moved the fans 84 times in 11 minutes. Auto should hold a speed through it at the same temperature.
+        var steadyGame = auto with { SmartInput = SmartInput.Average, Activities = new Dictionary<ActivityKind, ActivityProfile>(FanOptions.DefaultActivities)
+            { [ActivityKind.Gaming] = new(65, SmartPriority.Tight, 5) } };
+        // Hotspot ~10 °C over the core, as measured (core 59, hotspot 69 °C), so the average reads the die - 1.95 °C.
+        // Power wanders like the real game's: 310 W, standard deviation ~24 W, a few watts a second.
+        var wobble = RunPlant(steadyGame, t => 310 + 25 * Math.Sin(t / 23.0) + 15 * Math.Sin(t / 5.3), 600, startC: 45, activity: Game, spreadPerWatt: 0.01, cooling: 1.6);
+        var wobbleFans = wobble.FanPercent.Skip(240).ToList();
+        double wobbleErr = wobble.HotspotC.Skip(240).Average(h => h - 1.95 - 65);
+        // Without the hold (OutputHoldPercent 0) this run made 82 changes, fans 38-54%, -4.4 °C: fewer changes, same temperature.
+        Check("Auto holds a speed through the temperature's wobble at a steady game load",
+              SpeedChanges(wobbleFans) <= 25 && Math.Abs(wobbleErr - -4.4) <= 0.5,
+              $"{SpeedChanges(wobbleFans)} speed changes in {wobbleFans.Count} s, fans {wobbleFans.Min()}-{wobbleFans.Max()}%, " +
+              $"average {wobbleErr:+0.0;-0.0} °C from target");
+
+        // ...and just under full speed (weaker cooling, ~96% needed), where holding the capped speed kept the fans at 100%
+        // for 5 minutes under target (Hellraiser, 2026-10-27). The hold mustn't make it louder on average.
+        var nearFull = RunPlant(steadyGame, t => 310 + 25 * Math.Sin(t / 23.0) + 15 * Math.Sin(t / 5.3), 600, startC: 45, activity: Game,
+                                spreadPerWatt: 0.01, cooling: 0.665);
+        var nearFans = nearFull.FanPercent.Skip(240).ToList();
+        double nearErr = nearFull.HotspotC.Skip(240).Average(h => h - 1.95 - 65);
+        // Without the hold: fans averaged 94.5%, 159 s at 100%, 82 changes, +0.2 °C.
+        Check("...and holding just under full speed doesn't keep the fans at 100%",
+              nearFans.Average() <= 95 && SpeedChanges(nearFans) <= 41 && Math.Abs(nearErr) <= 1,
+              $"fans averaged {nearFans.Average():F1}%, {nearFans.Count(f => f >= 100)} s at 100%, {SpeedChanges(nearFans)} changes, {nearErr:+0.0;-0.0} °C from target");
+
+        // Same game, but the hotspot runs ~30 °C over the core, so it rides the 80 °C ceiling with the fans mid-range.
+        // The ceiling squeezed the whole target-to-failsafe span into its 3 °C band (~47% fan per °C on Tight) and read
+        // the raw hotspot, whose noise swung the fans 48 -> 98% within seconds: 297 changes, 44-100%. The hotspot here
+        // also follows the power wave by ~±3 °C, so the fans must follow it; the check is that the noise no longer does.
+        var atCeiling = RunPlant(steadyGame, t => 310 + 25 * Math.Sin(t / 23.0) + 15 * Math.Sin(t / 5.3), 600, startC: 45, activity: Game,
+                                 spreadPerWatt: 0.075, cooling: 1.6);
+        var ceilFans = atCeiling.FanPercent.Skip(240).ToList();
+        double ceilHot = atCeiling.HotspotC.Skip(240).Select((h, k) => h + 0.075 * (310 + 25 * Math.Sin((k + 240) / 23.0) + 15 * Math.Sin((k + 240) / 5.3))).Average();
+        Check("Auto holds the hotspot under the ceiling without chasing its noise",
+              SpeedChanges(ceilFans) <= 150 && ceilHot <= 80,
+              $"{SpeedChanges(ceilFans)} speed changes in {ceilFans.Count} s, fans {ceilFans.Min()}-{ceilFans.Max()}%, hotspot averaged {ceilHot:F1} °C (ceiling 80)");
 
         // A game at ~320 W with short dips to ~210 W (menus, lighter scenes), as in a real log where Auto then
         // swung the fans 100% → 52% → 100%. The hotspot follows the power at once (die spread), so each dip reads
