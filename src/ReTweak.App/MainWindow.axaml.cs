@@ -39,6 +39,13 @@ public sealed partial class MainWindow : Window
             (Width, Height) = (Math.Min(Width, work.Width), Math.Min(Height, work.Height));
             (MinWidth, MinHeight) = (Math.Min(MinWidth, work.Width), Math.Min(MinHeight, work.Height));
         }
+        // Windows 11's Mica, as the WinUI version had; where the OS can't do it, keep the gray background.
+        TransparencyLevelHint = [WindowTransparencyLevel.Mica];
+        Background = Brushes.Transparent;
+        Opened += (_, _) =>
+        {
+            if (ActualTransparencyLevel != WindowTransparencyLevel.Mica) Background = Palette.Window;
+        };
         if (viewModel is null) return;
 
         ViewModel.HistoryChanged += RedrawCharts;

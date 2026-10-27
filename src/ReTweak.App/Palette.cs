@@ -15,6 +15,7 @@ internal static class Palette
     // WinUI's dark-theme values: secondary / tertiary text, cards, empty bar tracks, chart grid lines.
     public static IBrush Secondary { get; } = Make(0xC5, 0xFF, 0xFF, 0xFF);
     public static IBrush Tertiary { get; } = Make(0x87, 0xFF, 0xFF, 0xFF);
+    public static IBrush Window { get; } = Make(0xFF, 0x20, 0x20, 0x20);
     public static IBrush Card { get; } = Make(0x0D, 0xFF, 0xFF, 0xFF);
     public static IBrush CardStroke { get; } = Make(0x19, 0x00, 0x00, 0x00);
     public static IBrush Track { get; } = Make(0x3F, 0xFF, 0xFF, 0xFF);
