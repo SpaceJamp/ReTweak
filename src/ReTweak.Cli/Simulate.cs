@@ -654,6 +654,21 @@ static class Simulate
               deleted.SequenceEqual(["diag-20261024-010000-000-1.jsonl", "diag-20261024-020000-000-1.jsonl"]),
               $"deleted {string.Join(", ", deleted)}");
 
+        // Rotation lists the folder, then reads sizes. Another ReTweak may delete a log in between: the sizes must come
+        // from the listing (no throw), not from asking the file again (throws, which ended the log writer).
+        string raceDir = Path.Combine(Path.GetTempPath(), $"retweak-race-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(raceDir);
+        string raceFile = Path.Combine(raceDir, "diag-20261026-000000-000-1.jsonl");
+        File.WriteAllText(raceFile, new string('x', 1000));
+        var listed = new DirectoryInfo(raceDir).GetFiles("diag-*.jsonl");
+        File.Delete(raceFile);
+        string fromListing, askedAgain;
+        try { fromListing = $"{listed[0].Length} bytes"; } catch (Exception e) { fromListing = $"threw {e.GetType().Name}"; }
+        try { askedAgain = $"{new FileInfo(raceFile).Length} bytes"; } catch (Exception e) { askedAgain = $"threw {e.GetType().Name}"; }
+        Directory.Delete(raceDir, recursive: true);
+        Check("Logs: a log deleted mid-rotation doesn't break the size check", fromListing == "1000 bytes" && askedAgain.StartsWith("threw"),
+              $"from the listing: {fromListing}; asking the file again (old code): {askedAgain}");
+
         // A minute of ticks: a 3 s surge to 100 % in the middle, one tick with the driver in charge.
         var gpu = new GpuInfo(0, "test", 1, 0x2C02, 0x1043, 0x89DE);
         var minute = new FanMinute();
