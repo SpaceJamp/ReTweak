@@ -27,10 +27,7 @@ if (diagLevel != DiagLevel.Off)
 {
     // Same rule as the app: elevated, only into the admin-only %ProgramData% folder. Root on Linux: /var/log, root-only already.
     bool windowsAdmin = TrustedPaths.IsElevated && OperatingSystem.IsWindows();
-    string diagFolder = windowsAdmin
-        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ReTweak", "diagnostics")
-        : TrustedPaths.IsElevated ? "/var/log/retweak"
-        : Path.Combine(AppSettings.Folder, "diagnostics");
+    string diagFolder = Diag.DefaultFolder;
     if (windowsAdmin && !TrustedPaths.EnsureAdminOnlyFolder(diagFolder))
     {
         Console.WriteLine($"Couldn't secure {diagFolder}; running without the diagnostic log.");

@@ -57,7 +57,11 @@ public sealed record AlertViewModel(string Key, string Title, string Detail, IBr
 
 public sealed partial class MainViewModel : Observable, IDisposable
 {
-    public const int HistoryLength = 300; // 60 s at the chip's ~5 Hz
+    /// <summary>
+    /// The connector charts' span. Kept by age, not count: the chip's rate varies (~5 Hz, but 1.9 Hz measured on an
+    /// RTX 5080 Astral, 2026-10-27), and a fixed 300 points stretched "last 60 s" to over 2.5 minutes.
+    /// </summary>
+    public const double HistorySeconds = 60;
 
     private readonly GpuMonitor _monitor;
     private readonly ConnectorSampler? _sampler;
@@ -183,8 +187,9 @@ public sealed partial class MainViewModel : Observable, IDisposable
     /// <summary>Raised on the UI thread when the fan status or curve changes.</summary>
     public event Action? FanChanged;
 
-    public List<double> PowerHistory { get; } = [];
-    public List<double> VoltHistory { get; } = [];
+    /// <summary>(seconds since boot, value) per connector frame, oldest first, the last <see cref="HistorySeconds"/>.</summary>
+    public List<(double T, double V)> PowerHistory { get; } = [];
+    public List<(double T, double V)> VoltHistory { get; } = [];
     public event Action? HistoryChanged;
 
     /// <summary>Raised on the UI thread when an alert appears or escalates.</summary>
@@ -386,10 +391,10 @@ public sealed partial class MainViewModel : Observable, IDisposable
     }
 
     public FanOptions FanOptions => _settings.Fans;
-    /// <summary>What Auto thinks you're doing right now, and the hotspot target it's holding for it.</summary>
+    /// <summary>What Auto thinks you're doing right now, and the profile it's holding for it.</summary>
     public ActivityKind FanActivity => _fan?.Status.Activity ?? ActivityKind.Unknown;
-    public double FanTargetC => FanActivity != ActivityKind.Unknown && FanOptions.Activities.TryGetValue(FanActivity, out var p)
-        ? p.TargetHotspotC : FanOptions.SmartTargetHotspotC;
+    /// <summary>From the controller, not worked out again here: a light listed game runs on the Desktop profile.</summary>
+    public ActivityProfile FanProfile => _fan?.SmartProfile ?? new ActivityProfile(FanOptions.SmartTargetHotspotC, FanOptions.SmartPriority, 3);
     /// <summary>Which sensors Auto can use: more with PawnIO (hotspot, its sensors, memory chips).</summary>
     private string _fanInputs = "";
     public string FanInputs { get => _fanInputs; private set => Set(ref _fanInputs, value); }
@@ -422,10 +427,12 @@ public sealed partial class MainViewModel : Observable, IDisposable
         }
     }
 
-    private static void Push(List<double> list, double value)
+    private static void Push(List<(double T, double V)> list, double value)
     {
-        list.Add(value);
-        if (list.Count > HistoryLength) list.RemoveAt(0);
+        double now = Environment.TickCount64 / 1000.0;
+        list.Add((now, value));
+        int recent = list.FindIndex(p => p.T >= now - HistorySeconds); // never -1: the newest point is recent
+        if (recent > 0) list.RemoveRange(0, recent);
     }
 
     private void OnAlert(Alert a)

@@ -1021,6 +1021,8 @@ static class Simulate
             var nextDoor = FeedGame(15, "tool", @"C:\GamesTools\tool.exe", [@"C:\Games"]);
             Check("Games: anything run from C:\\Games is Gaming; C:\\GamesTools isn't", inFolder == ActivityKind.Gaming && nextDoor == ActivityKind.Desktop,
                   $"C:\\Games: {inFolder}, C:\\GamesTools: {nextDoor}");
+            var wholeDrive = FeedGame(11, "notepad", @"C:\Windows\System32\notepad.exe", [@"C:\"]);
+            Check("Games: a whole drive as a game folder doesn't make everything a game", wholeDrive == ActivityKind.Desktop, $"{wholeDrive}");
         }
 
         // A recognised game that's light keeps the cooler target (Desktop 40 °C), heavy it uses Gaming's (57 °C).

@@ -221,7 +221,7 @@ public sealed partial class MainWindow : Window
 
     // The fan chart is rebuilt only when its size, the settings or a drag change; the once-a-second
     // update just moves the "now" dot (rebuilding ~60 elements every second cost ~10% of a core).
-    private (double W, double H, FanOptions? Options, ActivityKind Activity)? _fanChartKey;
+    private (double W, double H, FanOptions? Options, ActivityKind Activity, ActivityProfile Profile)? _fanChartKey;
     private Ellipse? _fanNowDot;
 
     private static Line Rule(double x1, double y1, double x2, double y2, IBrush stroke, double thickness, params double[] dashes) => new()
@@ -244,7 +244,8 @@ public sealed partial class MainWindow : Window
         if (w <= 0 || h <= 0) return;
 
         var o = ViewModel.FanOptions;
-        var key = (w, h, (FanOptions?)o, ViewModel.FanActivity); // the target line moves with the activity
+        // The target line moves with the activity, and with the profile (a lobby runs on Desktop's while still Gaming).
+        var key = (w, h, (FanOptions?)o, ViewModel.FanActivity, ViewModel.FanProfile);
         if (_dragCurve is null && _fanChartKey == key && _fanNowDot is not null)
         {
             PlaceNowDot(_fanNowDot, o);
@@ -323,9 +324,9 @@ public sealed partial class MainWindow : Window
             // No curve: Auto finds the speed itself. Show the target for the current activity, its dead band
             // and the ceiling.
             var activity = ViewModel.FanActivity;
-            var priority = activity != ActivityKind.Unknown && o.Activities.TryGetValue(activity, out var prof) ? prof.Priority : o.SmartPriority;
+            var priority = ViewModel.FanProfile.Priority;
             var tune = FanOptions.SmartTuning.For(priority);
-            double target = ViewModel.FanTargetC;
+            double target = ViewModel.FanProfile.TargetHotspotC;
             if (o.CeilingC > 0)
                 canvas.Children.Add(Rule(X(o.CeilingC), top, X(o.CeilingC), bottom, Palette.Critical, 1.5, 4, 4));
             var band = new Rectangle
@@ -414,7 +415,7 @@ public sealed partial class MainWindow : Window
     {
         if (!IsVisible) return; // nothing to draw while hidden in the tray
         var o = ViewModel.AlertOptions;
-        double peak = ViewModel.PowerHistory.Count > 0 ? ViewModel.PowerHistory.Max() : 0;
+        double peak = ViewModel.PowerHistory.Count > 0 ? ViewModel.PowerHistory.Max(p => p.V) : 0;
         Draw(PowerChart, ViewModel.PowerHistory, 0, Math.Max(50, peak * 1.2), []);
         Draw(VoltChart, ViewModel.VoltHistory, o.CriticalLowVolts - 0.2, 12.4, [o.WarnLowVolts, o.CriticalLowVolts]);
     }
@@ -427,7 +428,7 @@ public sealed partial class MainWindow : Window
     }
     private readonly Dictionary<Canvas, HistoryChart> _historyCharts = [];
 
-    private void Draw(Canvas canvas, IReadOnlyList<double> data, double min, double max, double[] thresholds)
+    private void Draw(Canvas canvas, IReadOnlyList<(double T, double V)> data, double min, double max, double[] thresholds)
     {
         double w = canvas.Bounds.Width, h = canvas.Bounds.Height;
         if (w <= 0 || h <= 0) return;
@@ -453,10 +454,9 @@ public sealed partial class MainWindow : Window
         var points = new List<Point>();
         if (data.Count >= 2)
         {
-            double step = w / (MainViewModel.HistoryLength - 1);
-            double x0 = w - (data.Count - 1) * step; // newest sample on the right edge
-            for (int i = 0; i < data.Count; i++)
-                points.Add(new Point(x0 + i * step, Y(data[i])));
+            double newest = data[^1].T; // on the right edge; the left edge is HistorySeconds before it
+            foreach (var (t, v) in data)
+                points.Add(new Point(w - (newest - t) / MainViewModel.HistorySeconds * w, Y(v)));
         }
         chart.Line.Points = points; // one property change instead of a new element
     }

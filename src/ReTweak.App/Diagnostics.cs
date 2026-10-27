@@ -18,9 +18,7 @@ public static class Diagnostics
     /// elevated app creates and deletes files there, and must not do that in a folder the unelevated user
     /// controls. Unelevated, %LocalAppData%\ReTweak\diagnostics (the app has only the user's rights then).
     /// </summary>
-    public static string Folder { get; } = TrustedPaths.IsElevated
-        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ReTweak", "diagnostics")
-        : Path.Combine(AppSettings.Folder, "diagnostics");
+    public static string Folder => Diag.DefaultFolder; // the same rule as the CLI's
 
     /// <summary>Why diagnostics couldn't start, or null.</summary>
     public static string? Problem { get; private set; }
@@ -35,7 +33,7 @@ public static class Diagnostics
     {
         var level = ForcedByArg ? DiagLevel.Trace : fromSettings;
         Problem = null;
-        if (level != DiagLevel.Off && TrustedPaths.IsElevated && !TrustedPaths.EnsureAdminOnlyFolder(Folder))
+        if (level != DiagLevel.Off && TrustedPaths.IsElevated && OperatingSystem.IsWindows() && !TrustedPaths.EnsureAdminOnlyFolder(Folder))
         {
             Problem = $"Couldn't secure {Folder} (a junction or a folder ReTweak can't take over), so diagnostics are off.";
             level = DiagLevel.Off;

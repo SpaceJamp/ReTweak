@@ -83,7 +83,9 @@ public sealed class ActivityClassifier
         if (string.IsNullOrEmpty(path)) return null;
         // Every Steam library, on any drive, keeps its games in steamapps\common.
         if (path.Contains(@"\steamapps\common\", StringComparison.OrdinalIgnoreCase)) return "Steam library";
-        return folders.Any(f => TrustedPaths.IsUnder(path, f.Trim())) ? "game folder" : null;
+        // A whole drive (Add folder can pick C:\) would make every program a game, a browser on YouTube included.
+        // Ignored here rather than refused when settings load: a refused setting resets all fan settings.
+        return folders.Select(f => f.Trim()).Any(f => Path.GetPathRoot(f) != f && TrustedPaths.IsUnder(path, f)) ? "game folder" : null;
     }
 
     /// <summary>"RobloxPlayerBeta" matches "robloxplayerbeta.exe" in the list.</summary>
