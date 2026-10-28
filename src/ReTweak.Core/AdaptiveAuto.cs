@@ -75,7 +75,7 @@ public sealed class ActivityClassifier
     public IReadOnlyList<string> GameFolders { get; set; } = [];
     /// <summary>
     /// The latest reading was a recognised game (list, folder or Steam) in front at light load (a lobby or menu): it
-    /// turns light under 35 % and heavy again from 45 %.
+    /// turns light under 35 % GPU load and 22 % of the power limit, and busy again from 45 % load or 30 % of the limit.
     /// </summary>
     public bool LightListedGame { get; private set; }
 
@@ -143,18 +143,22 @@ public sealed class ActivityClassifier
         bool fullscreen = latest.Fullscreen;
         string? computeApp = ComputeApps.FirstOrDefault(a => app.Contains(a, StringComparison.OrdinalIgnoreCase));
 
-        // Stays light while Gaming is held after the game leaves the front (15 s) and the load stays under the busy point:
+        // Busy by load or by power: Roblox drew 100-165 W at only 19-32 % GPU load, stayed "light" on Desktop's 40 °C
+        // target and pinned the fans at 100 % (log, 2026-10-27 19:54-19:57). Bands, so a value near a line doesn't flip it.
+        double powerShare = power ?? 0;
+        bool busyNow = load >= 45 || powerShare >= 0.30, lightNow = load < 35 && powerShare < 0.22;
+        // Stays light while Gaming is held after the game leaves the front (15 s) and it isn't busy:
         // switching to another window flipped a lobby to Gaming's profile at 15 % load (log, 2026-10-27 18:51).
         bool wasLight = LightListedGame && _current == ActivityKind.Gaming;
-        LightListedGame = wasLight && load < 45;
+        LightListedGame = wasLight && !busyNow;
         if (computeApp is not null && load >= 20) return (ActivityKind.Compute, $"{app} with {load:F0}% GPU load");
         // A game from the user's list in front is Gaming at any load, so a lobby counts too (Roblox open at 56 W read as
         // Desktop, 2026-10-27). Before the steady-load Compute rule: a GPU-bound windowed game is still a game.
         if (GameSource(Games, GameFolders, app, latest.ProcessPath) is { } source)
         {
-            // A band around 40 %: Roblox at 83-125 W wobbled across a single line, and each crossing swapped the
+            // A band, not a line: Roblox at 83-125 W wobbled across a single 40 % line, and each crossing swapped the
             // Desktop and Gaming profiles, swinging the fans 55 -> 71 -> 30 % in 12 s (log, 2026-10-27).
-            LightListedGame = wasLight ? load < 45 : load < 35;
+            LightListedGame = wasLight ? !busyNow : lightNow;
             return (ActivityKind.Gaming, $"{app} ({source}) at {load:F0}% load");
         }
         if (enc >= 20 && !fullscreen) return (ActivityKind.Compute, $"video encoder at {enc:F0}%");
