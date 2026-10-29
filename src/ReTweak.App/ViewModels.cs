@@ -125,6 +125,11 @@ public sealed partial class MainViewModel : Observable, IDisposable
     /// <summary>"offset +150 MHz" under the clock while the card has one set, else empty (hidden).</summary>
     public string CoreOffset { get => _coreOffset; private set => Set(ref _coreOffset, value); }
     public string MemoryOffset { get => _memoryOffset; private set => Set(ref _memoryOffset, value); }
+    private string _clockLimit = "";
+    /// <summary>"held back by power limit": why the core clock is below its maximum now, or empty.</summary>
+    public string ClockLimit { get => _clockLimit; private set => Set(ref _clockLimit, value); }
+    /// <summary>VBIOS, PCIe link, Resizable BAR and CUDA version, under the subtitle.</summary>
+    public string Details { get; }
     private string OffsetText(bool memory) =>
         _monitor.ClockOffset(_gpu, memory) is var (o, _, _) && o != 0 ? $"offset {o:+0;−0} MHz" : "";
     public string Load { get => _load; private set => Set(ref _load, value); }
@@ -212,6 +217,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         GpuName = gpu.Name;
         Subtitle = $"Driver {monitor.DriverVersion}  ·  PCI bus {gpu.PciBus}  ·  subsystem {gpu.SubVendorId:X4}:{gpu.SubDeviceId:X4}"
                    + (monitor.HasConnectorSensor(_gpu) ? "  ·  ASUS Power Detector found" : "");
+        Details = monitor.Details(_gpu);
 
         HasMemoryTemp = monitor.HasMemoryTemperature(_gpu);
         var hotspotState = monitor.HotspotState(_gpu);
@@ -354,6 +360,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         // From the card, not the settings: also shows offsets another tool (or an earlier run) left set.
         CoreOffset = OffsetText(false);
         MemoryOffset = OffsetText(true);
+        ClockLimit = s.ClockLimitReasons is ulong r && ClockLimits.Describe(r) is { Length: > 0 } why ? $"held back by {why}" : "";
         Load = s.GpuUtilization is uint u ? $"{u} %" : "-";
         Power = s.PowerWatts is double w ? $"{w:F0} W" : "-";
         PowerLimit = s.PowerLimitWatts is double l ? $"of {l:F0} W limit" : "";
