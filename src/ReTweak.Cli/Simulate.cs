@@ -690,13 +690,16 @@ static class Simulate
 
         // Clock limits as a share of the minute, each fan's RPM, and PCIe retries: 3 within the minute, 1 more right at
         // the start of the next (a rise across the boundary still counts).
-        var diag = new FanMinute();
+        // Energy at a steady 300 W, and programs: a game at 60 %, a browser at 10 % for the first half, a tray app under 1 %.
+        var diag = new FanMinute { ProgramName = pid => pid switch { 100 => "game", 200 => "browser", _ => "tray" } };
         FanMinuteSummary? first = null, second = null;
         for (int t = 0; t <= 121 && second is null; t++)
         {
+            var programs = new Dictionary<int, uint> { [100] = 60, [300] = 0 };
+            if (t < 30) programs[200] = 10;
             var snap = new GpuSnapshot(DateTime.Now, gpu, null, null, null, null, null, 300, 360, [50, 50], null, null, null,
                                        ClockLimitReasons: t < 30 ? 0x4UL | 0x400 : 0x400UL, FanRpms: [1500, (uint)(t % 2 == 0 ? 1180 : 1220)],
-                                       PcieReplays: t < 40 ? 5u : t <= 60 ? 8u : 9u);
+                                       PcieReplays: t < 40 ? 5u : t <= 60 ? 8u : 9u, EnergyMillijoules: (ulong)t * 300_000, ProgramLoads: programs);
             var done = diag.Add(TimeSpan.FromSeconds(t), snap, new FanStatus(FanMode.Smart, 50, ""), failsafe: false, targetC: 65);
             if (done is not null) { if (first is null) first = done; else second = done; }
         }
@@ -705,6 +708,26 @@ static class Simulate
               first?.ClockLimitsPct is { } pct && pct["power limit"] == 49 && pct["voltage reliability limit"] == 100
               && first.FanRpmAvg is [1500, 1200] && first is { PcieReplays: 8, PcieReplaysAdded: 3 } && second is { PcieReplays: 9, PcieReplaysAdded: 1 },
               $"{Pct(first)}; RPM {string.Join("/", first?.FanRpmAvg ?? [])}; PCIe {first?.PcieReplays} (+{first?.PcieReplaysAdded}), then {second?.PcieReplays} (+{second?.PcieReplaysAdded})");
+        // 60 s at 300 W = 5 Wh; the browser's 10 % for 30 of 61 ticks averages 4.9 %; the tray app's 0 % is left out.
+        string Programs(FanMinuteSummary? m) => string.Join(", ", m?.TopPrograms?.Select(p => $"{p.Name} {p.SmAvg}%") ?? []);
+        Check("Logs: the minute summary has the energy used and the programs using the GPU most",
+              first is { EnergyWh: 5 } && first.TopPrograms is [{ Name: "game", SmAvg: 60 }, { Name: "browser", SmAvg: 4.9 }],
+              $"{first?.EnergyWh} Wh; {Programs(first)}");
+
+        // Connector health per minute: a 3-second 8.4 A peak on pin 3 (x1.40 the average, a real imbalance under load) and one
+        // 11.80 V frame on pin 5; at idle, x4.5 on a 2 A total that mustn't count (the alerts ignore it too). Frames are 0.6 s apart.
+        var connMinute = new ConnectorMinute();
+        ConnectorMinuteSummary? conn = null;
+        for (double t = 0; t <= 61 && conn is null; t = Math.Round(t + FrameSec, 3))
+        {
+            bool idle = t >= 50;
+            var r = idle ? Pins(v: _ => 12.05, a: p => p == 1 ? 1.5 : 0.1)
+                         : Pins(v: p => p == 5 && t is >= 19.9 and < 20.5 ? 11.80 : 11.95, a: p => p == 3 && t is >= 10 and < 13 ? 8.4 : 5.5);
+            conn = connMinute.Add(new ConnectorFrame(new DateTime(2026, 1, 1).AddSeconds(t), TimeSpan.FromSeconds(t), r, r), minLoadAmps: 10);
+        }
+        Check("Logs: the connector minute keeps the worst pin current and voltage, and only loaded imbalance",
+              conn is { MaxPinAmps: 8.4, MaxAmpsPin: 3, MinPinVolts: 11.8, MinVoltsPin: 5 } && conn.MaxImbalance is > 1.39 and < 1.42 && conn.MaxSpreadMv == 150,
+              conn is null ? "no summary after 61 s" : $"{conn}");
 
         // A real nvlddmkm event's shape (System log, 2026-10-27 19:32:59): text parts kept, the binary dump left out.
         const string eventXml = "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='nvlddmkm'/>" +
@@ -851,6 +874,19 @@ static class Simulate
               && back == PowerEmergency.Action.Restore && backAt == 102,
               $"keys {(keysRight ? "right" : "wrong")}; 10 A pin: {(overload ? "critical alert" : "no alert")}; first tick: {first}; " +
               $"after 40 s normal: {relapse}; restored at {backAt} s (trouble last at 41 s)");
+
+        // Both cuts at once share the power limit: connector trouble 0-29 s, the card at a failsafe with full fans 10-99 s.
+        // The connector ends first (90 s: 60 s after its last trouble at 29 s) while the card is still hot: the limit must stay
+        // cut until the card has cooled too (160 s).
+        var cuts = new PowerCuts();
+        var steps = Enumerable.Range(0, 200).Select(s => (s, cuts.Update(failsafe: s is >= 10 and < 100, fansAtMax: true, connectorDanger: s < 30, T(s)))).ToList();
+        int Event(Func<PowerCuts.Step, bool> f) => steps.FirstOrDefault(x => f(x.Item2)) is var (s, st) && f(st) ? s : -1;
+        int connectorCut = Event(x => x.Connector == PowerEmergency.Action.Cut), hailCut = Event(x => x.HailMary == PowerEmergency.Action.Cut);
+        int connectorOver = Event(x => x.Connector == PowerEmergency.Action.Restore), hailOver = Event(x => x.HailMary == PowerEmergency.Action.Restore);
+        var restores = steps.Where(x => x.Item2.Restore).Select(x => x.s).ToList();
+        Check("Both power cuts: the limit comes back only when neither is on",
+              connectorCut == 0 && hailCut == 20 && connectorOver == 90 && hailOver == 160 && restores.SequenceEqual([160]) && !cuts.Active,
+              $"connector cut {connectorCut} s, over {connectorOver} s; hail mary cut {hailCut} s, over {hailOver} s; limit restored at {string.Join(", ", restores)} s");
     }
 
     /// <summary>Failure handling found in the 2026-10-20 sweep.</summary>

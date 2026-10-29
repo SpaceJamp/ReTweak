@@ -12,7 +12,12 @@ public sealed record FanMinuteSummary(
     double? PowerAvgW, double? PowerMaxW,
     IReadOnlyDictionary<string, int>? ClockLimitsPct = null, // share of the minute each reason held the clocks back (%)
     IReadOnlyList<int>? FanRpmAvg = null,                    // each fan's average RPM: one far below the others is failing or blocked
-    uint? PcieReplays = null, uint PcieReplaysAdded = 0);    // the card's PCIe retry counter, and how much it rose this minute
+    uint? PcieReplays = null, uint PcieReplaysAdded = 0,     // the card's PCIe retry counter, and how much it rose this minute
+    double? EnergyWh = null,                                 // energy the card used this minute (its own counter)
+    IReadOnlyList<ProgramShare>? TopPrograms = null);        // the programs using the GPU most this minute
+
+/// <summary>A program's average GPU share (SM %) over a minute. Name null when the process has exited or can't be read.</summary>
+public sealed record ProgramShare(string? Name, int Pid, double SmAvg);
 
 /// <summary>
 /// Collects the once-a-second fan ticks and hands back a summary once a minute, so a tuning can be checked from the
@@ -33,6 +38,15 @@ public sealed class FanMinute
     private readonly List<long> _rpmSums = [];
     private int _rpmTicks;
     private uint? _replays, _replaysAtStart; // _replays carries over, so a rise across the minute boundary still counts
+    private ulong? _energy, _energyAtStart;  // the same for the energy counter
+    private readonly Dictionary<int, double> _programs = [];
+    private int _programTicks;
+    /// <summary>Looks up a program's name by process id (null if gone). Replaceable for the simulation.</summary>
+    public Func<int, string?> ProgramName { get; init; } = pid =>
+    {
+        try { using var p = System.Diagnostics.Process.GetProcessById(pid); return p.ProcessName; }
+        catch (Exception) { return null; } // exited, or not ours to read
+    };
 
     /// <summary>Adds one tick; returns the summary when a minute has passed since the first tick of this one.</summary>
     public FanMinuteSummary? Add(TimeSpan now, GpuSnapshot s, FanStatus st, bool failsafe, double? targetC)
@@ -63,6 +77,16 @@ public sealed class FanMinute
             _replaysAtStart ??= _replays ?? r;
             _replays = r;
         }
+        if (s.EnergyMillijoules is ulong e)
+        {
+            _energyAtStart ??= _energy ?? e;
+            _energy = e;
+        }
+        if (s.ProgramLoads is { } loads)
+        {
+            _programTicks++;
+            foreach (var (pid, sm) in loads) _programs[pid] = _programs.GetValueOrDefault(pid) + sm;
+        }
         if (now - _start < Length) return null;
 
         static double? Avg(List<double> v) => v.Count > 0 ? Math.Round(v.Average(), 1) : null;
@@ -75,12 +99,21 @@ public sealed class FanMinute
             Avg(_core), Max(_core), Avg(_hotspot), Max(_hotspot), Avg(_average), Max(_average), Avg(_power), Max(_power),
             _limitTicks > 0 ? _limits.ToDictionary(l => l.Key, l => (int)Math.Round(100.0 * l.Value / _limitTicks)) : null,
             _rpmTicks > 0 ? _rpmSums.Select(sum => (int)Math.Round((double)sum / _rpmTicks)).ToList() : null,
-            _replays, _replays is uint end && _replaysAtStart is uint begin && end >= begin ? end - begin : 0);
+            _replays, _replays is uint end && _replaysAtStart is uint begin && end >= begin ? end - begin : 0,
+            // The counter restarts with the driver: a drop means no figure this minute, not a negative one.
+            _energy is ulong eEnd && _energyAtStart is ulong eBegin && eEnd >= eBegin ? Math.Round((eEnd - eBegin) / 3.6e6, 2) : null,
+            _programTicks > 0
+                ? _programs.Select(kv => (Pid: kv.Key, Avg: kv.Value / _programTicks)).Where(x => x.Avg >= 1).OrderByDescending(x => x.Avg).Take(3)
+                           .Select(x => new ProgramShare(ProgramName(x.Pid), x.Pid, Math.Round(x.Avg, 1))).ToList()
+                : null);
         _start = null;
         _activities.Clear(); _fans.Clear(); _core.Clear(); _hotspot.Clear(); _average.Clear(); _power.Clear();
         _limits.Clear(); _rpmSums.Clear();
         _ticks = _driver = _failsafe = _limitTicks = _rpmTicks = 0;
         _replaysAtStart = null;
+        _energyAtStart = null;
+        _programs.Clear();
+        _programTicks = 0;
         _target = null;
         return summary;
     }

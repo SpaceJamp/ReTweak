@@ -67,7 +67,9 @@ public sealed record GpuSnapshot(
     double? PowerDefaultLimitWatts = null,        // the card's default power limit, whatever limit is set now
     ulong? ClockLimitReasons = null,              // why the clocks are held back now (ClockLimits.Describe)
     IReadOnlyList<uint>? FanRpms = null,          // each fan's measured speed (RPM)
-    uint? PcieReplays = null)                     // PCIe link errors the card has retried since the driver loaded
+    uint? PcieReplays = null,                     // PCIe link errors the card has retried since the driver loaded
+    ulong? EnergyMillijoules = null,              // energy the card has used since the driver loaded
+    IReadOnlyDictionary<int, uint>? ProgramLoads = null) // GPU share (SM %) per program (process id) since the last snapshot
 {
     /// <summary>
     /// Power as a fraction of the card's default limit. Not of the current limit: Auto's learned airflow is per

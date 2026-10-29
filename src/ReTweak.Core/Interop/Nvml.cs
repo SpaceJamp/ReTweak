@@ -146,6 +146,23 @@ internal static partial class Nvml
     [LibraryImport(Lib, EntryPoint = "nvmlDeviceGetPcieReplayCounter")]
     public static partial int DeviceGetPcieReplayCounter(nint device, out uint count);
 
+    /// <summary>Energy the card has used since the driver loaded (millijoules).</summary>
+    [LibraryImport(Lib, EntryPoint = "nvmlDeviceGetTotalEnergyConsumption")]
+    public static partial int DeviceGetTotalEnergyConsumption(nint device, out ulong millijoules);
+
+    /// <summary>nvmlProcessUtilizationSample_t: one program's share of the GPU over one of the driver's sample periods.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ProcessSample { public uint Pid; public ulong TimeStamp; public uint Sm, Mem, Enc, Dec; }
+
+    public const int NotFound = 6, InsufficientSize = 7;
+
+    /// <summary>
+    /// Programs using the GPU, one sample per program per driver sample period newer than <paramref name="lastSeen"/> (µs).
+    /// With <paramref name="samples"/> null, sets <paramref name="count"/> to the buffer size needed. NotFound: none newer.
+    /// </summary>
+    [LibraryImport(Lib, EntryPoint = "nvmlDeviceGetProcessUtilization")]
+    public static unsafe partial int DeviceGetProcessUtilization(nint device, ProcessSample* samples, ref uint count, ulong lastSeen);
+
     // Driver errors (Xid) as events. Linux only: "Events are not supported on Windows" (nvml.h).
     public const ulong EventTypeXidCriticalError = 0x8;
     public const int Timeout = 10;

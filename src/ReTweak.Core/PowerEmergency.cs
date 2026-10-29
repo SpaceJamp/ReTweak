@@ -34,3 +34,29 @@ public sealed class PowerEmergency
         return Action.Restore;
     }
 }
+
+/// <summary>
+/// The two power cuts sharing one power limit: the hail mary (full fans can't hold a failsafe) and the connector cut
+/// (<see cref="AppSettings.ConnectorPowerCut"/>). Either one cuts; the user's limit comes back only when an ending cut
+/// leaves no other cut on. In one place so that rule is tested (simulation), not spread over GpuControl.
+/// </summary>
+public sealed class PowerCuts
+{
+    public PowerEmergency HailMary { get; } = new();
+    public PowerEmergency Connector { get; } = new(triggerAfter: TimeSpan.Zero); // its alerts are debounced already
+    public bool Active => HailMary.Active || Connector.Active;
+
+    /// <summary>What each cut did this tick, and whether the user's limit goes back now.</summary>
+    public readonly record struct Step(PowerEmergency.Action HailMary, PowerEmergency.Action Connector, bool Restore)
+    {
+        public bool Cut => HailMary == PowerEmergency.Action.Cut || Connector == PowerEmergency.Action.Cut;
+    }
+
+    public Step Update(bool failsafe, bool fansAtMax, bool connectorDanger, TimeSpan now)
+    {
+        var hail = HailMary.Update(failsafe, fansAtMax, now);
+        var connector = Connector.Update(connectorDanger, true, now);
+        bool ended = hail == PowerEmergency.Action.Restore || connector == PowerEmergency.Action.Restore;
+        return new(hail, connector, ended && !Active);
+    }
+}
