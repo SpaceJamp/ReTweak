@@ -175,12 +175,6 @@ internal static partial class Nvml
         return DeviceGetVbiosVersion(device, buf, 64) == Success ? CString(buf, 64) : null;
     }
 
-    [LibraryImport(Lib, EntryPoint = "nvmlDeviceGetCurrPcieLinkGeneration")]
-    public static partial int DeviceGetCurrPcieLinkGeneration(nint device, out uint gen);
-
-    [LibraryImport(Lib, EntryPoint = "nvmlDeviceGetCurrPcieLinkWidth")]
-    public static partial int DeviceGetCurrPcieLinkWidth(nint device, out uint width);
-
     /// <summary>The fastest link this card and this PC's slot both support (a 5.0 card in a 4.0 slot: 4).</summary>
     [LibraryImport(Lib, EntryPoint = "nvmlDeviceGetMaxPcieLinkGeneration")]
     public static partial int DeviceGetMaxPcieLinkGeneration(nint device, out uint gen);

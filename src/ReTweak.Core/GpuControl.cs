@@ -128,6 +128,7 @@ public sealed class GpuControl : IDisposable
     private DateTime _driverErrorsSince = DateTime.UtcNow.AddDays(-1); // the first check also reports the last day's
     private TimeSpan _nextDriverCheck;
     private bool _driverChecked;
+    private TimeSpan? _lastDriverNotice;
 
     /// <summary>
     /// NVIDIA driver errors and resets, logged with the clock offsets and readings at the time: an offset set too high
@@ -155,10 +156,15 @@ public sealed class GpuControl : IDisposable
                 time = e.Time.ToLocalTime(), e.Source, e.Detail, coreOffsetMhz = core, memoryOffsetMhz = memory,
                 powerLimitPercent = _settings.PowerLimitPercent, coreMhz = s.CoreClockMhz, s.PowerWatts, coreC = s.CoreTempC, s.HotspotC,
             });
-        if (!earlier && (core != 0 || memory != 0))
+        // At most one notification per 10 minutes: a crashing game can repeat the same Xid every second (all are logged).
+        var tick = TimeSpan.FromMilliseconds(Environment.TickCount64);
+        if (!earlier && (core != 0 || memory != 0) && (_lastDriverNotice is null || tick - _lastDriverNotice >= TimeSpan.FromMinutes(10)))
+        {
+            _lastDriverNotice = tick;
             Notice?.Invoke("ReTweak: NVIDIA driver error",
                 $"The driver reported an error ({errors[^1].Source}) with clock offsets set (core {core:+0;-0}, memory {memory:+0;-0} MHz). " +
                 "If games crash or the screen flickers, lower them in Settings → Clocks.");
+        }
     }
 
     /// <summary>Full fans can't hold a failsafe: cut the power to the driver's minimum until it cools (PowerEmergency).</summary>

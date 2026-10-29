@@ -298,8 +298,9 @@ public sealed class GpuMonitor : IDisposable
     }
 
     /// <summary>
-    /// The card's fixed facts in one line: "VBIOS 98.03.4F.00.1C · PCIe 5.0 x16 (now 1.1 x16) · Resizable BAR on · CUDA 13.5".
-    /// A part the driver won't give is left out. The link drops to a slower generation at idle to save power.
+    /// The card's fixed facts in one line: "VBIOS 98.03.3b.c0.70 · PCIe 5.0 x16 · Resizable BAR on · CUDA 13.5". A part the
+    /// driver won't give is left out. Fixed facts only: the dashboard builds this once, and the link's current speed changes
+    /// (it drops at idle to save power).
     /// </summary>
     public string Details(int gpuIndex)
     {
@@ -312,14 +313,12 @@ public sealed class GpuMonitor : IDisposable
             string link = $"PCIe {maxGen}.0 x{maxWidth}";
             if (Nvml.DeviceGetGpuMaxPcieLinkGeneration(h, out uint cardGen) == Nvml.Success && cardGen > maxGen)
                 link += $" (card supports {cardGen}.0; the slot doesn't)";
-            if (Nvml.DeviceGetCurrPcieLinkGeneration(h, out uint gen) == Nvml.Success
-                && Nvml.DeviceGetCurrPcieLinkWidth(h, out uint width) == Nvml.Success && (gen, width) != (maxGen, maxWidth))
-                link += $", now {gen}.0 x{width}";
             parts.Add(link);
         }
-        // Without Resizable BAR the CPU sees VRAM through a 256 MB window; with it, BAR1 covers all of VRAM.
-        if (Nvml.DeviceGetBar1MemoryInfo(h, out var bar1) == Nvml.Success && Nvml.DeviceGetMemoryInfo(h, out var vram) == Nvml.Success)
-            parts.Add(bar1.Total >= vram.Total ? "Resizable BAR on" : $"Resizable BAR off (BAR1 {bar1.Total / 1048576} MiB)");
+        // Without Resizable BAR the CPU sees VRAM through a 256 MiB window. With it, BAR1 is larger: usually all of VRAM,
+        // though some boards open less.
+        if (Nvml.DeviceGetBar1MemoryInfo(h, out var bar1) == Nvml.Success)
+            parts.Add(bar1.Total > 256UL << 20 ? "Resizable BAR on" : "Resizable BAR off");
         if (Nvml.SystemGetCudaDriverVersion(out int cuda) == Nvml.Success) parts.Add($"CUDA {cuda / 1000}.{cuda % 1000 / 10}");
         return string.Join("  ·  ", parts);
     }
