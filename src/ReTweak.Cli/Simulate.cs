@@ -1097,6 +1097,40 @@ static class Simulate
         }
         Check("Games: a game wobbling around 40 % load keeps one profile", profileFlips == 0, $"{profileFlips} profile switches in 100 s");
 
+        // Roblox at 100-165 W but only 19-32 % GPU load stayed "light" on Desktop's 40 °C target, fans at 100 % (19:55).
+        var powerCls = new ActivityClassifier { Games = ["RobloxPlayerBeta"] };
+        for (int s = 0; s < 20; s++) powerCls.Update(new ActivitySample(12, 5, 0, 0, 0.15, false, "RobloxPlayerBeta", robloxPath));
+        bool lobbyLight = powerCls.LightListedGame;
+        for (int s = 0; s < 20; s++) powerCls.Update(new ActivitySample(25, 10, 0, 0, 0.38, false, "RobloxPlayerBeta", robloxPath));
+        Check("Games: a game drawing a lot of power at low GPU load counts as busy (a lobby stays light)",
+              lobbyLight && !powerCls.LightListedGame && powerCls.Current == ActivityKind.Gaming,
+              $"lobby (12 %, 15 % of the limit) light: {lobbyLight}; 25 % load at 38 % of the limit light: {powerCls.LightListedGame}");
+
+        // Busy scenes alternating with calm ones every 15 s (Roblox, 60 <-> 200 W, 20:00-20:09) switched profiles 7 times
+        // in 9 minutes. Once busy, it should stay busy through the calm gaps, and turn light only after a quiet minute.
+        var scenesCls = new ActivityClassifier { Games = ["RobloxPlayerBeta"] };
+        for (int s = 0; s < 20; s++) scenesCls.Update(new ActivitySample(15, 5, 0, 0, 0.18, false, "RobloxPlayerBeta", robloxPath));
+        int sceneFlips = 0;
+        bool sceneWasLight = scenesCls.LightListedGame, lightDuringScenes = false;
+        for (int s = 0; s < 120; s++)
+        {
+            bool busyScene = s % 30 < 15;
+            scenesCls.Update(new ActivitySample(busyScene ? 30 : 15, 10, 0, 0, busyScene ? 0.55 : 0.18, false, "RobloxPlayerBeta", robloxPath));
+            if (scenesCls.LightListedGame != sceneWasLight) sceneFlips++;
+            if (s > 0 && scenesCls.LightListedGame) lightDuringScenes = true;
+            sceneWasLight = scenesCls.LightListedGame;
+        }
+        int quietToLight = -1;
+        for (int s = 0; s < 120 && quietToLight < 0; s++)
+        {
+            scenesCls.Update(new ActivitySample(15, 5, 0, 0, 0.18, false, "RobloxPlayerBeta", robloxPath));
+            if (scenesCls.LightListedGame) quietToLight = s + 1;
+        }
+        int quietTotal = quietToLight + 15; // the scenes ended with a 15 s calm gap
+        Check("Games: busy scenes with calm gaps stay busy; light again after a quiet minute",
+              sceneFlips == 1 && !lightDuringScenes && quietTotal is >= 60 and <= 75,
+              $"{sceneFlips} switch(es) in 2 min of 15 s scenes (light again during them: {lightDuringScenes}); light after {quietTotal} s of quiet");
+
         // A game at 99 % with another window in front (Hogwarts Legacy, 2026-10-27) turned into Compute after 15 s.
         const string hogwartsPath = @"C:\Program Files (x86)\Steam\steamapps\common\Hogwarts Legacy\Phoenix\Binaries\Win64\HogwartsLegacy.exe";
         var tabbedCls = new ActivityClassifier { Games = [] };
@@ -1129,7 +1163,7 @@ static class Simulate
             Activities = new Dictionary<ActivityKind, ActivityProfile>(gameOpts.Activities) { [ActivityKind.Gaming] = new(65, SmartPriority.Tight, 5) },
         };
         var busy = RunPlant(busyOpts, t => t < 100 ? 90 : 120, 200, startC: 40, spreadPerWatt: 0.034, cooling: 0.5,
-                            activity: t => t < 100 ? new ActivitySample(25, 5, 0, 0, 0.22, false, "RobloxPlayerBeta", robloxPath)
+                            activity: t => t < 100 ? new ActivitySample(25, 5, 0, 0, 0.20, false, "RobloxPlayerBeta", robloxPath)
                                                    : new ActivitySample(60, 20, 0, 0, 0.3, false, "RobloxPlayerBeta", robloxPath));
         var afterBusy = busy.FanPercent.Skip(100).Take(60).ToList();
         // A light game drawing short power bursts (Roblox at 10-20 % load, 55 -> 100 W for a few seconds, 2026-10-27): the

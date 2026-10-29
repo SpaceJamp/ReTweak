@@ -98,8 +98,9 @@ each with its own tuning: Quiet, Balanced or Tight) under an **80 °C hotspot ce
   VRMs. The one closest to its limit sets the speed.
 - **Games:** a game in front always counts as Gaming, even in a lobby, if it's on your games list (Roblox by default),
   runs from a Steam library, or runs from a game folder (`C:\Games` by default; Settings → Auto → Add folder). While it's
-  that light (it turns light under 35 % load and busy again from 45 %, so a load near 40 % doesn't flip it), Auto runs it
-  on the Desktop settings when they're cooler. Windows only.
+  that light, Auto runs it on the Desktop settings when they're cooler. It turns busy the moment it reaches 45 % GPU load
+  or 30 % of the power limit (so a game drawing real power counts even at low load), and light again only after a
+  minute under 35 % load and 22 % of the limit, so a game alternating busy and calm scenes stays busy.
 - **Games on Linux:** Wayland doesn't say which window is in front, so there a Steam game counts while it's running at
   all: any process started from a `steamapps/common` folder, native or through Proton (Proton and the Steam runtime
   themselves don't count). The games list and game folders are Windows-only.
