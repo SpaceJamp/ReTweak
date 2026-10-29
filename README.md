@@ -167,14 +167,28 @@ headless with your saved settings (fans, power limit, emergency cut, alerts). Wr
   every boot: `sudo modprobe i2c-dev` and `echo i2c-dev | sudo tee /etc/modules-load.d/i2c-dev.conf`. The snapshot says
   where the chip was found, or why not.
 - **Diagnostic log:** `--debug`, or `--set DiagnosticsLevel Info` (or `Debug`, `Trace`). As root it goes to
-  `/var/log/retweak`, as your user to `~/.local/share/ReTweak/diagnostics`.
+  `/var/log/retweak`, as your user to `~/.local/share/ReTweak/diagnostics`; see [Diagnostic log](#diagnostic-log)
+  for how to read it.
 
 ## Diagnostic log
 
 Settings → Diagnostics turns on a detailed log (or start the app or CLI with `--debug` for one run at full detail).
-Files are JSON lines, 10 MB each, the newest 100 MB kept, written from a background thread. On Windows they go to
-`%ProgramData%\ReTweak\diagnostics` when running as administrator (only administrators can change that folder;
-everyone can read it), otherwise `%LocalAppData%\ReTweak\diagnostics`.
+Files are JSON lines (`diag-<date>-<time>-<pid>.jsonl`, one object per line with `t`, `lvl`, `cat`, `msg` and
+`data`), 10 MB each, the newest 100 MB kept, written from a background thread. They go to:
+
+| | As administrator / root | As your user |
+|---|---|---|
+| Windows | `%ProgramData%\ReTweak\diagnostics` (only administrators can change it; everyone can read it) | `%LocalAppData%\ReTweak\diagnostics` |
+| Linux | `/var/log/retweak` | `~/.local/share/ReTweak/diagnostics` (`$XDG_DATA_HOME/ReTweak/diagnostics` if set) |
+
+To watch one live on Linux, or pick out the fan summaries and activity changes (`jq` needed for the second):
+
+```bash
+tail -f "$(ls -t ~/.local/share/ReTweak/diagnostics/diag-*.jsonl | head -n 1)"
+jq -c 'select(.msg=="minute" or .msg=="activity changed" or .msg=="game profile changed")' ~/.local/share/ReTweak/diagnostics/diag-*.jsonl
+```
+
+Use `/var/log/retweak` (with `sudo`) instead when ReTweak runs as root.
 
 | Level | Adds |
 |---|---|
