@@ -13,6 +13,8 @@ public sealed class GpuControl : IDisposable
     private readonly int _gpu;
     private readonly string _gpuName;
     private readonly PowerCuts _cuts = new();
+    public static readonly TimeSpan LearnedSaveEvery = TimeSpan.FromMinutes(10);
+    private long _nextLearnedSave = Environment.TickCount64 + (long)LearnedSaveEvery.TotalMilliseconds;
     private ulong? _sessionEnergyFirst; // the card's energy counter at this session's first reading (mJ)
     private ulong _sessionEnergyLast;
     private long _sessionStartedAt;
@@ -86,6 +88,13 @@ public sealed class GpuControl : IDisposable
             st = new(Fan.Options.Mode, null, $"Fan control error: {ex.Message}. The driver has the fans.", AlertSeverity.Warning);
         }
         PowerGuard(st);
+        // Saved every 10 minutes as well as at exit: a reboot or shutdown ends ReTweak without that, and the thermal model
+        // lost two sessions' learning so (6,159 readings back to 507, 2026-10-29).
+        if (Environment.TickCount64 >= _nextLearnedSave)
+        {
+            _nextLearnedSave = Environment.TickCount64 + (long)LearnedSaveEvery.TotalMilliseconds;
+            SaveLearned();
+        }
         if (s.EnergyMillijoules is ulong mj)
         {
             if (_sessionEnergyFirst is null || mj < _sessionEnergyLast) (_sessionEnergyFirst, _sessionStartedAt) = (mj, Environment.TickCount64); // first, or the driver restarted
@@ -258,6 +267,14 @@ public sealed class GpuControl : IDisposable
         if (step.HailMary != PowerEmergency.Action.None) EmergencyChanged?.Invoke();
     }
 
+    /// <summary>What Auto learned about this card (airflow table, thermal model), to airflow.json and thermal.json.</summary>
+    private void SaveLearned()
+    {
+        if (Fan is null) return;
+        AirflowStore.Save(_gpuName, Fan.Airflow.Corrections);
+        if (Fan.Thermal.Samples > 0) AirflowStore.SaveThermal(_gpuName, Fan.Thermal.State);
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
@@ -272,11 +289,7 @@ public sealed class GpuControl : IDisposable
                 minutes = Math.Round((Environment.TickCount64 - _sessionStartedAt) / 60000.0, 1),
             });
         if (CanWrite && !InControl) return; // the fans are the other ReTweak's: don't hand them back under it
-        if (Fan is not null)
-        {
-            AirflowStore.Save(_gpuName, Fan.Airflow.Corrections);
-            if (Fan.Thermal.Samples > 0) AirflowStore.SaveThermal(_gpuName, Fan.Thermal.State);
-        }
+        SaveLearned();
         Fan?.Dispose(); // back to the driver's curve before NVML shuts down
         if (_claim is not null)
         {

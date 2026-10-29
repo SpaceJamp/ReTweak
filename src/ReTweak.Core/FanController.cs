@@ -37,9 +37,10 @@ public sealed record FanPoint(double TempC, int Percent);
 /// <param name="MemoryChipMaxC">Hottest memory chip, read through PawnIO (null without it).</param>
 /// <param name="VrmMaxC">Hottest VRM board sensor (ASUS cards).</param>
 /// <param name="Activity">Load and foreground-app readings for activity detection (null: don't adapt).</param>
+/// <param name="FansStopped">Every fan reads 0 RPM: at Auto's 0 RPM the fan speed is known (0 %) though the driver has them.</param>
 public readonly record struct FanTemps(double? CoreC, double? HotspotC = null, double? MemoryC = null, double? HotspotMaxC = null,
                                        double? PowerFraction = null, double? MemoryChipMaxC = null, double? VrmMaxC = null,
-                                       ActivitySample? Activity = null)
+                                       ActivitySample? Activity = null, bool FansStopped = false)
 {
     /// <summary>The hotspot to make safety decisions on: the peak when known, else the average.</summary>
     public double? HotspotPeakC => HotspotMaxC ?? HotspotC;
@@ -48,7 +49,8 @@ public readonly record struct FanTemps(double? CoreC, double? HotspotC = null, d
     public static FanTemps From(GpuSnapshot s, Interop.ForegroundApp fg) =>
         new(s.CoreTempC, s.HotspotC, s.MemoryTempC, s.HotspotMaxC, s.LoadFraction, s.MemoryChipMaxC, s.VrmMaxC,
             new ActivitySample(s.GpuUtilization, s.MemoryUtilization, s.DecoderUtilization, s.EncoderUtilization,
-                               s.LoadFraction, fg.Fullscreen, fg.ProcessName, fg.ProcessPath));
+                               s.LoadFraction, fg.Fullscreen, fg.ProcessName, fg.ProcessPath),
+            FansStopped: s.FanRpms is { Count: > 0 } rpm && rpm.All(r => r == 0));
 }
 
 public sealed record FanOptions
@@ -697,6 +699,17 @@ public sealed class FanController : IDisposable
         // (20 °C under target, under 15% power, idle only) never engaged on an RTX 5080 Astral: it idles at
         // ~60 W (16% of its limit) with the hotspot ~40 °C, and the desktop counts as its own activity.
         // Leaves 5 °C above the threshold, at 30% power, when another sensor nears its target, or on a game.
+        // The thermal model learns the temperature's rate of change at this power and fan speed, on the smoothed reading before
+        // the hold above (the card's real trajectory). Only from back-to-back Auto ticks: after a stretch in another mode or
+        // without a reading, the last reading is minutes old while dt is one tick, and a game's warm-up read as a 15 °C/s
+        // jump (audit, 2026-10-29). Fan unknown (null): no lesson this tick, but the reading counts for the next one.
+        void Learn(double? fanFraction)
+        {
+            if (_modelLastC is double lastC && _modelLastTick == _ticks - 1 && fanFraction is double f && powerKnown && failsafe is null)
+                Thermal.Update(power, smoothedC, f, (smoothedC - lastC) / dt);
+            (_modelLastC, _modelLastTick) = (smoothedC, _ticks);
+        }
+
         bool lightActivity = activity is ActivityKind.Idle or ActivityKind.Desktop or ActivityKind.Video or ActivityKind.Unknown;
         if (o.SmartIdleStop && failsafe is null && lightActivity)
         {
@@ -714,6 +727,9 @@ public sealed class FanController : IDisposable
             {
                 _smartRunning = false;
                 Release();
+                // Stopped fans are a fan speed too (0 %): without these the model never saw its "no fan" end and read light
+                // loads 3-5 °C too cool (log, 2026-10-29). While they spin down after the handover, no lesson.
+                Learn(t.FansStopped ? 0 : null);
                 return Status = new(FanMode.Smart, null, $"Auto · 0 RPM, driver can stop the fans ({input} {temp:F0} °C, back on at {stopBelow + 5:F0} °C)", SourceTempC: temp,
                                     Activity: activity);
             }
@@ -721,13 +737,7 @@ public sealed class FanController : IDisposable
         else _smartIdle = false;
 
         // 4. Proportional-integral on the steering error, on top of the learned load estimate.
-        // The thermal model learns from every tick with the fans in ReTweak's hands: the temperature's rate of change at
-        // this power and fan speed. On the smoothed reading before the hold above, which is the card's real trajectory.
-        // Only from back-to-back Auto ticks: after a stretch in another mode, at 0 RPM or without a reading, the last
-        // reading is minutes old while dt is one tick, and a game's warm-up read as a 15 °C/s jump (audit, 2026-10-29).
-        if (_modelLastC is double lastC && _modelLastTick == _ticks - 1 && _applied is int fanNow && powerKnown && failsafe is null)
-            Thermal.Update(power, smoothedC, fanNow / 100.0, (smoothedC - lastC) / dt);
-        (_modelLastC, _modelLastTick) = (smoothedC, _ticks);
+        Learn(_applied is int fanNow ? fanNow / 100.0 : null);
         double tableFeedForward = Airflow.Estimate(predicted);
         // The model corrects the table's level, it doesn't replace it: the gap between them eases in over ModelEaseSeconds,
         // and the table keeps everything fast (look-ahead, holds through dips, averaged bursts). Used directly, the model's

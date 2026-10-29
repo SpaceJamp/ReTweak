@@ -615,7 +615,7 @@ static class Simulate
                                      bool hasHotspot = true, bool refuse = false, Func<int, ActivitySample>? activity = null,
                                      Func<int, double, int, double?>? memoryChips = null, double cooling = 1,
                                      IReadOnlyList<double>? airflow = null, double peakSpread = 1,
-                                     double spreadPerWatt = 0, Func<int, FanMode>? mode = null)
+                                     double spreadPerWatt = 0, Func<int, FanMode>? mode = null, bool reportStopped = true)
     {
         const double ambient = 30, heatCapacity = 150, powerLimit = 400;
         var fake = new FakeFans { DriverSpeed = driverSpeed, Refuse = refuse ? "needs administrator rights" : null };
@@ -637,7 +637,8 @@ static class Simulate
             fake.Now += TimeSpan.FromSeconds(1);
             double peak = noisy + rng.NextDouble() * peakSpread; // the 1 s peak runs above the average by 0..spread °C
             run.Statuses.Add(fc.Tick(new FanTemps(hot - 7, hasHotspot ? noisy : null, null, hasHotspot ? peak : null, w / powerLimit,
-                                                  MemoryChipMaxC: memoryChips?.Invoke(t, hot, fan), Activity: activity?.Invoke(t))));
+                                                  MemoryChipMaxC: memoryChips?.Invoke(t, hot, fan), Activity: activity?.Invoke(t),
+                                                  FansStopped: reportStopped && fan == 0)));
             run.HotspotC.Add(hot);
             run.FanPercent.Add(fake.Speed ?? driverSpeed);
         }
@@ -1523,6 +1524,22 @@ static class Simulate
               picks.All(p => p.Got is double g && Math.Abs(g - p.Want) <= 5),
               string.Join(" | ", picks.Select(p => $"{p.Item1:F0} W @ {p.Item2:F0} °C: needs {p.Want:F1}%, model {p.Got:F1}%")) +
               $" ({model.Samples} readings, room {model.RoomC:F1} °C)");
+
+        // Learning at 0 RPM: 10 minutes of a game (fans running), then 25 at the desktop on 30 W with the fans stopped. The plant
+        // settles at 30 + 30 / 2 = 45 °C with no fan; the model only knows its "no fan" end from those stopped minutes.
+        var stopOpts = auto with { SmartLearnedModel = true, SmartIdleStop = true, SmartIdleStopBelowC = 50 };
+        Func<int, ActivitySample> gameThenDesk = t => t < 600 ? Game(t) : S(5, 0.075);
+        double Watts(int t) => t < 600 ? Wander(t) : 30;
+        var withStops = RunPlant(stopOpts, Watts, 2100, startC: 45, driverSpeed: 0, activity: gameThenDesk);
+        var withoutStops = RunPlant(stopOpts, Watts, 2100, startC: 45, driverSpeed: 0, activity: gameThenDesk, reportStopped: false);
+        double? Still(PlantRun r) => r.Thermal!.SteadyC(30 / 400.0, 0);
+        // Measured: 45.4 °C from 2,098 readings with the stopped minutes, 44.4 °C from 618 without. This ideal plant is close
+        // either way; the real card read 3-5 °C too cool at light load, which only its own logs can confirm.
+        Check("Learned thermal model: it learns at 0 RPM (fans known stopped), and not while the driver has them at an unknown speed",
+              withStops.FanPercent[^1] == 0 && withStops.Thermal!.Samples > withoutStops.Thermal!.Samples + 1000
+              && withoutStops.Thermal.Samples < 700 && Still(withStops) is double noFanC && Math.Abs(noFanC - 45) <= 1,
+              $"with the stopped minutes: {Still(withStops):F1} °C at no fan ({withStops.Thermal!.Samples} readings); " +
+              $"without: {Still(withoutStops):F1} °C ({withoutStops.Thermal!.Samples}); true 45.0 °C");
 
         // Five minutes in Fixed at 30 % while a 280 W load heats the card (~11 °C), then back to Auto: the model must not read
         // the whole warm-up as one second's change. Same seed, so the first 900 s match learnRun exactly.
