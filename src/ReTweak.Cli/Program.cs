@@ -238,6 +238,7 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
     };
     using var connector = monitor.HasConnectorSensor(gpu.Index) ? new ConnectorSampler(monitor, gpu.Index, alerts) : null;
     connector?.Start();
+    if (connector is not null) control.Connector = alerts; // ConnectorPowerCut acts on these
     var done = new ManualResetEventSlim();
     Console.CancelKeyPress += (_, e) => { e.Cancel = true; done.Set(); };
     AppDomain.CurrentDomain.ProcessExit += (_, _) => control.Dispose(); // console closed: still hand the fans back

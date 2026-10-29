@@ -251,7 +251,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
             _sampler.Start();
         }
 
-        _control = new GpuControl(monitor, _gpu);
+        _control = new GpuControl(monitor, _gpu) { Connector = _sampler is null ? null : _alerts };
         _control.Notice += Notifications.ShowInfo;
         _control.EmergencyChanged += RefreshStatus;
         if (_fan is not null)

@@ -824,6 +824,33 @@ static class Simulate
               quietSoFar && cut == PowerEmergency.Action.Cut && stillHot == PowerEmergency.Action.None && early == PowerEmergency.Action.None
               && restore == PowerEmergency.Action.Restore && !e.Active,
               $"before: {(quietSoFar ? "nothing" : "fired early")}, at 30 s: {cut}, after cooling: {restore}");
+
+        // Connector power cut (ConnectorPowerCut): which alerts count, that a real over-current frame stream makes one, and
+        // the timing: cut at the first tick (the alert is debounced already), back only after 60 s of normal pins; a relapse
+        // inside those 60 s starts the wait again.
+        string[] danger = ["amps:3", "imbalance", "spread", "vlow:2"], harmless = ["temp:core", "stale", "sensor", "vhigh:1", "trend:amps"];
+        bool keysRight = danger.All(GpuControl.IsConnectorDanger) && !harmless.Any(GpuControl.IsConnectorDanger);
+        var pins = new AlertEngine();
+        var t0 = new DateTime(2026, 1, 1);
+        for (double t = 0; t <= 3; t = Math.Round(t + FrameSec, 3))
+        {
+            var r = Pins(v: _ => 11.95, a: p => p == 3 ? 10 : 6); // pin 3 at 10 A, over the 9.5 A critical line
+            pins.Process(new ConnectorFrame(t0.AddSeconds(t), TimeSpan.FromSeconds(t), r, r));
+        }
+        bool overload = pins.Active.Any(a => a.Severity == AlertSeverity.Critical && GpuControl.IsConnectorDanger(a.Key));
+        var guard = new PowerEmergency(triggerAfter: TimeSpan.Zero);
+        var first = guard.Update(true, true, T(0));
+        var relapse = PowerEmergency.Action.None;
+        for (int s = 1; s <= 40; s++) relapse = guard.Update(false, true, T(s)) is var a && a != PowerEmergency.Action.None ? a : relapse; // 40 s normal
+        guard.Update(true, true, T(41));                                                                                                  // trouble again
+        var back = PowerEmergency.Action.None;
+        int backAt = -1;
+        for (int s = 42; s <= 110 && back == PowerEmergency.Action.None; s++) { back = guard.Update(false, true, T(s)); backAt = s; }
+        Check("Connector power cut: the right alerts count, an over-current pin makes one, cut at once, back 60 s after the last trouble",
+              keysRight && overload && first == PowerEmergency.Action.Cut && relapse == PowerEmergency.Action.None
+              && back == PowerEmergency.Action.Restore && backAt == 102,
+              $"keys {(keysRight ? "right" : "wrong")}; 10 A pin: {(overload ? "critical alert" : "no alert")}; first tick: {first}; " +
+              $"after 40 s normal: {relapse}; restored at {backAt} s (trouble last at 41 s)");
     }
 
     /// <summary>Failure handling found in the 2026-10-20 sweep.</summary>

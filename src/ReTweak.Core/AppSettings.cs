@@ -30,6 +30,12 @@ public sealed record AppSettings
     /// driver allows. The driver resets it at reboot and ReTweak applies it again when it starts.
     /// </summary>
     public int PowerLimitPercent { get; init; } = 100;
+    /// <summary>
+    /// While a critical connector alert is active (a pin over its current, current imbalance, pin voltages diverging or
+    /// a pin's voltage too low), cut the power limit to the driver's minimum; give it back 60 s after the pins are normal.
+    /// Like MSI's GPU Safeguard+, but from the card's own pin readings (ASUS Power Detector+). Off by default.
+    /// </summary>
+    public bool ConnectorPowerCut { get; init; }
     /// <summary>The range accepted on load and in the Settings dialog (the driver's own range applies on top).</summary>
     public const int PowerLimitMinPercent = 50, PowerLimitMaxPercent = 150;
 
