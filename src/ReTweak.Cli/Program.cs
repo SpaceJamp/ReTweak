@@ -162,6 +162,9 @@ do
         Console.WriteLine($"    clock offset: core {Offset(false)}  memory {Offset(true)}");
         if (s.ClockLimitReasons is ulong r) Console.WriteLine($"    clocks held back by: {(ClockLimits.Describe(r) is { Length: > 0 } why ? why : "nothing")}");
         if (!watch) Console.WriteLine($"    {monitor.Details(gpu.Index)}");
+        if (s.FanRpms is { } rpm) Console.WriteLine($"    fan speed {string.Join(", ", rpm.Select(r => $"{r} RPM"))}  PCIe retries {s.PcieReplays?.ToString() ?? "-"}");
+        if (!watch && OperatingSystem.IsWindows() && ReTweak.Core.Interop.WindowsEventLog.DriverErrorsSince(DateTime.UtcNow.AddDays(-7)) is { Count: > 0 } errors)
+            Console.WriteLine($"    NVIDIA driver errors in the last 7 days: {errors.Count}, latest {errors[^1].Time.ToLocalTime():g} ({errors[^1].Source}: {errors[^1].Detail})");
         if (s.VramTotalBytes is ulong total)
             Console.WriteLine($"    vram {s.VramUsedBytes / 1048576} / {total / 1048576} MiB");
 

@@ -685,6 +685,34 @@ static class Simulate
               summary is { Ticks: 61, FanMax: 100, FanMin: 34, FanChanges: 2, FanTravel: 132, DriverTicks: 1, CoreMaxC: 42, AverageMaxC: 43, TargetC: 42, Activity: "Desktop" }
               && summary.FanAvg is > 34 and < 40,
               summary is null ? "no summary after 60 s" : $"{summary}");
+
+        // Clock limits as a share of the minute, each fan's RPM, and PCIe retries: 3 within the minute, 1 more right at
+        // the start of the next (a rise across the boundary still counts).
+        var diag = new FanMinute();
+        FanMinuteSummary? first = null, second = null;
+        for (int t = 0; t <= 121 && second is null; t++)
+        {
+            var snap = new GpuSnapshot(DateTime.Now, gpu, null, null, null, null, null, 300, 360, [50, 50], null, null, null,
+                                       ClockLimitReasons: t < 30 ? 0x4UL | 0x400 : 0x400UL, FanRpms: [1500, (uint)(t % 2 == 0 ? 1180 : 1220)],
+                                       PcieReplays: t < 40 ? 5u : t <= 60 ? 8u : 9u);
+            var done = diag.Add(TimeSpan.FromSeconds(t), snap, new FanStatus(FanMode.Smart, 50, ""), failsafe: false, targetC: 65);
+            if (done is not null) { if (first is null) first = done; else second = done; }
+        }
+        string Pct(FanMinuteSummary? m) => m?.ClockLimitsPct is { } p ? string.Join(", ", p.Select(kv => $"{kv.Key} {kv.Value}%")) : "none";
+        Check("Logs: the minute summary has clock limits as a share, each fan's RPM and PCIe retries (across minutes too)",
+              first?.ClockLimitsPct is { } pct && pct["power limit"] == 49 && pct["voltage reliability limit"] == 100
+              && first.FanRpmAvg is [1500, 1200] && first is { PcieReplays: 8, PcieReplaysAdded: 3 } && second is { PcieReplays: 9, PcieReplaysAdded: 1 },
+              $"{Pct(first)}; RPM {string.Join("/", first?.FanRpmAvg ?? [])}; PCIe {first?.PcieReplays} (+{first?.PcieReplaysAdded}), then {second?.PcieReplays} (+{second?.PcieReplaysAdded})");
+
+        // A real nvlddmkm event's shape (System log, 2026-10-27 19:32:59): text parts kept, the binary dump left out.
+        const string eventXml = "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='nvlddmkm'/>" +
+            "<EventID Qualifiers='49322'>153</EventID><Level>2</Level><TimeCreated SystemTime='2026-10-27T23:32:59.1234567Z'/></System>" +
+            @"<EventData><Data>\Device\Video3</Data><Data>Error occurred on GPUID: 100</Data><Data>0 0 0 0 2 0 48 0 0 0 0 0 153</Data></EventData></Event>";
+        var parsed = ReTweak.Core.Interop.WindowsEventLog.Parse(eventXml);
+        Check("Driver errors: an nvlddmkm event reads as its source, time and text",
+              parsed is { Source: "nvlddmkm 153", Detail: @"\Device\Video3 · Error occurred on GPUID: 100" }
+              && parsed.Time == new DateTime(2026, 10, 27, 23, 32, 59, DateTimeKind.Utc).AddTicks(1234567),
+              parsed is null ? "not parsed" : $"{parsed.Source} at {parsed.Time:o}: {parsed.Detail}");
     }
 
     /// <summary>--set: one setting by path, checked like the Settings dialog; nothing else changes.</summary>

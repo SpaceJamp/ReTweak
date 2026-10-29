@@ -176,11 +176,16 @@ public sealed class GpuMonitor : IDisposable
         ulong? limits = Get(Timed("nvml.clock_limits", () => Nvml.DeviceGetCurrentClocksEventReasons(h, out reasons)), reasons);
 
         var fans = new List<uint>();
+        var rpms = new List<uint>();
         for (uint f = 0; f < d.FanCount; f++)
         {
             uint pct = 0, fan = f;
             if (Timed("nvml.fan_speed", () => Nvml.DeviceGetFanSpeed(h, fan, out pct)) == Nvml.Success) fans.Add(pct);
+            var rpm = Nvml.FanSpeedInfo.For(f);
+            if (Timed("nvml.fan_rpm", () => Nvml.DeviceGetFanSpeedRpm(h, ref rpm)) == Nvml.Success) rpms.Add(rpm.Rpm);
         }
+        uint replays = 0;
+        uint? pcieReplays = Get(Timed("nvml.pcie_replays", () => Nvml.DeviceGetPcieReplayCounter(h, out replays)), replays);
 
         (double? corePrecise, double? memChip) = (null, null);
         if (d.Thermal is { } thermal)
@@ -231,7 +236,9 @@ public sealed class GpuMonitor : IDisposable
             d.Hotspot?.MemoryChips(),
             hotspot?.SpreadC,
             d.Limits?.DefaultW,
-            limits);
+            limits,
+            rpms.Count > 0 ? rpms : null,
+            pcieReplays);
         if (Diag.IsOn(DiagLevel.Debug)) LogSnapshot(snapshot, hotspot?.Samples);
         return snapshot;
     }
@@ -262,6 +269,8 @@ public sealed class GpuMonitor : IDisposable
         powerW = s.PowerWatts,
         powerLimitW = s.PowerLimitWatts,
         fansPct = s.FanPercents,
+        fansRpm = s.FanRpms,
+        pcieReplays = s.PcieReplays,
         vramUsedMiB = s.VramUsedBytes / 1048576,
     });
 
@@ -381,10 +390,39 @@ public sealed class GpuMonitor : IDisposable
         return error;
     }
 
+    private readonly Dictionary<int, nint> _xidSets = []; // per GPU; 0 when the driver can't report Xid events
+
+    /// <summary>
+    /// The next driver error (Xid code) on this GPU, or null when none is waiting. Doesn't block. Linux only: NVML has
+    /// no events on Windows, where the System event log is read instead (WindowsEventLog).
+    /// </summary>
+    public ulong? NextXid(int gpuIndex)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!_xidSets.TryGetValue(gpuIndex, out nint set))
+        {
+            set = 0;
+            if (Nvml.EventSetCreate(out nint created) == Nvml.Success)
+            {
+                int rc = Nvml.DeviceRegisterEvents(_devices[gpuIndex].Nvml, Nvml.EventTypeXidCriticalError, created);
+                if (rc == Nvml.Success) set = created;
+                else
+                {
+                    Nvml.EventSetFree(created);
+                    Diag.Info(DiagCategory.Driver, "driver error events unavailable", new { error = Nvml.ErrorString(rc) });
+                }
+            }
+            _xidSets[gpuIndex] = set;
+        }
+        return set != 0 && Nvml.EventSetWait(set, out var data, 0) == Nvml.Success
+               && (data.EventType & Nvml.EventTypeXidCriticalError) != 0 ? data.EventData_ : null;
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        foreach (var set in _xidSets.Values.Where(s => s != 0)) Nvml.EventSetFree(set);
         foreach (var d in _devices) d.Hotspot?.Dispose();
         Nvml.Shutdown();
     }

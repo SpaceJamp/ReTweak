@@ -130,6 +130,42 @@ internal static partial class Nvml
     [LibraryImport(Lib, EntryPoint = "nvmlDeviceGetCurrentClocksEventReasons")]
     public static partial int DeviceGetCurrentClocksEventReasons(nint device, out ulong reasons);
 
+    /// <summary>nvmlFanSpeedInfo_v1_t: in, the fan; out, its measured speed in RPM.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct FanSpeedInfo
+    {
+        public uint Version, Fan, Rpm;
+        public static FanSpeedInfo For(uint fan) =>
+            new() { Version = (uint)Marshal.SizeOf<FanSpeedInfo>() | (1u << 24), Fan = fan }; // NVML_STRUCT_VERSION(FanSpeedInfo, 1)
+    }
+
+    [LibraryImport(Lib, EntryPoint = "nvmlDeviceGetFanSpeedRPM")]
+    public static partial int DeviceGetFanSpeedRpm(nint device, ref FanSpeedInfo info);
+
+    /// <summary>PCIe transfers the card had to retry since the driver loaded: a rising count points at the slot, riser or seating.</summary>
+    [LibraryImport(Lib, EntryPoint = "nvmlDeviceGetPcieReplayCounter")]
+    public static partial int DeviceGetPcieReplayCounter(nint device, out uint count);
+
+    // Driver errors (Xid) as events. Linux only: "Events are not supported on Windows" (nvml.h).
+    public const ulong EventTypeXidCriticalError = 0x8;
+    public const int Timeout = 10;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct EventData { public nint Device; public ulong EventType; public ulong EventData_; public uint GpuInstanceId, ComputeInstanceId; }
+
+    [LibraryImport(Lib, EntryPoint = "nvmlEventSetCreate")]
+    public static partial int EventSetCreate(out nint set);
+
+    [LibraryImport(Lib, EntryPoint = "nvmlDeviceRegisterEvents")]
+    public static partial int DeviceRegisterEvents(nint device, ulong eventTypes, nint set);
+
+    [LibraryImport(Lib, EntryPoint = "nvmlEventSetFree")]
+    public static partial int EventSetFree(nint set);
+
+    /// <summary>Waits up to <paramref name="timeoutMs"/> for an event; <see cref="Timeout"/> when none came.</summary>
+    [LibraryImport(Lib, EntryPoint = "nvmlEventSetWait_v2")]
+    public static partial int EventSetWait(nint set, out EventData data, uint timeoutMs);
+
     [LibraryImport(Lib, EntryPoint = "nvmlDeviceGetVbiosVersion")]
     private static unsafe partial int DeviceGetVbiosVersion(nint device, byte* buf, uint len);
 
