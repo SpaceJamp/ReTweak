@@ -132,10 +132,11 @@ offers *Restart as administrator*, and Start with Windows starts it elevated.
   failsafe. The card's firmware still throttles near its limit; this acts earlier, at your failsafe temperatures.
 - **Clock offsets** (Settings → Clocks, or `--set CoreClockOffsetMhz 150` / `--set MemoryClockOffsetMhz 500`): shift
   the core and memory clocks at full performance through NVML, the way an overclock does, without touching voltage.
-  0 leaves the card alone. Memory counts in the driver's MHz, the memory clock ReTweak shows (15001 MHz on an RTX 5080).
-  Accepted: core -1000 to +1000, memory -2000 to +6000 (what an RTX 5080 reports), clamped to your card's range.
-  ReTweak sets them each time it starts. Too high can crash games or the driver: raise in small steps. `ReTweak.Cli`
-  shows the current offsets and the card's range.
+  0 leaves the card alone. The memory clock ReTweak shows rises by half the memory offset: +200 took an RTX 5080 from
+  15001 to 15101 MHz. Accepted: core -1000 to +1000, memory -2000 to +6000 (what an RTX 5080 reports), clamped to your
+  card's range. ReTweak sets them each time it starts, and they stay set after it exits: to remove them, set 0 in
+  Settings while ReTweak runs, or reboot. Too high can crash games or the driver: raise in small steps. The dashboard
+  shows offsets that are set; `ReTweak.Cli` shows them and the card's range.
 
 ReTweak never changes voltages.
 

@@ -124,7 +124,7 @@ public sealed partial class MainWindow : Window
 
     private async void Settings_Click(object? sender, RoutedEventArgs e)
     {
-        var saved = await new SettingsWindow(ViewModel.Settings, ViewModel.LogPath, ViewModel.SaveDiagnostics, ViewModel.PowerLimitInfo)
+        var saved = await new SettingsWindow(ViewModel.Settings, ViewModel.LogPath, ViewModel.SaveDiagnostics, ViewModel.PowerLimitInfo, ViewModel.ClockOffsetInfo)
             .ShowDialog<AppSettings?>(this);
         if (saved is not null) ViewModel.Apply(saved);
     }

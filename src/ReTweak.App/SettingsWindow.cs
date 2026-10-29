@@ -12,7 +12,7 @@ namespace ReTweak.App;
 internal sealed class SettingsWindow : Window
 {
     /// <param name="saveDiagnostics">Writes the diagnostics zip and returns its path.</param>
-    public SettingsWindow(AppSettings current, string? activeLogPath, Func<string> saveDiagnostics, string? powerLimitInfo)
+    public SettingsWindow(AppSettings current, string? activeLogPath, Func<string> saveDiagnostics, string? powerLimitInfo, string? clockOffsetInfo)
     {
         Title = "ReTweak settings";
         Width = 640;
@@ -206,6 +206,7 @@ internal sealed class SettingsWindow : Window
                                    "100 % is the card's default. The driver resets it at reboot; ReTweak sets it again when it starts.");
         var coreOffset = Num($"Core clock offset (MHz, {AppSettings.CoreOffsetMinMhz} to +{AppSettings.CoreOffsetMaxMhz})", current.CoreClockOffsetMhz, 15);
         var memoryOffset = Num($"Memory clock offset (MHz, {AppSettings.MemoryOffsetMinMhz} to +{AppSettings.MemoryOffsetMaxMhz})", current.MemoryClockOffsetMhz, 50);
+        coreOffset.IsEnabled = memoryOffset.IsEnabled = clockOffsetInfo is not null;
         var smartIdleBelow = Num("Auto: 0 RPM below (°C hotspot; fans return 5 °C above)", f.SmartIdleStopBelowC, 1);
         var ceiling = Num("Auto: keep the hotspot under (°C, 0 = no ceiling)", f.CeilingC, 1);
         var adapt = new ToggleSwitch { Content = "Auto: adapt to what you're doing (idle, video, gaming, rendering)", IsChecked = f.AdaptToActivity };
@@ -362,8 +363,9 @@ internal sealed class SettingsWindow : Window
             Section("Alert thresholds"), grid, reset,
             Section("Power"), powerLimit, Caption(powerLimitInfo ?? "This card doesn't report its power limits."),
             Section("Clocks"), Pairs((coreOffset, memoryOffset)),
-            Caption("Shifts the clocks at full performance; voltages stay the driver's. 0 leaves the card alone. Memory is in " +
-                    "the driver's MHz, the memory clock ReTweak shows. Too high can crash games or the driver: raise in small steps."),
+            Caption((clockOffsetInfo ?? "This card's driver can't set clock offsets.") + " Shifts the clocks at full performance; " +
+                    "voltages stay the driver's. The memory clock ReTweak shows rises by half the memory offset (+200 → +100 MHz). They stay set after " +
+                    "ReTweak exits: set 0 here to remove them. Too high can crash games or the driver: raise in small steps."),
             Section("Fan control"), fanNote, Pairs((fanMode, fanSource)), fanFixed,
             Section("Auto"), ceiling, adapt, foreground,
         ]);

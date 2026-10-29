@@ -121,6 +121,12 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public bool HasBoardTemps => HasConnector;
     public string CoreClock { get => _core; private set => Set(ref _core, value); }
     public string MemoryClock { get => _mem; private set => Set(ref _mem, value); }
+    private string _coreOffset = "", _memoryOffset = "";
+    /// <summary>"offset +150 MHz" under the clock while the card has one set, else empty (hidden).</summary>
+    public string CoreOffset { get => _coreOffset; private set => Set(ref _coreOffset, value); }
+    public string MemoryOffset { get => _memoryOffset; private set => Set(ref _memoryOffset, value); }
+    private string OffsetText(bool memory) =>
+        _monitor.ClockOffset(_gpu, memory) is var (o, _, _) && o != 0 ? $"offset {o:+0;−0} MHz" : "";
     public string Load { get => _load; private set => Set(ref _load, value); }
     public string Power { get => _power; private set => Set(ref _power, value); }
     public string PowerLimit { get => _powerLimit; private set => Set(ref _powerLimit, value); }
@@ -263,6 +269,11 @@ public sealed partial class MainViewModel : Observable, IDisposable
           (Elevation.IsAdmin ? "" : ". Needs ReTweak running as administrator.")
         : null;
 
+    /// <summary>The clock-offset ranges this card's driver allows, or null if it can't set offsets.</summary>
+    public string? ClockOffsetInfo => _monitor.ClockOffset(_gpu, false) is var (_, cMin, cMax) && _monitor.ClockOffset(_gpu, true) is var (_, mMin, mMax)
+        ? $"This card allows core {cMin} to +{cMax} MHz, memory {mMin} to +{mMax} MHz" + (Elevation.IsAdmin ? "." : ". Needs ReTweak running as administrator.")
+        : null;
+
     /// <summary>Applies settings live: thresholds from the next frame, logging on/off, toasts.</summary>
     public void Apply(AppSettings settings)
     {
@@ -340,6 +351,9 @@ public sealed partial class MainViewModel : Observable, IDisposable
         }
         CoreClock = s.CoreClockMhz is uint c ? $"{c} MHz" : "-";
         MemoryClock = s.MemoryClockMhz is uint m ? $"{m} MHz" : "-";
+        // From the card, not the settings: also shows offsets another tool (or an earlier run) left set.
+        CoreOffset = OffsetText(false);
+        MemoryOffset = OffsetText(true);
         Load = s.GpuUtilization is uint u ? $"{u} %" : "-";
         Power = s.PowerWatts is double w ? $"{w:F0} W" : "-";
         PowerLimit = s.PowerLimitWatts is double l ? $"of {l:F0} W limit" : "";

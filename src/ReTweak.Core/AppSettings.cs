@@ -35,9 +35,9 @@ public sealed record AppSettings
 
     /// <summary>
     /// Core and memory clock offsets at full performance (MHz; 0 = leave the card alone). They shift the clocks'
-    /// voltage-frequency curves, so the same voltage runs a higher (or lower) clock; ReTweak never sets voltages. Memory
-    /// counts in the driver's MHz, the scale of the memory clock ReTweak shows (15001 MHz on an RTX 5080). Applied as
-    /// administrator, clamped to the driver's range, each time ReTweak starts.
+    /// voltage-frequency curves, so the same voltage runs a higher (or lower) clock; ReTweak never sets voltages. The
+    /// memory clock ReTweak shows rises by half the memory offset (+200 took an RTX 5080 from 15001 to 15101 MHz at P0).
+    /// Applied as administrator, clamped to the driver's range, each time ReTweak starts. They stay set after it exits.
     /// </summary>
     public int CoreClockOffsetMhz { get; init; }
     public int MemoryClockOffsetMhz { get; init; }
