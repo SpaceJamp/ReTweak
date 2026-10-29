@@ -604,7 +604,8 @@ static class Simulate
     /// the fans cools it. Calibrated so 300 W needs ~40% fan for an 80 °C hotspot and 30% fans let
     /// it reach ~90 °C, close to an RTX 5080 Astral. Readings get the hotspot's ±1.5 °C jitter.
     /// </summary>
-    private sealed record PlantRun(List<double> HotspotC, List<int> FanPercent, List<FanStatus> Statuses, IReadOnlyList<double> Airflow);
+    private sealed record PlantRun(List<double> HotspotC, List<int> FanPercent, List<FanStatus> Statuses, IReadOnlyList<double> Airflow,
+                                   ThermalModel? Thermal = null);
 
     /// <param name="activity">Load/foreground readings for activity detection each second (null: none).</param>
     /// <param name="memoryChips">Memory-chip temperature given (second, hotspot, fan %), or null.</param>
@@ -639,7 +640,7 @@ static class Simulate
             run.HotspotC.Add(hot);
             run.FanPercent.Add(fake.Speed ?? driverSpeed);
         }
-        return run with { Airflow = fc.Airflow.Corrections.ToArray() };
+        return run with { Airflow = fc.Airflow.Corrections.ToArray(), Thermal = fc.Thermal };
     }
 
     /// <summary>The diagnostic log: rotation by total size, and the per-minute fan summary.</summary>
@@ -1442,6 +1443,40 @@ static class Simulate
               first.Airflow.Any(c => Math.Abs(c) >= 1) && Worst(learned) <= Worst(fresh) + 0.05,
               $"learned corrections {string.Join(" ", first.Airflow.Select(c => c.ToString("+0;-0;0")))}; " +
               $"worst miss after the jump: {Worst(fresh):F1} °C fresh, {Worst(learned):F1} °C with what it learned");
+
+        // ---- learned thermal model ----
+        // The plant settles at 30 + W / (2 + 10·fan) °C. Learn it in a game whose power wanders, then compare the fan the
+        // model would pick for a target with the plant's own answer.
+        double Wander(int t) => 300 + 50 * Math.Sin(t / 37.0) + 20 * Math.Sin(t / 7.1);
+        static double TrueFan(double watts, double c) => (watts / (c - 30) - 2) / 10 * 100;
+        var learnRun = RunPlant(auto with { SmartLearnedModel = true }, Wander, 900, startC: 45, activity: Game);
+        var model = learnRun.Thermal!;
+        var picks = new[] { (300.0, gTarget), (250.0, gTarget), (340.0, gTarget), (300.0, gTarget - 8) }
+            .Select(x => (x.Item1, x.Item2, Want: TrueFan(x.Item1, x.Item2), Got: model.FanFor(x.Item1 / 400, x.Item2))).ToList();
+        // Measured: within 3.6 % at all four, the last at a target it never ran at. The five-coefficient fit gave the fan
+        // the wrong sign here and answered nothing.
+        Check("Learned thermal model: after 15 min of a game it knows the fan the card needs, at other loads and targets too (±5 %)",
+              picks.All(p => p.Got is double g && Math.Abs(g - p.Want) <= 5),
+              string.Join(" | ", picks.Select(p => $"{p.Item1:F0} W @ {p.Item2:F0} °C: needs {p.Want:F1}%, model {p.Got:F1}%")) +
+              $" ({model.Samples} readings, room {model.RoomC:F1} °C)");
+
+        // A game at 75 °C for 15 minutes, then a render with a 62 °C target at the same power: the table learned the
+        // game's fan, the model knows the fan for any target.
+        var twoTargets = auto with { Activities = new Dictionary<ActivityKind, ActivityProfile>(FanOptions.DefaultActivities)
+            { [ActivityKind.Gaming] = new(75, SmartPriority.Balanced, 5), [ActivityKind.Compute] = new(62, SmartPriority.Balanced, 3) } };
+        Func<int, ActivitySample> gameThenRender = t => t < 900 ? Game(t) : S(97, 0.95, app: "blender");
+        var withTable = RunPlant(twoTargets, Wander, 1200, startC: 45, activity: gameThenRender);
+        var withModel = RunPlant(twoTargets with { SmartLearnedModel = true }, Wander, 1200, startC: 45, activity: gameThenRender);
+        double GameMiss(PlantRun r) => r.HotspotC.Skip(300).Take(600).Average(h => Math.Abs(h - 75));
+        int GameChanges(PlantRun r) => SpeedChanges(r.FanPercent.Skip(300).Take(600).ToList());
+        double RenderMiss(PlantRun r) => r.HotspotC.Skip(930).Average(h => Math.Abs(h - 62));
+        // Measured: game 5.35 -> 2.43 °C average miss at 36 -> 37 changes; render 1.61 -> 1.48 °C. Not checked, and worse:
+        // the first minutes after the switch (worst miss 3.9 -> 5.9 °C, fan movement 99 -> 122 %), as the correction eases in.
+        Check("Learned thermal model: a game holds its target much closer, with no more fan changes, and the next target no worse",
+              GameMiss(withModel) <= GameMiss(withTable) - 2 && GameChanges(withModel) <= GameChanges(withTable) + 3
+              && RenderMiss(withModel) <= RenderMiss(withTable) + 0.1,
+              $"game: {GameMiss(withTable):F2} -> {GameMiss(withModel):F2} °C average miss, {GameChanges(withTable)} -> {GameChanges(withModel)} changes; " +
+              $"render: {RenderMiss(withTable):F2} -> {RenderMiss(withModel):F2} °C (table -> model)");
 
         // ---- without load readings Auto behaves exactly as before ----
         var plain = RunPlant(auto, _ => 300, 400);
