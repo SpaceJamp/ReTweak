@@ -708,6 +708,16 @@ static class Simulate
         const string eventXml = "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='nvlddmkm'/>" +
             "<EventID Qualifiers='49322'>153</EventID><Level>2</Level><TimeCreated SystemTime='2026-10-27T23:32:59.1234567Z'/></System>" +
             @"<EventData><Data>\Device\Video3</Data><Data>Error occurred on GPUID: 100</Data><Data>0 0 0 0 2 0 48 0 0 0 0 0 153</Data></EventData></Event>";
+        // Notifications: an Xid every second for 15 minutes with a core offset set is 2 notifications (at 0 and 10 min),
+        // not 900; none without offsets, none for errors from before this start.
+        int notices = 0;
+        TimeSpan? last = null;
+        for (int sec = 0; sec < 900; sec++)
+            if (GpuControl.NotifyDriverError(false, -90, 0, TimeSpan.FromSeconds(sec), last)) { notices++; last = TimeSpan.FromSeconds(sec); }
+        bool noOffsets = GpuControl.NotifyDriverError(false, 0, 0, TimeSpan.Zero, null), fromBefore = GpuControl.NotifyDriverError(true, -90, 0, TimeSpan.Zero, null);
+        Check("Driver errors: one notification per 10 minutes in a flood, none without offsets or from before the start",
+              notices == 2 && !noOffsets && !fromBefore, $"{notices} in 15 min of Xids; without offsets {noOffsets}; from before {fromBefore}");
+
         var parsed = ReTweak.Core.Interop.WindowsEventLog.Parse(eventXml);
         Check("Driver errors: an nvlddmkm event reads as its source, time and text",
               parsed is { Source: "nvlddmkm 153", Detail: @"\Device\Video3 · Error occurred on GPUID: 100" }
