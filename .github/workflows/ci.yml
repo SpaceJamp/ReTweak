@@ -1,0 +1,27 @@
+# Builds everything and runs the simulations (no GPU needed) on Windows and Linux, for every PR and every push to main.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false # a Linux failure shouldn't hide whether Windows passes, and the other way round
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the version stamp counts commits (Directory.Build.props)
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build ReTweak.slnx -c Release
+      - run: dotnet run --project src/ReTweak.Cli -c Release --no-build -- --simulate
