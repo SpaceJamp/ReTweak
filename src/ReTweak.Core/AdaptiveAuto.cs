@@ -42,6 +42,9 @@ public sealed class ActivityClassifier
     /// <summary>A game that was busy only counts as light again after this many seconds without being busy.</summary>
     private const int LightAfterQuietSeconds = 60;
     private int _quietSeconds = LightAfterQuietSeconds; // a lobby you start in is light straight away
+    /// <summary>Video stays Video this long after the decoder last read above 0 %.</summary>
+    private const int VideoHoldSeconds = 60;
+    private int _sinceDecoder = VideoHoldSeconds + 1;
 
     /// <summary>Programs whose GPU use is long, steady work: renderers, AI, video encoders.</summary>
     private static readonly string[] ComputeApps =
@@ -155,6 +158,7 @@ public sealed class ActivityClassifier
         double powerShare = power ?? 0;
         bool busyNow = load >= 45 || powerShare >= 0.30 || latest.PowerFraction >= 0.30;
         _quietSeconds = busyNow ? 0 : _quietSeconds + 1;
+        _sinceDecoder = latest.DecoderLoad >= 1 ? 0 : _sinceDecoder + 1;
         bool lightNow = load < 35 && powerShare < 0.22 && _quietSeconds >= LightAfterQuietSeconds;
         // Stays light while Gaming is held after the game leaves the front (15 s) and it isn't busy:
         // switching to another window flipped a lobby to Gaming's profile at 15 % load (log, 2026-10-27 18:51).
@@ -180,6 +184,10 @@ public sealed class ActivityClassifier
         // real recording (2026-10-24), flipping to Desktop 13 times in 27 min; the fewest active seconds was 5 of 10.
         int decActive = _recent.Count(x => x.DecoderLoad >= 1);
         if (decActive >= 3 && load < 50) return (ActivityKind.Video, $"video decoder active {decActive} of the last {_recent.Count} s");
+        // Held a minute after the decoder's last active second: steady playback (17 % load, 60 W throughout) read 0 % for
+        // up to 48 s at a time, which dropped Video to Desktop 9 times in 15 min (log, 2026-10-28 21:57-22:13).
+        if (_current == ActivityKind.Video && _sinceDecoder <= VideoHoldSeconds && load < 50)
+            return (ActivityKind.Video, $"video decoder active {_sinceDecoder} s ago");
         bool notGame = FullscreenNotGames.Any(a => app.Contains(a, StringComparison.OrdinalIgnoreCase));
         if (fullscreen && load >= 25 && !notGame) return (ActivityKind.Gaming, $"fullscreen {app} at {load:F0}% load");
         // Any 40 %+ load left after Compute and Video is a game, steady or not. Requiring the power to swing dropped a

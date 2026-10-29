@@ -999,6 +999,24 @@ static class Simulate
         Check("Activity: 120 s of real YouTube (decoder 1 % with 0 % dropouts) stays Video",
               yt.Current == ActivityKind.Video && ytChanges == 0, $"ended {yt.Current}, {ytChanges} changes after the first 10 s");
 
+        // Steady playback whose decoder read 0 % for these stretches (seconds, log 2026-10-28 21:57-22:13; 17 % load and
+        // 60 W throughout), with 15 s at 1 % between them. Then the video stops: 90 s at 0 %, idle load.
+        int[] decoderGaps = [17, 13, 48, 20, 17, 15, 16, 16, 11, 19, 21, 39, 20, 42, 21];
+        var gaps = new ActivityClassifier();
+        for (int i = 0; i < 15; i++) gaps.Update(S(17, 0.17, dec: 1, app: "chrome"));
+        int gapChanges = 0;
+        foreach (int gap in decoderGaps)
+        {
+            for (int i = 0; i < gap; i++) if (gaps.Update(S(17, 0.17, dec: 0, app: "chrome")) != ActivityKind.Video) gapChanges++;
+            for (int i = 0; i < 15; i++) if (gaps.Update(S(17, 0.17, dec: 1, app: "chrome")) != ActivityKind.Video) gapChanges++;
+        }
+        Check("Activity: video whose decoder reads 0 % for up to 48 s (real log) stays Video",
+              gapChanges == 0, $"{gapChanges} seconds not Video");
+        int leftAfter = 0;
+        while (leftAfter < 120 && gaps.Update(S(2, 0.04, dec: 0, app: "chrome")) == ActivityKind.Video) leftAfter++;
+        Check("Activity: a stopped video leaves Video within 80 s", leftAfter <= 80 && gaps.Current != ActivityKind.Video,
+              $"left after {leftAfter} s, now {gaps.Current}");
+
         // ---- recognised games: on the list, in a Steam library, or in a game folder ----
         ActivityKind FeedGame(double load, string app, string? path, string[]? folders = null)
         {
