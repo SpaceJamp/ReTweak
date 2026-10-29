@@ -106,12 +106,17 @@ public sealed class GpuControl : IDisposable
                 {
                     double load = w / limitW;
                     double? steeringC = o.SmartInput == SmartInput.Average ? summary.AverageAvgC : summary.HotspotAvgC ?? summary.CoreAvgC;
+                    // The fan over the whole minute, 0 RPM seconds (driver ticks) counted as 0 %: FanAvg covers only the seconds
+                    // ReTweak wrote, and a minute mostly at 0 RPM read 61 % against a temperature set by stopped fans (log, 2026-10-29).
+                    double? fanMinute = summary.Ticks == 0 ? null
+                        : summary.FanAvg is double fa ? Math.Round(fa * (summary.Ticks - summary.DriverTicks) / summary.Ticks, 1)
+                        : summary.DriverTicks == summary.Ticks ? 0 : null;
                     Diag.Info(DiagCategory.Fan, "model minute", new
                     {
                         on = o.SmartLearnedModel, trusted = Fan.Thermal.Trusted, samples = Fan.Thermal.Samples, roomC = Math.Round(Fan.Thermal.RoomC, 1),
-                        targetC = Fan.SmartTargetC, steeringAvgC = steeringC, fanAvg = summary.FanAvg,
+                        targetC = Fan.SmartTargetC, steeringAvgC = steeringC, fanAvg = fanMinute, stoppedSeconds = summary.DriverTicks,
                         fanForTarget = Fan.SmartTargetC is double t && Fan.Thermal.FanFor(load, t) is double f ? Math.Round(f, 1) : (double?)null,
-                        steadyAtFanAvgC = summary.FanAvg is double fa && Fan.Thermal.SteadyC(load, fa) is double ss ? Math.Round(ss, 1) : (double?)null,
+                        steadyAtFanAvgC = fanMinute is double fm && Fan.Thermal.SteadyC(load, fm) is double ss ? Math.Round(ss, 1) : (double?)null,
                     });
                 }
                 if (summary.PcieReplaysAdded > 0)
