@@ -1460,6 +1460,18 @@ static class Simulate
               string.Join(" | ", picks.Select(p => $"{p.Item1:F0} W @ {p.Item2:F0} °C: needs {p.Want:F1}%, model {p.Got:F1}%")) +
               $" ({model.Samples} readings, room {model.RoomC:F1} °C)");
 
+        // Saved between sessions: a reloaded model answers exactly as before (through JSON, as thermal.json stores it), and
+        // a damaged save (NaN) is ignored rather than steering the fans.
+        var saved = System.Text.Json.JsonSerializer.Deserialize<ThermalModelState>(System.Text.Json.JsonSerializer.Serialize(model.State));
+        var reloaded = new ThermalModel();
+        reloaded.Load(saved);
+        var damaged = new ThermalModel();
+        damaged.Load(saved! with { Parameters = [double.NaN, 0.01, 0.05] });
+        Check("Learned thermal model: saved and reloaded it answers the same; a damaged save is ignored",
+              reloaded.Trusted && reloaded.FanFor(0.75, gTarget) == model.FanFor(0.75, gTarget) && reloaded.RoomC == model.RoomC
+              && damaged.Samples == 0 && !damaged.Trusted,
+              $"reloaded: {reloaded.FanFor(0.75, gTarget):F2}% vs {model.FanFor(0.75, gTarget):F2}%, {reloaded.Samples} readings; damaged: {damaged.Samples} readings");
+
         // A game at 75 °C for 15 minutes, then a render with a 62 °C target at the same power: the table learned the
         // game's fan, the model knows the fan for any target.
         var twoTargets = auto with { Activities = new Dictionary<ActivityKind, ActivityProfile>(FanOptions.DefaultActivities)
@@ -1470,8 +1482,9 @@ static class Simulate
         double GameMiss(PlantRun r) => r.HotspotC.Skip(300).Take(600).Average(h => Math.Abs(h - 75));
         int GameChanges(PlantRun r) => SpeedChanges(r.FanPercent.Skip(300).Take(600).ToList());
         double RenderMiss(PlantRun r) => r.HotspotC.Skip(930).Average(h => Math.Abs(h - 62));
-        // Measured: game 5.35 -> 2.43 °C average miss at 36 -> 37 changes; render 1.61 -> 1.48 °C. Not checked, and worse:
-        // the first minutes after the switch (worst miss 3.9 -> 5.9 °C, fan movement 99 -> 122 %), as the correction eases in.
+        // Measured: game 5.35 -> 2.43 °C average miss at 36 -> 37 changes; render 1.61 -> 1.48 °C. The worst miss right after
+        // the switch is higher with the model (3.9 -> 5.9 °C) because the game ended ~3.5 °C closer to its 75 °C target, so
+        // there's more to cool: the table over-cooled the game. A faster ease after the switch undershot instead (see FanController).
         Check("Learned thermal model: a game holds its target much closer, with no more fan changes, and the next target no worse",
               GameMiss(withModel) <= GameMiss(withTable) - 2 && GameChanges(withModel) <= GameChanges(withTable) + 3
               && RenderMiss(withModel) <= RenderMiss(withTable) + 0.1,

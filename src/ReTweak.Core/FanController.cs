@@ -727,6 +727,8 @@ public sealed class FanController : IDisposable
         // movement vs 312 %), dropped them 33 % in a 5 s loading screen and made the look-ahead peak hotter (simulation).
         double? modelFan = o.SmartLearnedModel ? Thermal.FanFor(predicted, primaryTarget) : null;
         double gap = modelFan is double mf ? Math.Clamp(mf, _range.Min, _range.Max) - tableFeedForward : 0;
+        // Slow even after a target change: easing in over 20 s for 90 s after one stacked on the temperature correction,
+        // ran the fans to 99 % and undershot a new 62 °C target to 57.9 °C, average miss 1.48 -> 2.02 °C (simulation).
         _modelOffset += (gap - _modelOffset) * dt / (ModelEaseSeconds + dt);
         _usedModel = modelFan is not null;
         double feedForward = tableFeedForward + _modelOffset;

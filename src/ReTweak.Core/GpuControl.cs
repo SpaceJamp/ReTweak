@@ -50,6 +50,7 @@ public sealed class GpuControl : IDisposable
         if (monitor.FanCount(gpu) == 0) return;
         Fan = new FanController(monitor, gpu);
         Fan.Airflow.Load(AirflowStore.Load(_gpuName)); // what Auto learned about this card last time
+        Fan.Thermal.Load(AirflowStore.LoadThermal(_gpuName));
     }
 
     /// <summary>Applies settings live: fan options and the power limit.</summary>
@@ -207,7 +208,11 @@ public sealed class GpuControl : IDisposable
         // setting is left alone at the next start).
         if (_emergency.Active && InControl) _monitor.SetPowerLimitPercent(_gpu, _settings.PowerLimitPercent, out _);
         if (CanWrite && !InControl) return; // the fans are the other ReTweak's: don't hand them back under it
-        if (Fan is not null) AirflowStore.Save(_gpuName, Fan.Airflow.Corrections);
+        if (Fan is not null)
+        {
+            AirflowStore.Save(_gpuName, Fan.Airflow.Corrections);
+            if (Fan.Thermal.Samples > 0) AirflowStore.SaveThermal(_gpuName, Fan.Thermal.State);
+        }
         Fan?.Dispose(); // back to the driver's curve before NVML shuts down
         if (_claim is not null)
         {

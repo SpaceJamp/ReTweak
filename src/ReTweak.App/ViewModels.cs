@@ -387,6 +387,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         // nagging with the restart button (that's for Fixed and Curve, which can't work at all).
         bool autoUnelevated = st.Mode == FanMode.Driver && !Elevation.IsAdmin;
         FanStatus = autoUnelevated && _fan.Options.AutoAssist ? "Automatic (driver). The safety net works when ReTweak runs as administrator." : st.Text;
+        FanModel = ModelText(s);
         var inputs = new List<string> { "core" };
         if (s.HotspotC is not null) inputs.Add("hotspot + 4 sensors");
         if (s.MemoryChipsC is { Count: > 0 } chips) inputs.Add($"{chips.Count} memory chips");
@@ -410,6 +411,26 @@ public sealed partial class MainViewModel : Observable, IDisposable
             FanStatusBrush = Palette.Critical;
         }
         FanChanged?.Invoke();
+    }
+
+    private string _fanModel = "";
+    /// <summary>What the learned thermal model says the fans need, at this load, for the target and 5 °C above it; empty when off or not trusted yet.</summary>
+    public string FanModel { get => _fanModel; private set => Set(ref _fanModel, value); }
+
+    private string ModelText(GpuSnapshot s)
+    {
+        var o = _fan!.Options;
+        if (o.Mode != FanMode.Smart || !o.SmartLearnedModel || !_fan.Thermal.Trusted || s.LoadFraction is not double load || !double.IsFinite(load)) return "";
+        // On the scale Auto steers: the activity targets are the hotspot's (or the core/hotspot average's); 8 °C less on the core.
+        double target = FanProfile.TargetHotspotC - (s.HotspotC is null ? 8 : 0);
+        string Fan(double t) => _fan.Thermal.FanFor(load, t) switch
+        {
+            null => "?",
+            > 100 => "more than full",
+            double f when f <= _fan.Range.Min => $"minimum ({_fan.Range.Min}%)",
+            double f => $"about {f:F0}%",
+        };
+        return $"Learned model: {Fan(target)} fan holds {target:F0} °C at this load · {Fan(target + 5)} at {target + 5:F0} °C";
     }
 
     public FanOptions FanOptions => _settings.Fans;

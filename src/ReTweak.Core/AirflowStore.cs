@@ -3,39 +3,48 @@ using System.Text.Json;
 namespace ReTweak.Core;
 
 /// <summary>
-/// Keeps what Auto learned about each card's airflow (<see cref="AirflowModel"/>) between sessions, in
-/// %LocalAppData%\ReTweak\airflow.json keyed by GPU name. Losing it only means relearning.
+/// Keeps what Auto learned about each card between sessions, keyed by GPU name: the airflow table
+/// (<see cref="AirflowModel"/>) in %LocalAppData%\ReTweak\airflow.json and the thermal model (<see cref="ThermalModel"/>) in
+/// thermal.json. Losing either only means relearning.
 /// </summary>
 public static class AirflowStore
 {
-    private static string FilePath => Path.Combine(AppSettings.Folder, "airflow.json");
+    public static IReadOnlyList<double>? Load(string gpu) => Load<double[]>("airflow.json", gpu, "learned airflow");
 
-    public static IReadOnlyList<double>? Load(string gpu)
+    public static void Save(string gpu, IReadOnlyList<double> corrections) =>
+        Save("airflow.json", gpu, corrections.Select(c => Math.Round(c, 3)).ToArray(), "learned airflow");
+
+    public static ThermalModelState? LoadThermal(string gpu) => Load<ThermalModelState>("thermal.json", gpu, "thermal model");
+
+    public static void SaveThermal(string gpu, ThermalModelState state) => Save("thermal.json", gpu, state, "thermal model");
+
+    private static T? Load<T>(string file, string gpu, string what) where T : class
     {
+        string path = Path.Combine(AppSettings.Folder, file);
         try
         {
-            if (!File.Exists(FilePath)) return null;
-            var all = JsonSerializer.Deserialize<Dictionary<string, double[]>>(File.ReadAllText(FilePath));
-            return all is not null && all.TryGetValue(gpu, out var c) ? c : null;
+            if (!File.Exists(path)) return null;
+            var all = JsonSerializer.Deserialize<Dictionary<string, T>>(File.ReadAllText(path));
+            return all is not null && all.TryGetValue(gpu, out var value) ? value : null;
         }
         catch (Exception ex)
         {
-            Diag.Warn(DiagCategory.Fan, "couldn't read learned airflow; starting fresh", new { ex.Message });
+            Diag.Warn(DiagCategory.Fan, $"couldn't read {what}; starting fresh", new { ex.Message });
             return null;
         }
     }
 
-    public static void Save(string gpu, IReadOnlyList<double> corrections)
+    private static void Save<T>(string file, string gpu, T value, string what)
     {
+        string path = Path.Combine(AppSettings.Folder, file);
         try
         {
-            Dictionary<string, double[]> all = [];
-            if (File.Exists(FilePath))
-                all = JsonSerializer.Deserialize<Dictionary<string, double[]>>(File.ReadAllText(FilePath)) ?? [];
-            all[gpu] = [.. corrections.Select(c => Math.Round(c, 3))];
-            TrustedPaths.WriteFileSafely(FilePath, JsonSerializer.Serialize(all));
-            Diag.Info(DiagCategory.Fan, "saved learned airflow", new { gpu, corrections = all[gpu] });
+            Dictionary<string, T> all = [];
+            if (File.Exists(path)) all = JsonSerializer.Deserialize<Dictionary<string, T>>(File.ReadAllText(path)) ?? [];
+            all[gpu] = value;
+            TrustedPaths.WriteFileSafely(path, JsonSerializer.Serialize(all));
+            Diag.Info(DiagCategory.Fan, $"saved {what}", new { gpu, value });
         }
-        catch (Exception ex) { Diag.Warn(DiagCategory.Fan, "couldn't save learned airflow", new { ex.Message }); }
+        catch (Exception ex) { Diag.Warn(DiagCategory.Fan, $"couldn't save {what}", new { ex.Message }); }
     }
 }

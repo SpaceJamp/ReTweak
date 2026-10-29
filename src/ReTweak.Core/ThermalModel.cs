@@ -1,5 +1,8 @@
 namespace ReTweak.Core;
 
+/// <summary>A saved <see cref="ThermalModel"/>: a, g0, g1; the fit's 3×3 covariance, row by row; the room; the readings so far.</summary>
+public sealed record ThermalModelState(double[] Parameters, double[] Covariance, double RoomC, int Samples);
+
 /// <summary>
 /// A small physical model of this card in its case, learned while Auto runs. One heat store; power heats it and the air
 /// takes heat away in proportion to how far it sits above the room, more with more fan:
@@ -66,7 +69,26 @@ public sealed class ThermalModel
         Samples++;
     }
 
-    private bool Trusted => Samples >= MinSamples && _theta[0] > 0 && _theta[1] >= 0 && _theta[2] > 0;
+    /// <summary>Everything the model learned, for saving between sessions (ThermalStore).</summary>
+    public ThermalModelState State =>
+        new([.. _theta], [.. Enumerable.Range(0, N * N).Select(k => _p[k / N, k % N])], RoomC, Samples);
+
+    /// <summary>
+    /// Picks up where a saved session left off. A damaged state (wrong sizes, NaN, ∞, a non-positive diagonal) is ignored
+    /// and the model starts fresh: a bad fit must not steer the fans.
+    /// </summary>
+    public void Load(ThermalModelState? s)
+    {
+        if (s?.Parameters is not { Length: N } theta || s.Covariance is not { Length: N * N } p || s.Samples < 0
+            || !theta.Concat(p).Append(s.RoomC).All(double.IsFinite) || Enumerable.Range(0, N).Any(i => p[i * N + i] <= 0)) return;
+        theta.CopyTo(_theta, 0);
+        for (int k = 0; k < N * N; k++) _p[k / N, k % N] = p[k];
+        RoomC = Math.Clamp(s.RoomC, 10, 45);
+        Samples = s.Samples;
+    }
+
+    /// <summary>The model has enough readings and a fit that obeys physics: power heats, fans cool.</summary>
+    public bool Trusted => Samples >= MinSamples && _theta[0] > 0 && _theta[1] >= 0 && _theta[2] > 0;
 
     /// <summary>
     /// Fan % that holds <paramref name="targetC"/> at this power, or null while the model isn't trustworthy: too few
