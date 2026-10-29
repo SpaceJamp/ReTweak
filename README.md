@@ -9,7 +9,7 @@ has (the RTX 50 hotspot included), and runs **Auto**, its own fan controller.
 > [!NOTE]
 > **Built with AI.** I made ReTweak with the help of AI (Claude Code). I wanted everything GPU Tweak III gives my card,
 > on Linux too, so I could finally leave Windows behind. Every change is checked against simulations on Windows and
-> Linux and against real logs from my own RTX 5080.
+> Linux and against real logs from my own RTX 5080. I know theres LACT but I wanted something made for what I needed it to do.
 
 ## Features
 
