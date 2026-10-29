@@ -774,6 +774,28 @@ static class Simulate
         Check("--set refuses unknown names, bad values and settings the checks would reset", !refusals.Contains("accepted"),
               string.Join(" | ", refusals));
 
+        // One check for the dialog and --set: fine as is, and the dialog's words for each kind of problem.
+        string? ok = new AppSettings().Problem(), power = new AppSettings { PowerLimitPercent = 300 }.Problem(),
+                offset = new AppSettings { CoreClockOffsetMhz = 5000 }.Problem(), fan = new AppSettings { Fans = new FanOptions { FailsafeTempC = 1000 } }.Problem();
+        Check("Settings: one Problem() check, with the dialog's words",
+              ok is null && power?.StartsWith("Power limit must be 50-150 %") == true && offset?.StartsWith("Core clock offset") == true && fan is not null,
+              $"defaults: {ok ?? "fine"} | {power} | {offset} | {fan}");
+
+        // The diagnostics bundle (now Core, for the CLI and the Linux service): a zip with the environment summary, and the
+        // security check on Windows. In the user's profile: elevated (CI is), ReTweak refuses folders outside it.
+        string bundleDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), $"retweak-bundle-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(bundleDir);
+        string[] entries;
+        try
+        {
+            using var bundle = System.IO.Compression.ZipFile.OpenRead(DiagnosticsBundle.Save(bundleDir, null, new AppSettings()));
+            entries = bundle.Entries.Select(e => e.FullName).ToArray();
+        }
+        finally { Directory.Delete(bundleDir, recursive: true); }
+        Check("Diagnostics bundle: saved from Core with the environment summary (and the security check on Windows)",
+              entries.Contains("environment.json") && entries.Contains("security-check.txt") == OperatingSystem.IsWindows(),
+              string.Join(", ", entries.Where(e => !e.StartsWith("diagnostics/"))));
+
         // Clock offsets: in range saved, out of range refused (the same check resets a hand-edited settings.json on load).
         var clocks = new AppSettings().With("CoreClockOffsetMhz", "150").With("MemoryClockOffsetMhz", "-500");
         var clockRefusals = new[] { Refused("CoreClockOffsetMhz", "1001"), Refused("MemoryClockOffsetMhz", "6001"), Refused("MemoryClockOffsetMhz", "-2001") };

@@ -339,6 +339,17 @@ public sealed class GpuMonitor : IDisposable
             ? (info.OffsetMhz, info.MinOffsetMhz, info.MaxOffsetMhz) : null;
     }
 
+    /// <summary>
+    /// "core -90 MHz (-1000 to +1000) · memory 0 MHz (-2000 to +6000)": the offsets now and the driver's ranges, as the CLI
+    /// and Settings show them; null when the card can't set offsets.
+    /// </summary>
+    public string? ClockOffsetSummary(int gpuIndex)
+    {
+        static string Part(string name, (int Offset, int Min, int Max) c) => $"{name} {c.Offset:+0;-0;0} MHz ({c.Min} to +{c.Max})";
+        return ClockOffset(gpuIndex, false) is { } core && ClockOffset(gpuIndex, true) is { } memory
+            ? $"{Part("core", core)} · {Part("memory", memory)}" : null;
+    }
+
     /// <summary>Sets the core (or memory) clock offset at P0 (MHz). Needs administrator rights. Null on success, else why it failed.</summary>
     public string? SetClockOffset(int gpuIndex, bool memory, int mhz)
     {
