@@ -62,7 +62,7 @@ public sealed class ActivityClassifier
     private static readonly string[] FullscreenNotGames =
     [
         "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "librewolf", "waterfox",
-        "vlc", "mpc-hc", "mpc-be", "mpv", "potplayer", "wmplayer", "video.ui", "media.player", "kodi", "plex",
+        "vlc", "mpc-hc", "mpc-be", "mpv", "potplayer", "wmplayer", "video.ui", "microsoft.media.player", "kodi", "plex",
         "netflix", "spotify", "powerpnt", "acrobat",
         "msrdc", // Remote Desktop and WSL's Linux windows: counted as Gaming when fullscreen (log, 2026-10-24)
     ];
@@ -184,17 +184,22 @@ public sealed class ActivityClassifier
         // real recording (2026-10-24), flipping to Desktop 13 times in 27 min; the fewest active seconds was 5 of 10.
         int decActive = _recent.Count(x => x.DecoderLoad >= 1);
         if (decActive >= 3 && load < 50) return (ActivityKind.Video, $"video decoder active {decActive} of the last {_recent.Count} s");
-        // Held a minute after the decoder's last active second: steady playback (17 % load, 60 W throughout) read 0 % for
-        // up to 48 s at a time, which dropped Video to Desktop 9 times in 15 min (log, 2026-10-28 21:57-22:13).
-        if (_current == ActivityKind.Video && _sinceDecoder <= VideoHoldSeconds && load < 50)
-            return (ActivityKind.Video, $"video decoder active {_sinceDecoder} s ago");
-        bool notGame = FullscreenNotGames.Any(a => app.Contains(a, StringComparison.OrdinalIgnoreCase));
+        // Short names (arc, vlc, mpv, kodi, plex) whole, longer ones as a prefix: matching anywhere in the name took
+        // "arc" for StarCraft and Warcraft III. A prefix still catches mpc-hc64 and PotPlayerMini64.
+        bool notGame = FullscreenNotGames.Any(a => a.Length <= 4
+            ? app.Equals(a, StringComparison.OrdinalIgnoreCase)
+            : app.StartsWith(a, StringComparison.OrdinalIgnoreCase));
         if (fullscreen && load >= 25 && !notGame) return (ActivityKind.Gaming, $"fullscreen {app} at {load:F0}% load");
         // Any 40 %+ load left after Compute and Video is a game, steady or not. Requiring the power to swing dropped a
         // windowed game running steady at ~240 W to Desktop 13 times (log, 2026-10-26), and the Desktop target sent
         // the fans to 100 % for 10 minutes. Steady compute work is caught by the rules above.
         if (load >= 40)
             return (ActivityKind.Gaming, swing >= 0.03 ? $"{load:F0}% load, power swinging ±{swing * 100:F0}%" : $"{load:F0}% load, steady");
+        // Held a minute after the decoder's last active second: steady playback (17 % load, 60 W throughout) read 0 % for
+        // up to 48 s at a time, which dropped Video to Desktop 9 times in 15 min (log, 2026-10-28 21:57-22:13). After the
+        // game rules, so it only stands in for Desktop or Idle: a game started after a video waited out the minute.
+        if (_current == ActivityKind.Video && _sinceDecoder <= VideoHoldSeconds)
+            return (ActivityKind.Video, $"video decoder active {_sinceDecoder} s ago");
         // Idle with hysteresis: idle load wanders around 3-7%, which flipped Idle/Desktop every 15-30 s (log, 2026-10-20).
         bool idle = _current == ActivityKind.Idle
             ? load < 10 && (power ?? 0) < 0.18 && (dec ?? 0) < 3

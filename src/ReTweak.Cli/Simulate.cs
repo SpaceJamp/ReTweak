@@ -964,6 +964,9 @@ static class Simulate
             ("fullscreen Chrome video at 25% load, decoder at 1% (a real log): Video, not a game", Repeat(20, _ => S(25, 0.27, dec: 1, fs: true, app: "chrome")), ActivityKind.Video),
             ("YouTube in Helium (chrome.exe), decoder at 1-3% (log, 2026-10-24)", Repeat(20, i => S(15 + i % 4, 0.2, dec: 1 + i % 3, app: "chrome")), ActivityKind.Video),
             ("fullscreen msrdc (Remote Desktop / WSL window) at 30% load: not a game", Repeat(20, _ => S(30, 0.25, fs: true, app: "msrdc")), ActivityKind.Desktop),
+            ("fullscreen StarCraft at 30% load is a game (\"arc\", the browser, is matched whole)", Repeat(20, _ => S(30, 0.25, fs: true, app: "StarCraft")), ActivityKind.Gaming),
+            ("fullscreen Warcraft III at 30% load is a game", Repeat(20, _ => S(30, 0.25, fs: true, app: "Warcraft III")), ActivityKind.Gaming),
+            ("fullscreen mpc-hc64 at 30% load: not a game (a prefix match)", Repeat(20, _ => S(30, 0.25, fs: true, app: "mpc-hc64")), ActivityKind.Desktop),
             ("a 2 s hover preview on the desktop stays Desktop", Repeat(20, i => S(15, 0.2, dec: i is 8 or 9 ? 1 : 0)), ActivityKind.Desktop),
             ("browser game: fullscreen Chrome with swinging load still counts", Repeat(20, i => S(60 + i % 9, 0.5 + (i % 4) * 0.06, fs: true, app: "chrome")), ActivityKind.Gaming),
             ("windowed game (power swings frame to frame)", Repeat(20, i => S(65 + i % 15, 0.5 + (i % 3) * 0.08, app: "eldenring")), ActivityKind.Gaming),
@@ -1016,6 +1019,14 @@ static class Simulate
         while (leftAfter < 120 && gaps.Update(S(2, 0.04, dec: 0, app: "chrome")) == ActivityKind.Video) leftAfter++;
         Check("Activity: a stopped video leaves Video within 80 s", leftAfter <= 80 && gaps.Current != ActivityKind.Video,
               $"left after {leftAfter} s, now {gaps.Current}");
+
+        // The hold stands in for Desktop and Idle only: a fullscreen game at 45 % load right after a video is Gaming soon.
+        var afterVideo = new ActivityClassifier();
+        for (int i = 0; i < 20; i++) afterVideo.Update(S(17, 0.17, dec: 1, app: "chrome"));
+        int toGaming = 0;
+        while (toGaming < 90 && afterVideo.Update(S(45, 0.35, dec: 0, fs: true, app: "SomeGame")) != ActivityKind.Gaming) toGaming++;
+        Check("Activity: a game started right after a video is Gaming within 15 s", toGaming <= 15,
+              $"Gaming after {toGaming} s, now {afterVideo.Current}");
 
         // ---- recognised games: on the list, in a Steam library, or in a game folder ----
         ActivityKind FeedGame(double load, string app, string? path, string[]? folders = null)
