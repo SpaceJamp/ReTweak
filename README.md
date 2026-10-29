@@ -285,6 +285,10 @@ dotnet run --project src/ReTweak.App
 Run from the build folder, the security check warns that the program folder is user-writable: expected for
 development, but use the installed copy for Start with Windows.
 
+Every pull request and push to `main` is built and runs the simulations (`--simulate`, no GPU needed) on Windows and
+Arch Linux, in the official `archlinux` container with Arch's own .NET package
+([.github/workflows/ci.yml](.github/workflows/ci.yml)).
+
 | Path | What |
 |---|---|
 | `src/ReTweak.Core` | NVML/NVAPI interop, sensors, fan controller, alert engine, loggers |

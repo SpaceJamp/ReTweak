@@ -1,0 +1,38 @@
+# Builds everything and runs the simulations (no GPU needed) on Windows and Arch Linux, for every PR and every push to main.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the version stamp counts commits (Directory.Build.props)
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build ReTweak.slnx -c Release
+      - run: dotnet run --project src/ReTweak.Cli -c Release --no-build -- --simulate
+
+  arch:
+    # GitHub has no Arch runners: the official Arch image in a container, with Arch's own .NET package.
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm git dotnet-sdk-10.0 # git first, so checkout keeps the history the version stamp counts
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # The checkout belongs to the runner's user, the container runs as root: without this, git refuses the folder
+      # ("dubious ownership") and the version stamp falls back to build 0.
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: dotnet build ReTweak.slnx -c Release
+      - run: dotnet run --project src/ReTweak.Cli -c Release --no-build -- --simulate
