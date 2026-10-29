@@ -12,7 +12,7 @@ namespace ReTweak.App;
 internal sealed class SettingsWindow : Window
 {
     /// <param name="saveDiagnostics">Writes the diagnostics zip and returns its path.</param>
-    public SettingsWindow(AppSettings current, string? activeLogPath, Func<string> saveDiagnostics, string? powerLimitInfo)
+    public SettingsWindow(AppSettings current, string? activeLogPath, Func<string> saveDiagnostics, string? powerLimitInfo, string? clockOffsetInfo)
     {
         Title = "ReTweak settings";
         Width = 640;
@@ -204,6 +204,9 @@ internal sealed class SettingsWindow : Window
         powerLimit.IsEnabled = powerLimitInfo is not null;
         ToolTip.SetTip(powerLimit, "Less power means less heat for the fans to move, for a few % of performance (often less with DLSS). " +
                                    "100 % is the card's default. The driver resets it at reboot; ReTweak sets it again when it starts.");
+        var coreOffset = Num($"Core clock offset (MHz, {AppSettings.CoreOffsetMinMhz} to +{AppSettings.CoreOffsetMaxMhz})", current.CoreClockOffsetMhz, 15);
+        var memoryOffset = Num($"Memory clock offset (MHz, {AppSettings.MemoryOffsetMinMhz} to +{AppSettings.MemoryOffsetMaxMhz})", current.MemoryClockOffsetMhz, 50);
+        coreOffset.IsEnabled = memoryOffset.IsEnabled = clockOffsetInfo is not null;
         var smartIdleBelow = Num("Auto: 0 RPM below (°C hotspot; fans return 5 °C above)", f.SmartIdleStopBelowC, 1);
         var ceiling = Num("Auto: keep the hotspot under (°C, 0 = no ceiling)", f.CeilingC, 1);
         var adapt = new ToggleSwitch { Content = "Auto: adapt to what you're doing (idle, video, gaming, rendering)", IsChecked = f.AdaptToActivity };
@@ -359,6 +362,10 @@ internal sealed class SettingsWindow : Window
         items.AddRange([
             Section("Alert thresholds"), grid, reset,
             Section("Power"), powerLimit, Caption(powerLimitInfo ?? "This card doesn't report its power limits."),
+            Section("Clocks"), Pairs((coreOffset, memoryOffset)),
+            Caption((clockOffsetInfo ?? "This card's driver can't set clock offsets.") + " Shifts the clocks at full performance; " +
+                    "voltages stay the driver's. The memory clock ReTweak shows rises by half the memory offset (+200 → +100 MHz). They stay set after " +
+                    "ReTweak exits: set 0 here to remove them. Too high can crash games or the driver: raise in small steps."),
             Section("Fan control"), fanNote, Pairs((fanMode, fanSource)), fanFixed,
             Section("Auto"), ceiling, adapt, foreground,
         ]);
@@ -413,6 +420,7 @@ internal sealed class SettingsWindow : Window
             problem ??= AppSettings.Validate(alerts);
             if (!(V(powerLimit) >= AppSettings.PowerLimitMinPercent && V(powerLimit) <= AppSettings.PowerLimitMaxPercent))
                 problem ??= $"Power limit must be {AppSettings.PowerLimitMinPercent}-{AppSettings.PowerLimitMaxPercent} % (the driver's own range applies on top).";
+            if (double.IsNaN(V(coreOffset)) || double.IsNaN(V(memoryOffset))) problem ??= "Each clock offset needs a number (0 leaves the card alone).";
 
             var fanBoxes = curveTemps.Concat(curvePcts).Concat(new[]
             {
@@ -471,9 +479,13 @@ internal sealed class SettingsWindow : Window
                 LogConnector = On(log),
                 LogFolder = (logFolder.Text ?? "").Trim(),
                 PowerLimitPercent = double.IsNaN(V(powerLimit)) ? 100 : (int)Math.Round(V(powerLimit)),
+                CoreClockOffsetMhz = double.IsNaN(V(coreOffset)) ? 0 : (int)Math.Round(V(coreOffset)),
+                MemoryClockOffsetMhz = double.IsNaN(V(memoryOffset)) ? 0 : (int)Math.Round(V(memoryOffset)),
                 DiagnosticsLevel = Diagnostics.ForcedByArg ? current.DiagnosticsLevel
                     : diagLevel.SelectedIndex switch { 1 => DiagLevel.Info, 2 => DiagLevel.Debug, 3 => DiagLevel.Trace, _ => DiagLevel.Off },
             };
+
+            problem ??= updated.ClockOffsetProblem();
 
             bool wantStart = On(autostart);
             if (problem is null && windows && (wantStart != (startState != AutostartState.Off) || (wantStart && startState != AutostartState.On)))

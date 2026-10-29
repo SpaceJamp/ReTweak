@@ -21,6 +21,7 @@ has (the RTX 50 hotspot included), and runs **Auto**, its own fan controller.
   See [alert defaults](#alert-defaults).
 - **Fan control:** [Auto](#auto), the card's own curve with a safety net, a fixed speed, or a 5-point curve.
 - **Power limit** in Settings, and an emergency power cut when the fans can't hold a failsafe.
+- **Core and memory clock offsets** (overclocking or underclocking, no voltage changes).
 - **Diagnostic log** and a one-click diagnostics bundle.
 - **Windows:** runs in the notification area (closing the window keeps monitoring; the icon shows the worst active
   alert), notifications for alerts, optional start with Windows as administrator.
@@ -118,7 +119,7 @@ With PawnIO (Windows) or the kernel module (Linux), Auto also sees the hotspot a
 ### What ReTweak writes
 
 Monitoring is read-only. ReTweak writes fan speeds (always in Auto, Fixed and Curve; in Driver only when the safety net
-steps in) and the power limit you set. All of these need administrator rights (root on Linux); on Windows the dashboard
+steps in), the power limit and the clock offsets you set. All of these need administrator rights (root on Linux); on Windows the dashboard
 offers *Restart as administrator*, and Start with Windows starts it elevated.
 
 - Switching to Driver, exiting, losing the temperature reading for 3 s or a failed write hands the fans back to the
@@ -129,6 +130,13 @@ offers *Restart as administrator*, and Start with Windows starts it elevated.
 - **Emergency power cut:** if the fans are already at full speed and a sensor stays at its failsafe for 10 s, ReTweak
   lowers the power limit to the driver's minimum (with a notification) and gives your limit back after 60 s without a
   failsafe. The card's firmware still throttles near its limit; this acts earlier, at your failsafe temperatures.
+- **Clock offsets** (Settings → Clocks, or `--set CoreClockOffsetMhz 150` / `--set MemoryClockOffsetMhz 500`): shift
+  the core and memory clocks at full performance through NVML, the way an overclock does, without touching voltage.
+  0 leaves the card alone. The memory clock ReTweak shows rises by half the memory offset: +200 took an RTX 5080 from
+  15001 to 15101 MHz. Accepted: core -1000 to +1000, memory -2000 to +6000 (what an RTX 5080 reports), clamped to your
+  card's range. ReTweak sets them each time it starts, and they stay set after it exits: to remove them, set 0 in
+  Settings while ReTweak runs, or reboot. Too high can crash games or the driver: raise in small steps. The dashboard
+  shows offsets that are set; `ReTweak.Cli` shows them and the card's range.
 
 ReTweak never changes voltages.
 

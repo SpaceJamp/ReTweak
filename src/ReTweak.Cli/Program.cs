@@ -158,6 +158,8 @@ do
         if (s.BoardTemps is { } board)
             Console.WriteLine("    board: " + string.Join("  ", board.Select(b => $"{b.Name} {(b.Celsius is double c ? $"{c:F1}°C" : "-")}")));
         Console.WriteLine($"    power {s.PowerWatts:F1} / {s.PowerLimitWatts:F0} W  fans {string.Join(", ", s.FanPercents.Select(f => $"{f}%"))}");
+        string Offset(bool memory) => monitor.ClockOffset(gpu.Index, memory) is var (o, min, max) ? $"{o:+0;-0;0} MHz ({min} to +{max})" : "not supported";
+        Console.WriteLine($"    clock offset: core {Offset(false)}  memory {Offset(true)}");
         if (s.VramTotalBytes is ulong total)
             Console.WriteLine($"    vram {s.VramUsedBytes / 1048576} / {total / 1048576} MiB");
 

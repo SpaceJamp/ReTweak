@@ -711,6 +711,13 @@ static class Simulate
         Check("--set refuses unknown names, bad values and settings the checks would reset", !refusals.Contains("accepted"),
               string.Join(" | ", refusals));
 
+        // Clock offsets: in range saved, out of range refused (the same check resets a hand-edited settings.json on load).
+        var clocks = new AppSettings().With("CoreClockOffsetMhz", "150").With("MemoryClockOffsetMhz", "-500");
+        var clockRefusals = new[] { Refused("CoreClockOffsetMhz", "1001"), Refused("MemoryClockOffsetMhz", "6001"), Refused("MemoryClockOffsetMhz", "-2001") };
+        Check("Settings: clock offsets in range are saved, out of range refused",
+              clocks is { CoreClockOffsetMhz: 150, MemoryClockOffsetMhz: -500 } && !clockRefusals.Contains("accepted"),
+              $"{clocks.CoreClockOffsetMhz}/{clocks.MemoryClockOffsetMhz} MHz; {string.Join(" | ", clockRefusals)}");
+
         // Per-activity Auto targets sit in a keyed list; Linux has no Settings dialog to reach them otherwise.
         var gaming = new AppSettings().With("Fans.Activities.gaming.TargetHotspotC", "65").With("fans.activities.Gaming.Priority", "tight");
         var g = gaming.Fans.Activities[ActivityKind.Gaming];

@@ -73,12 +73,14 @@
                     <StackPanel>
                         <TextBlock Text="Core clock" Classes="label" />
                         <TextBlock Text="{Binding CoreClock}" Classes="value" />
+                        <TextBlock Text="{Binding CoreOffset}" Classes="caption" IsVisible="{Binding CoreOffset, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                     </StackPanel>
                 </Border>
                 <Border Grid.Row="1" Grid.Column="3" Classes="card">
                     <StackPanel>
                         <TextBlock Text="Memory clock" Classes="label" />
                         <TextBlock Text="{Binding MemoryClock}" Classes="value" />
+                        <TextBlock Text="{Binding MemoryOffset}" Classes="caption" IsVisible="{Binding MemoryOffset, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                     </StackPanel>
                 </Border>
                 <Border Grid.Row="1" Grid.Column="2" Classes="card">
