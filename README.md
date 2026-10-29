@@ -117,10 +117,11 @@ each with its own tuning: Quiet, Balanced or Tight) under an **80 °C hotspot ce
   also fits a small physical model of your card while it runs: how fast power heats it and how much each % of fan cools
   it, relative to the room (recursive least squares, older readings fading over minutes). It answers "what fan holds this
   target at this power" for any target, and eases that in over 2 minutes as a correction to the airflow table, which keeps
-  the fast parts (look-ahead, holds through dips). It starts after about 3 minutes of use and starts over when ReTweak
-  restarts. In simulation it held a game's target ~2.4 °C closer on average with no more fan changes; the first minutes
-  after a big target change were rougher, and on bursty light loads the fans move more. The Debug log's `model` fields
-  show what it predicts.
+  the fast parts (look-ahead, holds through dips). It starts after about 3 minutes of use and is kept between sessions,
+  per GPU, in `thermal.json` next to `airflow.json`. Once it's trusted, the dashboard shows what it says your fans need
+  at the current load, for the target and 5 °C above it, so you can pick targets by noise. In simulation it held a game's
+  target ~2.4 °C closer on average with no more fan changes; on bursty light loads the fans move more. The Debug log's
+  `model` fields show what it predicts.
 - **0 RPM (optional):** at light load (idle, desktop, video, under 25 % power) and below a hotspot temperature you choose,
   the driver gets the fans so they can stop. They come back 5 °C higher and then run at least a minute.
 

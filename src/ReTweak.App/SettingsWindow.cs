@@ -202,7 +202,7 @@ internal sealed class SettingsWindow : Window
         var smartIdle = new ToggleSwitch { Content = "Auto: 0 RPM at light load (idle, desktop, video)", IsChecked = f.SmartIdleStop };
         var learnedModel = new ToggleSwitch { Content = "Auto: learn a thermal model of this card (experimental)", IsChecked = f.SmartLearnedModel };
         ToolTip.SetTip(learnedModel, "Auto learns how fast power heats this card and how much the fans cool it, and uses that to " +
-                                     "correct its starting fan speed for any target. Takes about 3 minutes of use to start; starts over when ReTweak restarts.");
+                                     "correct its starting fan speed for any target. Takes about 3 minutes of use to start, and is kept between sessions.");
         var powerLimit = Num("Power limit (% of the card's default)", current.PowerLimitPercent, 5);
         powerLimit.IsEnabled = powerLimitInfo is not null;
         ToolTip.SetTip(powerLimit, "Less power means less heat for the fans to move, for a few % of performance (often less with DLSS). " +

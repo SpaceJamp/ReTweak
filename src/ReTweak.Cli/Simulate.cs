@@ -615,7 +615,7 @@ static class Simulate
                                      bool hasHotspot = true, bool refuse = false, Func<int, ActivitySample>? activity = null,
                                      Func<int, double, int, double?>? memoryChips = null, double cooling = 1,
                                      IReadOnlyList<double>? airflow = null, double peakSpread = 1,
-                                     double spreadPerWatt = 0)
+                                     double spreadPerWatt = 0, Func<int, FanMode>? mode = null)
     {
         const double ambient = 30, heatCapacity = 150, powerLimit = 400;
         var fake = new FakeFans { DriverSpeed = driverSpeed, Refuse = refuse ? "needs administrator rights" : null };
@@ -627,6 +627,7 @@ static class Simulate
         for (int t = 0; t < seconds; t++)
         {
             double w = watts(t);
+            if (mode?.Invoke(t) is FanMode m && fc.Options.Mode != m) fc.Options = o with { Mode = m };
             int fan = fake.Speed ?? driverSpeed;
             double conductance = 2 + 10 * cooling * fan / 100.0; // W per °C above ambient
             hot += (w - conductance * (hot - ambient)) / heatCapacity;
@@ -1460,6 +1461,26 @@ static class Simulate
               string.Join(" | ", picks.Select(p => $"{p.Item1:F0} W @ {p.Item2:F0} °C: needs {p.Want:F1}%, model {p.Got:F1}%")) +
               $" ({model.Samples} readings, room {model.RoomC:F1} °C)");
 
+        // Five minutes in Fixed at 30 % while a 280 W load heats the card (~11 °C), then back to Auto: the model must not read
+        // the whole warm-up as one second's change. Same seed, so the first 900 s match learnRun exactly.
+        var detour = RunPlant(auto with { SmartLearnedModel = true, FixedPercent = 30 }, t => t < 900 ? Wander(t) : 280, 1202, startC: 45,
+                              activity: Game, mode: t => t is >= 900 and < 1200 ? FanMode.Fixed : FanMode.Smart);
+        double before = model.FanFor(0.75, gTarget) ?? double.NaN, after = detour.Thermal!.FanFor(0.75, gTarget) ?? double.NaN;
+        Check("Learned thermal model: a spell in another mode doesn't teach it a fake jump",
+              Math.Abs(after - before) <= 2, $"fan for {gTarget:F0} °C at 300 W: {before:F1}% before, {after:F1}% after 5 min in Fixed");
+
+        // Saved between sessions: a reloaded model answers exactly as before (through JSON, as thermal.json stores it), and
+        // a damaged save (NaN) is ignored rather than steering the fans.
+        var saved = System.Text.Json.JsonSerializer.Deserialize<ThermalModelState>(System.Text.Json.JsonSerializer.Serialize(model.State));
+        var reloaded = new ThermalModel();
+        reloaded.Load(saved);
+        var damaged = new ThermalModel();
+        damaged.Load(saved! with { Parameters = [double.NaN, 0.01, 0.05] });
+        Check("Learned thermal model: saved and reloaded it answers the same; a damaged save is ignored",
+              reloaded.Trusted && reloaded.FanFor(0.75, gTarget) == model.FanFor(0.75, gTarget) && reloaded.RoomC == model.RoomC
+              && damaged.Samples == 0 && !damaged.Trusted,
+              $"reloaded: {reloaded.FanFor(0.75, gTarget):F2}% vs {model.FanFor(0.75, gTarget):F2}%, {reloaded.Samples} readings; damaged: {damaged.Samples} readings");
+
         // A game at 75 °C for 15 minutes, then a render with a 62 °C target at the same power: the table learned the
         // game's fan, the model knows the fan for any target.
         var twoTargets = auto with { Activities = new Dictionary<ActivityKind, ActivityProfile>(FanOptions.DefaultActivities)
@@ -1470,8 +1491,9 @@ static class Simulate
         double GameMiss(PlantRun r) => r.HotspotC.Skip(300).Take(600).Average(h => Math.Abs(h - 75));
         int GameChanges(PlantRun r) => SpeedChanges(r.FanPercent.Skip(300).Take(600).ToList());
         double RenderMiss(PlantRun r) => r.HotspotC.Skip(930).Average(h => Math.Abs(h - 62));
-        // Measured: game 5.35 -> 2.43 °C average miss at 36 -> 37 changes; render 1.61 -> 1.48 °C. Not checked, and worse:
-        // the first minutes after the switch (worst miss 3.9 -> 5.9 °C, fan movement 99 -> 122 %), as the correction eases in.
+        // Measured: game 5.35 -> 2.43 °C average miss at 36 -> 37 changes; render 1.61 -> 1.48 °C. The worst miss right after
+        // the switch is higher with the model (3.9 -> 5.9 °C) because the game ended ~3.5 °C closer to its 75 °C target, so
+        // there's more to cool: the table over-cooled the game. A faster ease after the switch undershot instead (see FanController).
         Check("Learned thermal model: a game holds its target much closer, with no more fan changes, and the next target no worse",
               GameMiss(withModel) <= GameMiss(withTable) - 2 && GameChanges(withModel) <= GameChanges(withTable) + 3
               && RenderMiss(withModel) <= RenderMiss(withTable) + 0.1,
