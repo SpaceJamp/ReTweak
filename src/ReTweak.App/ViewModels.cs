@@ -372,7 +372,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         else if (s.MemoryTempC is not null) inputs.Add("memory");
         if (s.VrmMaxC is not null) inputs.Add("VRMs");
         inputs.Add("load, power, video engines");
-        if (_fan.Options.UseForegroundApp) inputs.Add("foreground app");
+        if (_fan.Options.UseForegroundApp) inputs.Add(OperatingSystem.IsWindows() ? "foreground app" : "running Steam games");
         FanInputs = _fan.Options.Mode != FanMode.Smart ? "" // only Auto uses them
             : (s.HotspotC is not null ? (OperatingSystem.IsWindows() ? "Auto sees (PawnIO): " : "Auto sees: ")
                : OperatingSystem.IsWindows() ? "Auto sees (install PawnIO for more): " : "Auto sees (load retweak-hotspot for more): ")
