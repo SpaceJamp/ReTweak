@@ -237,7 +237,7 @@ public sealed class GpuMonitor : IDisposable
             hotspot?.SpreadC,
             d.Limits?.DefaultW,
             limits,
-            rpms.Count > 0 ? rpms : null,
+            rpms.Count == d.FanCount && rpms.Count > 0 ? rpms : null, // all or none: a failed read would shift fan 2's RPM to fan 1
             pcieReplays);
         if (Diag.IsOn(DiagLevel.Debug)) LogSnapshot(snapshot, hotspot?.Samples);
         return snapshot;

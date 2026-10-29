@@ -125,6 +125,14 @@ public sealed class GpuControl : IDisposable
                    error is null ? "clock offset set" : "clock offset not set", new { clock, mhz, set, error });
     }
 
+    /// <summary>
+    /// Whether a driver error gets a notification: not one from before this start, only with clock offsets set (the
+    /// thing you can change), and at most one per 10 minutes, since a crashing game can repeat the same Xid every second
+    /// (all are logged). Public for the simulation.
+    /// </summary>
+    public static bool NotifyDriverError(bool earlier, int coreOffset, int memoryOffset, TimeSpan now, TimeSpan? lastNotice) =>
+        !earlier && (coreOffset != 0 || memoryOffset != 0) && (lastNotice is null || now - lastNotice >= TimeSpan.FromMinutes(10));
+
     private DateTime _driverErrorsSince = DateTime.UtcNow.AddDays(-1); // the first check also reports the last day's
     private TimeSpan _nextDriverCheck;
     private bool _driverChecked;
@@ -156,9 +164,8 @@ public sealed class GpuControl : IDisposable
                 time = e.Time.ToLocalTime(), e.Source, e.Detail, coreOffsetMhz = core, memoryOffsetMhz = memory,
                 powerLimitPercent = _settings.PowerLimitPercent, coreMhz = s.CoreClockMhz, s.PowerWatts, coreC = s.CoreTempC, s.HotspotC,
             });
-        // At most one notification per 10 minutes: a crashing game can repeat the same Xid every second (all are logged).
         var tick = TimeSpan.FromMilliseconds(Environment.TickCount64);
-        if (!earlier && (core != 0 || memory != 0) && (_lastDriverNotice is null || tick - _lastDriverNotice >= TimeSpan.FromMinutes(10)))
+        if (NotifyDriverError(earlier, core, memory, tick, _lastDriverNotice))
         {
             _lastDriverNotice = tick;
             Notice?.Invoke("ReTweak: NVIDIA driver error",
