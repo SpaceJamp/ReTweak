@@ -126,6 +126,46 @@ internal static partial class Nvml
     [LibraryImport(Lib, EntryPoint = "nvmlDeviceSetDefaultFanSpeed_v2")]
     public static partial int DeviceSetDefaultFanSpeed(nint device, uint fan);
 
+    /// <summary>Why the clocks are below their maximum right now: a bitmask of nvmlClocksEventReason* (see ClockLimits).</summary>
+    [LibraryImport(Lib, EntryPoint = "nvmlDeviceGetCurrentClocksEventReasons")]
+    public static partial int DeviceGetCurrentClocksEventReasons(nint device, out ulong reasons);
+
+    [LibraryImport(Lib, EntryPoint = "nvmlDeviceGetVbiosVersion")]
+    private static unsafe partial int DeviceGetVbiosVersion(nint device, byte* buf, uint len);
+
+    public static unsafe string? GetVbiosVersion(nint device)
+    {
+        byte* buf = stackalloc byte[64];
+        return DeviceGetVbiosVersion(device, buf, 64) == Success ? CString(buf, 64) : null;
+    }
+
+    [LibraryImport(Lib, EntryPoint = "nvmlDeviceGetCurrPcieLinkGeneration")]
+    public static partial int DeviceGetCurrPcieLinkGeneration(nint device, out uint gen);
+
+    [LibraryImport(Lib, EntryPoint = "nvmlDeviceGetCurrPcieLinkWidth")]
+    public static partial int DeviceGetCurrPcieLinkWidth(nint device, out uint width);
+
+    /// <summary>The fastest link this card and this PC's slot both support (a 5.0 card in a 4.0 slot: 4).</summary>
+    [LibraryImport(Lib, EntryPoint = "nvmlDeviceGetMaxPcieLinkGeneration")]
+    public static partial int DeviceGetMaxPcieLinkGeneration(nint device, out uint gen);
+
+    [LibraryImport(Lib, EntryPoint = "nvmlDeviceGetMaxPcieLinkWidth")]
+    public static partial int DeviceGetMaxPcieLinkWidth(nint device, out uint width);
+
+    /// <summary>The fastest link the card itself supports, whatever the slot.</summary>
+    [LibraryImport(Lib, EntryPoint = "nvmlDeviceGetGpuMaxPcieLinkGeneration")]
+    public static partial int DeviceGetGpuMaxPcieLinkGeneration(nint device, out uint gen);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Bar1Memory { public ulong Total; public ulong Free; public ulong Used; }
+
+    [LibraryImport(Lib, EntryPoint = "nvmlDeviceGetBAR1MemoryInfo")]
+    public static partial int DeviceGetBar1MemoryInfo(nint device, out Bar1Memory bar1);
+
+    /// <summary>CUDA driver version as 1000 x major + 10 x minor (13050 = 13.5).</summary>
+    [LibraryImport(Lib, EntryPoint = "nvmlSystemGetCudaDriverVersion_v2")]
+    public static partial int SystemGetCudaDriverVersion(out int version);
+
     /// <summary>nvmlClockOffset_v1_t: a clock domain's offset at one P-state, with the range the driver allows.</summary>
     [StructLayout(LayoutKind.Sequential)]
     public struct ClockOffset

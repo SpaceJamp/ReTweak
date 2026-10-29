@@ -8,7 +8,9 @@ has (the RTX 50 hotspot included), and runs **Auto**, its own fan controller.
 
 ## Features
 
-- **GPU stats** on any NVIDIA card through NVML: temperatures, clocks, load, board power, fans, VRAM.
+- **GPU stats** on any NVIDIA card through NVML: temperatures, clocks, load, board power, fans, VRAM, and what is
+  holding the clocks back right now (power limit, temperature, voltage reliability limit, idle and so on).
+- **Card details:** VBIOS version, PCIe link (and the speed it runs at now), Resizable BAR and CUDA version.
 - **Per-pin voltage and current** on ASUS cards with Power Detector+ (e.g. ROG Astral), read straight from the card's
   monitor chip; see [docs/power-detector.md](docs/power-detector.md).
 - **Temperatures:** precise core (0.01 °C) and memory on RTX 50; on ASUS cards, memory from the board sensors GPU

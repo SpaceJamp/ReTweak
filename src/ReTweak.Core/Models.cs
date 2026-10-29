@@ -64,7 +64,8 @@ public sealed record GpuSnapshot(
     uint? EncoderUtilization = null,              // video encode engine load (%)
     IReadOnlyList<int>? MemoryChipsC = null,       // each memory chip's temperature (PawnIO), when available
     double? HotspotSpreadC = null,                // hotspot minus the coolest die sensor, averaged over the last second
-    double? PowerDefaultLimitWatts = null)        // the card's default power limit, whatever limit is set now
+    double? PowerDefaultLimitWatts = null,        // the card's default power limit, whatever limit is set now
+    ulong? ClockLimitReasons = null)              // why the clocks are held back now (ClockLimits.Describe)
 {
     /// <summary>
     /// Power as a fraction of the card's default limit. Not of the current limit: Auto's learned airflow is per

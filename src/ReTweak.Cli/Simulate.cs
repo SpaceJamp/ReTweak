@@ -718,6 +718,11 @@ static class Simulate
               clocks is { CoreClockOffsetMhz: 150, MemoryClockOffsetMhz: -500 } && !clockRefusals.Contains("accepted"),
               $"{clocks.CoreClockOffsetMhz}/{clocks.MemoryClockOffsetMhz} MHz; {string.Join(" | ", clockRefusals)}");
 
+        // Clock limits: NVML's bits in nvml.h order; a bit newer than this list is left out rather than misnamed.
+        string none = ClockLimits.Describe(0), two = ClockLimits.Describe(0x4 | 0x20), unknown = ClockLimits.Describe(0x800 | 0x400);
+        Check("Clock limits: none, two reasons, and an unknown bit", none == "" && two == "power limit, temperature" && unknown == "voltage reliability limit",
+              $"'{none}' | '{two}' | '{unknown}'");
+
         // Per-activity Auto targets sit in a keyed list; Linux has no Settings dialog to reach them otherwise.
         var gaming = new AppSettings().With("Fans.Activities.gaming.TargetHotspotC", "65").With("fans.activities.Gaming.Priority", "tight");
         var g = gaming.Fans.Activities[ActivityKind.Gaming];
