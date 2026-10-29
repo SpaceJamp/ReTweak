@@ -6,6 +6,10 @@ A lightweight, open-source successor to ASUS GPU Tweak III for NVIDIA cards, for
 **12V-2x6 power connector** pin by pin and warns early when something is going wrong, shows every temperature the card
 has (the RTX 50 hotspot included), and runs **Auto**, its own fan controller.
 
+> [!NOTE]
+> I built ReTweak with the help of AI. My goal was a tool that does what GPU Tweak III does, and works on Linux, so I
+> can leave Windows behind.
+
 ## Features
 
 - **GPU stats** on any NVIDIA card through NVML: temperatures, clocks, load, board power, fans, VRAM, and what is
@@ -22,7 +26,8 @@ has (the RTX 50 hotspot included), and runs **Auto**, its own fan controller.
   voltage drops or current ramps, a frozen sensor, high core, memory or hotspot temperature, high die spread.
   See [alert defaults](#alert-defaults).
 - **Fan control:** [Auto](#auto), the card's own curve with a safety net, a fixed speed, or a 5-point curve.
-- **Power limit** in Settings, and an emergency power cut when the fans can't hold a failsafe.
+- **Power limit** in Settings, and an emergency power cut when the fans can't hold a failsafe, or (optional) on a
+  critical connector alert.
 - **Core and memory clock offsets** (overclocking or underclocking, no voltage changes).
 - **Diagnostic log** and a one-click diagnostics bundle.
 - **Windows:** runs in the notification area (closing the window keeps monitoring; the icon shows the worst active
@@ -141,6 +146,12 @@ offers *Restart as administrator*, and Start with Windows starts it elevated.
 - **Emergency power cut:** if the fans are already at full speed and a sensor stays at its failsafe for 10 s, ReTweak
   lowers the power limit to the driver's minimum (with a notification) and gives your limit back after 60 s without a
   failsafe. The card's firmware still throttles near its limit; this acts earlier, at your failsafe temperatures.
+- **Connector power cut** (optional, off by default; Settings → Power, or `--set ConnectorPowerCut true`): on cards
+  with ASUS Power Detector+, a **critical** connector alert (a pin over its current, current imbalance, pin voltages
+  diverging, or a pin's voltage too low) cuts the power limit to the driver's minimum with a notification, and gives
+  your limit back once the pins have been normal for 60 s. Less current is the only thing that helps a pin that's
+  overloaded or making poor contact. It's the idea behind MSI's GPU Safeguard+ (which measures in MSI power supplies and
+  drops to 75 %), from the card's own pin readings instead. With both cuts on, your limit comes back when neither is.
 - **Clock offsets** (Settings → Clocks, or `--set CoreClockOffsetMhz 150` / `--set MemoryClockOffsetMhz 500`): shift
   the core and memory clocks at full performance through NVML, the way an overclock does, without touching voltage.
   0 leaves the card alone. The memory clock ReTweak shows rises by half the memory offset: +200 took an RTX 5080 from
