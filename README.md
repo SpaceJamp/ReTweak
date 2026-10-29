@@ -7,8 +7,9 @@ A lightweight, open-source successor to ASUS GPU Tweak III for NVIDIA cards, for
 has (the RTX 50 hotspot included), and runs **Auto**, its own fan controller.
 
 > [!NOTE]
-> I built ReTweak with the help of AI. My goal was a tool that does what GPU Tweak III does, and works on Linux, so I
-> can leave Windows behind.
+> **Built with AI.** I made ReTweak with the help of AI (Claude Code). I wanted everything GPU Tweak III gives my card,
+> on Linux too, so I could finally leave Windows behind. Every change is checked against simulations on Windows and
+> Linux and against real logs from my own RTX 5080.
 
 ## Features
 
