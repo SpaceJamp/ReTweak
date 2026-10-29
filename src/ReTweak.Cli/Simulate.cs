@@ -1013,6 +1013,37 @@ static class Simulate
               FeedGame(11, "RobloxPlayerBeta", robloxPath) == ActivityKind.Gaming, $"{FeedGame(11, "RobloxPlayerBeta", robloxPath)}");
         Check("Games: anything from a Steam library is Gaming, even at 12% load",
               FeedGame(12, "cs2", steamPath) == ActivityKind.Gaming, $"{FeedGame(12, "cs2", steamPath)}");
+
+        // Linux: no foreground window to ask about; a running process from a Steam library counts instead. A fake /proc with
+        // command lines shaped like Steam's: its launcher (reaper) names the runtime and Proton before the game, and a Proton
+        // game's own process carries a Windows-style Z:\ path. Plain processes and Proton alone aren't games.
+        string fakeProc = Path.Combine(Path.GetTempPath(), $"ReTweakFakeProc-{Guid.NewGuid():N}");
+        void FakeProcess(string root, int pid, params string[] args)
+        {
+            Directory.CreateDirectory(Path.Combine(root, pid.ToString()));
+            File.WriteAllText(Path.Combine(root, pid.ToString(), "cmdline"), string.Join('\0', args) + '\0');
+        }
+        const string steamRoot = "/home/u/.local/share/Steam/steamapps/common";
+        FakeProcess(fakeProc, 1, "/usr/lib/systemd/systemd", "--user");
+        FakeProcess(fakeProc, 812, "/usr/bin/bash");
+        Directory.CreateDirectory(Path.Combine(fakeProc, "self")); // not a process
+        var idle = ReTweak.Core.Interop.Foreground.SteamGameLinux(fakeProc);
+        FakeProcess(fakeProc, 2201, "/home/u/.local/share/Steam/ubuntu12_32/reaper", "SteamLaunch", "AppId=990080", "--",
+                    $"{steamRoot}/SteamLinuxRuntime_sniper/_v2-entry-point", "--verb=waitforexitandrun", "--",
+                    $"{steamRoot}/Proton 9.0 (Beta)/proton", "waitforexitandrun", $"{steamRoot}/Hogwarts Legacy/HogwartsLegacy.exe");
+        FakeProcess(fakeProc, 2290, @"Z:\home\u\.local\share\Steam\steamapps\common\Hogwarts Legacy\Phoenix\Binaries\Win64\HogwartsLegacy.exe");
+        var playing = ReTweak.Core.Interop.Foreground.SteamGameLinux(fakeProc);
+        string protonOnly = fakeProc + "-proton";
+        FakeProcess(protonOnly, 3000, $"{steamRoot}/Proton 9.0 (Beta)/files/bin/wineserver");
+        var proton = ReTweak.Core.Interop.Foreground.SteamGameLinux(protonOnly);
+        foreach (var dir in new[] { fakeProc, protonOnly }) Directory.Delete(dir, recursive: true);
+        Check("Games (Linux): a running Steam game is found, Proton and plain processes aren't",
+              idle.ProcessName is null && playing.ProcessName == "Hogwarts Legacy" && proton.ProcessName is null
+              && ActivityClassifier.GameSource([], [], playing.ProcessName, playing.ProcessPath) == "Steam library",
+              $"nothing running: {idle.ProcessName ?? "none"}; playing: {playing.ProcessName} ({playing.ProcessPath}); Proton alone: {proton.ProcessName ?? "none"}");
+        Check("Games: a Linux Steam path counts as a Steam library",
+              ActivityClassifier.GameSource([], [], "cs2", $"{steamRoot}/Counter-Strike Global Offensive/game/bin/linuxsteamrt64/cs2") == "Steam library",
+              "forward slashes");
         Check("Games: an unlisted program at 11% load stays Desktop",
               FeedGame(11, "notepad", @"C:\Windows\System32\notepad.exe") == ActivityKind.Desktop, $"{FeedGame(11, "notepad", @"C:\Windows\System32\notepad.exe")}");
         if (OperatingSystem.IsWindows()) // the foreground path only exists on Windows

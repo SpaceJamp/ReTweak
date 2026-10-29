@@ -11,8 +11,8 @@ public readonly record struct ForegroundApp(string? ProcessName, bool Fullscreen
 }
 
 /// <summary>
-/// Reads the foreground window for activity detection. Local only: the name is used to tell a game
-/// from a render and never leaves the PC (it does appear in the diagnostic log when that's on).
+/// Reads the foreground window for activity detection (on Linux, a running Steam game instead). Local only: the name is
+/// used to tell a game from a render and never leaves the PC (it does appear in the diagnostic log when that's on).
 /// </summary>
 public static unsafe partial class Foreground
 {
@@ -21,7 +21,7 @@ public static unsafe partial class Foreground
 
     public static ForegroundApp Read()
     {
-        // shortcut: Windows only (X11/Wayland have no common way to ask); Auto tells games apart by load alone on Linux.
+        if (OperatingSystem.IsLinux()) return SteamGameLinux("/proc");
         if (!OperatingSystem.IsWindows()) return ForegroundApp.None;
         try
         {
@@ -37,6 +37,66 @@ public static unsafe partial class Foreground
             return new ForegroundApp(_cachedName, IsFullscreen(hwnd), _cachedPath);
         }
         catch (Exception) { return ForegroundApp.None; } // process exited, access denied: not worth failing a tick
+    }
+
+    private static readonly Lock ProcLock = new();
+    private static readonly Dictionary<int, string?> ProcGames = []; // pid -> the Steam game path in its command line, or null
+    private static string? _procRoot;
+    private static int _procScans;
+
+    /// <summary>
+    /// Linux: Wayland doesn't tell one program which window another has in front, so instead: the first running process
+    /// started from a Steam library. Native games run from steamapps/common; Proton games' command lines carry the game's
+    /// path (Z:\...\steamapps\common\...). Proton and the Steam Linux Runtime live there too and are skipped. Each process's
+    /// command line is read once (non-games again every 10 s, in case they exec'd into a game); a scan just lists
+    /// <paramref name="procRoot"/>. Public for the simulation, which passes a fake /proc.
+    /// </summary>
+    public static ForegroundApp SteamGameLinux(string procRoot)
+    {
+        lock (ProcLock)
+        {
+            if (procRoot != _procRoot) { ProcGames.Clear(); _procRoot = procRoot; }
+            if (++_procScans % 10 == 0)
+                foreach (int pid in ProcGames.Where(p => p.Value is null).Select(p => p.Key).ToList()) ProcGames.Remove(pid);
+            var running = new HashSet<int>();
+            string? found = null;
+            try
+            {
+                foreach (var dir in Directory.EnumerateDirectories(procRoot))
+                {
+                    if (!int.TryParse(Path.GetFileName(dir), out int pid)) continue;
+                    running.Add(pid);
+                    if (!ProcGames.TryGetValue(pid, out var path)) ProcGames[pid] = path = SteamGamePath(Path.Combine(dir, "cmdline"));
+                    found ??= path;
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ForegroundApp.None; }
+            foreach (int gone in ProcGames.Keys.Where(k => !running.Contains(k)).ToList()) ProcGames.Remove(gone);
+            return found is null ? ForegroundApp.None : new ForegroundApp(SteamGameName(found), false, found);
+        }
+    }
+
+    /// <summary>The first argument that's a path into a Steam game's folder (not Proton or the runtime), or null.</summary>
+    private static string? SteamGamePath(string cmdlineFile)
+    {
+        string cmdline;
+        try { cmdline = File.ReadAllText(cmdlineFile); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; } // exited, or not ours to read
+        foreach (var arg in cmdline.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+            if (SteamGameName(arg) is { } name && !name.StartsWith("Proton", StringComparison.OrdinalIgnoreCase)
+                && !name.StartsWith("SteamLinuxRuntime", StringComparison.OrdinalIgnoreCase)
+                && !name.StartsWith("Steamworks", StringComparison.OrdinalIgnoreCase))
+                return arg;
+        return null;
+    }
+
+    /// <summary>The game's folder name after steamapps/common (either slash), or null for any other path.</summary>
+    private static string? SteamGameName(string path)
+    {
+        int at = path.Replace('\\', '/').IndexOf("/steamapps/common/", StringComparison.OrdinalIgnoreCase);
+        if (at < 0) return null;
+        var rest = path[(at + "/steamapps/common/".Length)..].Split('/', '\\');
+        return rest.Length > 1 && rest[0].Length > 0 ? rest[0] : null; // a file inside the game's folder, not the folder itself
     }
 
     /// <summary>

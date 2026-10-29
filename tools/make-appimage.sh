@@ -4,7 +4,11 @@
 #   tools/make-appimage.sh
 #
 #   ./ReTweak-x86_64.AppImage                  the window
-#   ./ReTweak-x86_64.AppImage cli --run        the CLI (here the control loop; sudo for fans and power)
+#   ./ReTweak-x86_64.AppImage cli --fans       the CLI, as your user (monitoring)
+#
+# Never sudo the AppImage where it sits: anything running as you can replace a file you own, and sudo would run that as
+# root. For fans and power, unpack it (--appimage-extract), copy squashfs-root/usr/bin to /opt/retweak as root, and run
+# ReTweak.Cli from there, or the service in linux/retweak.service.
 #
 # Needs the .NET 10 SDK and appimagetool (https://github.com/AppImage/appimagetool/releases) on PATH, or in
 # APPIMAGETOOL. With PUBLISHED=<folder> it packages builds already made there (app and CLI published together,

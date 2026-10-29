@@ -209,7 +209,9 @@ internal sealed class SettingsWindow : Window
         var adapt = new ToggleSwitch { Content = "Auto: adapt to what you're doing (idle, video, gaming, rendering)", IsChecked = f.AdaptToActivity };
         var foreground = new ToggleSwitch
         {
-            Content = "Auto: look at the foreground app (fullscreen, program name; stays on this PC)", IsChecked = f.UseForegroundApp,
+            Content = windows ? "Auto: look at the foreground app (fullscreen, program name; stays on this PC)"
+                              : "Auto: look for a running Steam game (program path; stays on this PC)",
+            IsChecked = f.UseForegroundApp,
         };
         // One per line. A listed program, or anything run from a game folder or a Steam library, counts as Gaming when in front.
         static string Lines(IEnumerable<string> items) => string.Join(Environment.NewLine, items);

@@ -58,14 +58,15 @@ tools/make-appimage.sh   # artifacts/appimage/ReTweak-x86_64.AppImage
 
 ```bash
 ./ReTweak-x86_64.AppImage                # the window
-./ReTweak-x86_64.AppImage cli            # the CLI: a snapshot; add --fans, --run, --settings...
+./ReTweak-x86_64.AppImage cli            # the CLI as your user: a snapshot; add --fans, --settings...
 ./ReTweak-x86_64.AppImage cli --simulate
 ```
 
-An AppImage needs FUSE, which desktop installs have; without it, add `--appimage-extract-and-run`. For the
-[service](#linux-details), unpack it instead (`./ReTweak-x86_64.AppImage --appimage-extract`, then copy
-`squashfs-root/usr/bin` to `/opt/retweak`): the service hands the fans back when it stops, and that shouldn't depend on
-mounting an image. Or build the two programs yourself with `dotnet publish src/ReTweak.App` and
+An AppImage needs FUSE, which desktop installs have; without it, add `--appimage-extract-and-run`. Fans and power need
+root: don't `sudo` the AppImage where it sits, since anything running as you can replace a file you own. Unpack it
+instead (`./ReTweak-x86_64.AppImage --appimage-extract`, then copy `squashfs-root/usr/bin` to `/opt/retweak` as root) and
+use `/opt/retweak/ReTweak.Cli` or the [service](#linux-details). The service also hands the fans back when it stops, and
+that shouldn't depend on mounting an image. Or build the two programs yourself with `dotnet publish src/ReTweak.App` and
 `dotnet publish src/ReTweak.Cli` (`-c Release -r linux-x64 --self-contained`).
 
 The window is **Wayland only** (no X11 or XWayland): it needs a Wayland desktop such as GNOME, KDE Plasma, Hyprland or
@@ -99,7 +100,10 @@ each with its own tuning: Quiet, Balanced or Tight) under an **80 °C hotspot ce
   runs from a Steam library, or runs from a game folder (`C:\Games` by default; Settings → Auto → Add folder). While it's
   that light, Auto runs it on the Desktop settings when they're cooler. It turns busy the moment it reaches 45 % GPU load
   or 30 % of the power limit (so a game drawing real power counts even at low load), and light again only after a
-  minute under 35 % load and 22 % of the limit, so a game alternating busy and calm scenes stays busy. Windows only.
+  minute under 35 % load and 22 % of the limit, so a game alternating busy and calm scenes stays busy.
+- **Games on Linux:** Wayland doesn't say which window is in front, so there a Steam game counts while it's running at
+  all: any process started from a `steamapps/common` folder, native or through Proton (Proton and the Steam runtime
+  themselves don't count). The games list and game folders are Windows-only.
 - **Steady speed:** Auto holds a speed through the temperature's normal wobble and moves once the change needed is 5 %
   or more.
 - **Look-ahead:** a rising load is projected a few seconds ahead (per activity; off for idle, desktop and video). On the
