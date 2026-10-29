@@ -276,8 +276,8 @@ public sealed partial class MainViewModel : Observable, IDisposable
         : null;
 
     /// <summary>The clock-offset ranges this card's driver allows, or null if it can't set offsets.</summary>
-    public string? ClockOffsetInfo => _monitor.ClockOffset(_gpu, false) is var (_, cMin, cMax) && _monitor.ClockOffset(_gpu, true) is var (_, mMin, mMax)
-        ? $"This card allows core {cMin} to +{cMax} MHz, memory {mMin} to +{mMax} MHz" + (Elevation.IsAdmin ? "." : ". Needs ReTweak running as administrator.")
+    public string? ClockOffsetInfo => _monitor.ClockOffsetSummary(_gpu) is { } now
+        ? $"Now {now}." + (Elevation.IsAdmin ? "" : " Needs ReTweak running as administrator.")
         : null;
 
     /// <summary>Applies settings live: thresholds from the next frame, logging on/off, toasts.</summary>

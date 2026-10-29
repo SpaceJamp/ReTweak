@@ -18,6 +18,8 @@ using ReTweak.Core;
 // add --debug to any of these for a full diagnostic log
 // ReTweak.Cli --version          version and build number
 // ReTweak.Cli --security-check   audit ReTweak's files, autostart, PawnIO, data folders and Windows protections
+// ReTweak.Cli --diagnostics-bundle [folder]   zip the logs, settings, connector CSVs and an environment summary
+//                                         (to the Desktop, or your home folder without one), as the app's "Save diagnostics"
 // ReTweak.Cli --hold-test        check the elevated folder holds against renames and junctions (admin)
 
 // --debug: full diagnostic log (JSON lines) to %LocalAppData%\ReTweak\diagnostics, like the app's --debug.
@@ -53,12 +55,26 @@ if (args.Contains("--hold-test"))
 
 if (args.Contains("--security-check"))
 {
-    // It audits Windows things (registry, services, ACLs); Registry throws PlatformNotSupportedException elsewhere.
-    if (!OperatingSystem.IsWindows()) { Console.WriteLine("--security-check is Windows-only."); return; }
-    var findings = SecurityCheck.Run(dataFolder: AppSettings.Folder,
-        diagnosticsFolder: Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ReTweak", "diagnostics"));
+    // It audits Windows things (registry, services, ACLs): the same check the app and the diagnostics bundle run.
+    if (DiagnosticsBundle.SecurityFindings(AppSettings.Load()) is not { } findings) { Console.WriteLine("--security-check is Windows-only."); return; }
     Console.WriteLine(SecurityCheck.Format(findings));
     Environment.ExitCode = findings.Any(x => x.Status == CheckStatus.Fail) ? 2 : findings.Any(x => x.Status == CheckStatus.Warn) ? 1 : 0;
+    return;
+}
+
+int bundleIdx = Array.IndexOf(args, "--diagnostics-bundle");
+if (bundleIdx >= 0)
+{
+    // The app's "Save diagnostics", for the Linux service and anyone without the window. Under sudo it's root's logs
+    // (/var/log/retweak) and root's settings, saved in root's home unless a folder is given.
+    string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+    string folder = bundleIdx + 1 < args.Length && !args[bundleIdx + 1].StartsWith("--") ? Path.GetFullPath(args[bundleIdx + 1])
+                  : Directory.Exists(desktop) ? desktop : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    GpuMonitor? gpus = null;
+    try { gpus = new GpuMonitor(); } catch (Exception ex) { Console.WriteLine($"No GPU readings for the summary: {ex.Message}"); }
+    try { Console.WriteLine($"Saved {DiagnosticsBundle.Save(folder, gpus, AppSettings.Load())}"); }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Console.WriteLine($"Not saved: {ex.Message}"); Environment.ExitCode = 1; }
+    finally { gpus?.Dispose(); }
     return;
 }
 
@@ -158,8 +174,7 @@ do
         if (s.BoardTemps is { } board)
             Console.WriteLine("    board: " + string.Join("  ", board.Select(b => $"{b.Name} {(b.Celsius is double c ? $"{c:F1}°C" : "-")}")));
         Console.WriteLine($"    power {s.PowerWatts:F1} / {s.PowerLimitWatts:F0} W  fans {string.Join(", ", s.FanPercents.Select(f => $"{f}%"))}");
-        string Offset(bool memory) => monitor.ClockOffset(gpu.Index, memory) is var (o, min, max) ? $"{o:+0;-0;0} MHz ({min} to +{max})" : "not supported";
-        Console.WriteLine($"    clock offset: core {Offset(false)}  memory {Offset(true)}");
+        Console.WriteLine($"    clock offset: {monitor.ClockOffsetSummary(gpu.Index) ?? "not supported"}");
         if (s.ClockLimitReasons is ulong r) Console.WriteLine($"    clocks held back by: {(ClockLimits.Describe(r) is { Length: > 0 } why ? why : "nothing")}");
         if (!watch) Console.WriteLine($"    {monitor.Details(gpu.Index)}");
         if (s.FanRpms is { } rpm) Console.WriteLine($"    fan speed {string.Join(", ", rpm.Select(r => $"{r} RPM"))}  PCIe retries {s.PcieReplays?.ToString() ?? "-"}");

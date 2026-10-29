@@ -199,7 +199,7 @@ headless with your saved settings (fans, power limit, emergency cut, alerts). Wr
   where the chip was found, or why not.
 - **Diagnostic log:** `--debug`, or `--set DiagnosticsLevel Info` (or `Debug`, `Trace`). As root it goes to
   `/var/log/retweak`, as your user to `~/.local/share/ReTweak/diagnostics`; see [Diagnostic log](#diagnostic-log)
-  for how to read it.
+  for how to read it. `ReTweak.Cli --diagnostics-bundle` zips it all up, like the app's "Save diagnostics".
 
 ## Diagnostic log
 
@@ -227,8 +227,10 @@ Use `/var/log/retweak` (with `sudo`) instead when ReTweak runs as root.
 | Detailed | every sensor snapshot (all temperatures, clocks and what holds them back, load, power, fans in % and RPM, PCIe retries), every connector frame, every fan-controller decision with its internal terms, driver-call timing (count, mean, p95, max, failures per NVML / NVAPI / I2C / PawnIO call every 10 s, plus any slow or failed call) |
 | Everything | raw hotspot register reads at 10 Hz |
 
-**Save diagnostics to Desktop** zips the logs, settings, the latest connector CSVs and an environment summary, ready to
-attach to an issue.
+**Save diagnostics to Desktop** zips the logs, settings, the latest connector CSVs, an environment summary and (Windows)
+the security check, ready to attach to an issue. Without the window (the Linux service, a terminal):
+`ReTweak.Cli --diagnostics-bundle [folder]`, to the Desktop or your home folder by default. Run it with `sudo` to
+include the service's logs (`/var/log/retweak`); the zip then lands in root's home, or give a folder under it.
 
 ## Running as administrator safely (Windows)
 

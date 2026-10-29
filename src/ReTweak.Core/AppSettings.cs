@@ -50,6 +50,21 @@ public sealed record AppSettings
     /// <summary>The ranges accepted on load and in Settings: what an RTX 5080 reports (driver 621.01). The driver's own range applies on top.</summary>
     public const int CoreOffsetMinMhz = -1000, CoreOffsetMaxMhz = 1000, MemoryOffsetMinMhz = -2000, MemoryOffsetMaxMhz = 6000;
 
+    /// <summary>
+    /// The first thing wrong with these settings, in the Settings dialog's words, or null: the one check behind the dialog
+    /// and --set, so they can't disagree. (Loading repairs instead: Checked resets just the section that's wrong.)
+    /// </summary>
+    public string? Problem()
+    {
+        try
+        {
+            return PowerLimitPercent is < PowerLimitMinPercent or > PowerLimitMaxPercent
+                ? $"Power limit must be {PowerLimitMinPercent}-{PowerLimitMaxPercent} % (the driver's own range applies on top)."
+                : ClockOffsetProblem() ?? Fans?.Validate() ?? (Alerts is null ? null : Validate(Alerts));
+        }
+        catch (Exception ex) { return ex.Message; } // a section in a shape Validate didn't expect
+    }
+
     /// <summary>Why the clock offsets are out of range, in the dialog's words, or null.</summary>
     public string? ClockOffsetProblem() =>
         CoreClockOffsetMhz is < CoreOffsetMinMhz or > CoreOffsetMaxMhz ? $"Core clock offset must be {CoreOffsetMinMhz} to +{CoreOffsetMaxMhz} MHz."
@@ -151,15 +166,7 @@ public sealed record AppSettings
         try { changed = root.Deserialize<AppSettings>(Json)!; }
         catch (JsonException) { throw new ArgumentException($"'{value}' isn't a valid value for {path}."); }
         // Refuse rather than let Checked quietly reset a whole section to defaults; say why in the dialog's words.
-        string? problem;
-        try
-        {
-            problem = changed.PowerLimitPercent is < PowerLimitMinPercent or > PowerLimitMaxPercent
-                ? $"Power limit must be {PowerLimitMinPercent}-{PowerLimitMaxPercent} %."
-                : changed.ClockOffsetProblem() ?? changed.Fans?.Validate() ?? (changed.Alerts is null ? null : Validate(changed.Alerts));
-        }
-        catch (Exception ex) { problem = ex.Message; }
-        if (problem is not null) throw new ArgumentException(problem);
+        if (changed.Problem() is { } problem) throw new ArgumentException(problem);
         var result = Checked(changed); // still catches what the above can't word (a section set to null)
         if (LoadProblems.Count > 0) throw new ArgumentException(string.Join("; ", LoadProblems));
         return result;

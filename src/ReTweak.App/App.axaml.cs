@@ -57,7 +57,7 @@ public partial class App : Application
         try
         {
             monitor = new GpuMonitor();
-            Diag.Info(DiagCategory.App, "started", Diagnostics.Describe(monitor, settings));
+            Diag.Info(DiagCategory.App, "started", DiagnosticsBundle.Describe(monitor, settings));
             _window = new MainWindow(new MainViewModel(monitor, settings));
             // Elevated, ReTweak may hold the fans at a manual speed: if it's killed, the watchdog hands them back.
             if (Elevation.IsAdmin && OperatingSystem.IsWindows() && monitor.Gpus.Any(g => monitor.FanCount(g.Index) > 0))
@@ -65,7 +65,7 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            Diag.Error(DiagCategory.App, "couldn't start monitoring", ex, Diagnostics.Describe(monitor, settings));
+            Diag.Error(DiagCategory.App, "couldn't start monitoring", ex, DiagnosticsBundle.Describe(monitor, settings));
             monitor?.Dispose(); // stop NVML and the hotspot sampler if the view model couldn't start
             _window = MainWindow.ForError(ex.Message);
             minimized = false; // an error with no visible window would be invisible
@@ -81,7 +81,7 @@ public partial class App : Application
             Autostart.MigrateIfElevated(); // build-folder task -> installed copy
             if (!Diag.IsOn(DiagLevel.Info) || !OperatingSystem.IsWindows()) return;
             // After the migration, so the check sees the task as it now is.
-            var findings = Diagnostics.RunSecurityCheck(settings);
+            var findings = DiagnosticsBundle.SecurityFindings(settings) ?? [];
             Diag.Write(findings.Any(x => x.Status >= CheckStatus.Warn) ? DiagLevel.Warn : DiagLevel.Info, DiagCategory.App, "security check",
                        findings.Where(x => x.Status != CheckStatus.Pass).Select(x => new { x.Area, x.Title, status = x.Status.ToString(), x.Detail }));
         });

@@ -34,7 +34,10 @@ public static partial class SecurityCheck
         // The services' real names (Armoury Crate installs AsIO3.sys as "Asusgio3"); the file names above never matched.
         ("Asusgio2", "AsIO2 (ASUS utilities, e.g. Armoury Crate): older versions exposed raw hardware access to any program"),
         ("Asusgio3", "AsIO3 (ASUS utilities, e.g. Armoury Crate): older versions exposed raw hardware access to any program"),
-        ("IOMap", "IOMap (ASUS GPU Tweak): older versions exposed raw hardware access to any program"),
+        // Not only GPU Tweak's: with GPU Tweak III uninstalled, Armoury Crate's ROG Live Service (VGA\eio_x64.dll) still loaded
+        // it at every boot, though the service was set to Disabled (RTX 5080 Astral, 2026-10-29). Removing it would break that.
+        ("IOMap", "IOMap (ASUS GPU Tweak, and Armoury Crate's ROG Live Service for ASUS graphics cards): older versions exposed raw " +
+                  "hardware access to any program. If Armoury Crate is installed it needs this driver: keep Armoury Crate updated rather than removing it"),
     ];
 
     private static readonly string[] FanTools = ["GPU Tweak III", "ASUSGPUFanService", "MSIAfterburner", "FanControl"];

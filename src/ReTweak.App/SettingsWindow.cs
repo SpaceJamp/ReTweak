@@ -90,7 +90,7 @@ internal sealed class SettingsWindow : Window
             runSecurity.IsEnabled = false;
             securityResults.Children.Clear();
             securityResults.Children.Add(new ProgressBar { IsIndeterminate = true, Width = 120, HorizontalAlignment = HorizontalAlignment.Left });
-            var findings = await Task.Run(() => Diagnostics.RunSecurityCheck(current));
+            var findings = await Task.Run(() => DiagnosticsBundle.SecurityFindings(current) ?? []);
             securityResults.Children.Clear();
             int warn = findings.Count(x => x.Status == CheckStatus.Warn), fail = findings.Count(x => x.Status == CheckStatus.Fail);
             securityResults.Children.Add(InfoBox(fail > 0 ? Palette.Critical : warn > 0 ? Palette.Warn : Palette.Ok,
@@ -425,9 +425,8 @@ internal sealed class SettingsWindow : Window
                 WarnDieSpreadC = V(dieWarn),
                 CriticalDieSpreadC = V(dieCrit),
             };
-            problem ??= AppSettings.Validate(alerts);
-            if (!(V(powerLimit) >= AppSettings.PowerLimitMinPercent && V(powerLimit) <= AppSettings.PowerLimitMaxPercent))
-                problem ??= $"Power limit must be {AppSettings.PowerLimitMinPercent}-{AppSettings.PowerLimitMaxPercent} % (the driver's own range applies on top).";
+            // Empty boxes here; what the values may be is AppSettings.Problem(), below, the same check as --set.
+            if (double.IsNaN(V(powerLimit))) problem ??= "The power limit needs a number (100 leaves the card at its default).";
             if (double.IsNaN(V(coreOffset)) || double.IsNaN(V(memoryOffset))) problem ??= "Each clock offset needs a number (0 leaves the card alone).";
 
             var fanBoxes = curveTemps.Concat(curvePcts).Concat(new[]
@@ -476,7 +475,6 @@ internal sealed class SettingsWindow : Window
                 AssistHoldSeconds = V(assistHold),
                 AssistReleaseMarginC = V(assistMargin),
             };
-            problem ??= fans.Validate();
             if (problem is null && On(log) && string.IsNullOrWhiteSpace(logFolder.Text)) problem = "Choose a log folder or turn logging off.";
 
             var updated = current with
@@ -495,7 +493,7 @@ internal sealed class SettingsWindow : Window
                     : diagLevel.SelectedIndex switch { 1 => DiagLevel.Info, 2 => DiagLevel.Debug, 3 => DiagLevel.Trace, _ => DiagLevel.Off },
             };
 
-            problem ??= updated.ClockOffsetProblem();
+            problem ??= updated.Problem();
 
             bool wantStart = On(autostart);
             if (problem is null && windows && (wantStart != (startState != AutostartState.Off) || (wantStart && startState != AutostartState.On)))
