@@ -113,6 +113,11 @@ public sealed record FanOptions
     /// <see cref="SmartIdleStopBelowC"/>, hand the fans to the driver so they can stop.
     /// </summary>
     public bool SmartIdleStop { get; init; }
+    /// <summary>
+    /// Auto starts from a thermal model of this card it learns as it runs (<see cref="ThermalModel"/>), instead of the
+    /// airflow table, once the model is trustworthy. Off by default until real logs show it's better.
+    /// </summary>
+    public bool SmartLearnedModel { get; init; }
     /// <summary>What Auto holds at the activity targets: the hotspot, or the average of core and hotspot.</summary>
     public SmartInput SmartInput { get; init; } = SmartInput.Hotspot;
     /// <summary>Auto's 0 RPM threshold on the hotspot (8 °C lower on the core without one). Fans return 5 °C above it.</summary>
@@ -347,6 +352,12 @@ public sealed class FanController : IDisposable
 
     /// <summary>Airflow the card needs per power level, learned in Auto; persist it with <see cref="AirflowModel.Corrections"/>.</summary>
     public AirflowModel Airflow { get; } = new();
+    /// <summary>Learned whenever Auto writes the fans, used only with <see cref="FanOptions.SmartLearnedModel"/>.</summary>
+    public ThermalModel Thermal { get; } = new();
+    private double? _modelLastC;     // the steering temperature a tick ago, for the model's rate of change
+    private bool _usedModel;         // the model is correcting the table this tick
+    private double _modelOffset;     // the model's correction to the table, eased in (fan %)
+    private const double ModelEaseSeconds = 120;
     public string ActivityReason => _activity.Reason;
     /// <summary>The activity profile Auto used on its last tick (after the light-game rule), or null outside Auto.</summary>
     public ActivityProfile? SmartProfile { get; private set; }
@@ -554,6 +565,7 @@ public sealed class FanController : IDisposable
     /// </summary>
     private FanStatus SmartTick(FanOptions o, FanTemps t, string? failsafe, double temp, string input, double dt)
     {
+        double smoothedC = temp; // before the hold below replaces it: the thermal model learns from the real reading
         // 1. What is the user doing, and how should Auto behave for it?
         (_activity.Games, _activity.GameFolders) = (o.Games, o.GameFolders);
         var activity = o.AdaptToActivity && t.Activity is { } sample ? _activity.Update(sample) : ActivityKind.Unknown;
@@ -694,6 +706,7 @@ public sealed class FanController : IDisposable
             if (_smartIdle)
             {
                 _smartRunning = false;
+                _modelLastC = null; // the driver has the fans: no reading to learn from, and none to diff against later
                 Release();
                 return Status = new(FanMode.Smart, null, $"Auto · 0 RPM, driver can stop the fans ({input} {temp:F0} °C, back on at {stopBelow + 5:F0} °C)", SourceTempC: temp,
                                     Activity: activity);
@@ -702,7 +715,21 @@ public sealed class FanController : IDisposable
         else _smartIdle = false;
 
         // 4. Proportional-integral on the steering error, on top of the learned load estimate.
-        double feedForward = Airflow.Estimate(predicted);
+        // The thermal model learns from every tick with the fans in ReTweak's hands: the temperature's rate of change at
+        // this power and fan speed. On the smoothed reading before the hold above, which is the card's real trajectory.
+        if (_modelLastC is double lastC && _applied is int fanNow && powerKnown && failsafe is null)
+            Thermal.Update(power, smoothedC, fanNow / 100.0, (smoothedC - lastC) / dt);
+        _modelLastC = smoothedC;
+        double tableFeedForward = Airflow.Estimate(predicted);
+        // The model corrects the table's level, it doesn't replace it: the gap between them eases in over ModelEaseSeconds,
+        // and the table keeps everything fast (look-ahead, holds through dips, averaged bursts). Used directly, the model's
+        // steeper fan-per-watt and its refitting on noisy readings swung the fans on a light game's bursts (477 % of
+        // movement vs 312 %), dropped them 33 % in a 5 s loading screen and made the look-ahead peak hotter (simulation).
+        double? modelFan = o.SmartLearnedModel ? Thermal.FanFor(predicted, primaryTarget) : null;
+        double gap = modelFan is double mf ? Math.Clamp(mf, _range.Min, _range.Max) - tableFeedForward : 0;
+        _modelOffset += (gap - _modelOffset) * dt / (ModelEaseSeconds + dt);
+        _usedModel = modelFan is not null;
+        double feedForward = tableFeedForward + _modelOffset;
         double effective = Math.Abs(error) <= tune.DeadbandC ? 0 : error - Math.Sign(error) * tune.DeadbandC;
         if (!_smartRunning)
         {
@@ -733,7 +760,9 @@ public sealed class FanController : IDisposable
         _stableTicks = Math.Abs(error) <= Math.Max(tune.DeadbandC, 1.5) && !pinnedHigh && !pinnedLow && failsafe is null
                        && powerKnown && Math.Abs(slope) < 0.01 ? _stableTicks + 1 : 0;
         double learned = 0;
-        if (_stableTicks >= 20 && Math.Abs(_integral) > 0.5)
+        // Not while the model corrects the table: the correction would take back whatever the table learned, and the two
+        // would chase each other into the table's limits.
+        if (_stableTicks >= 20 && Math.Abs(_integral) > 0.5 && !_usedModel)
         {
             learned = Airflow.Learn(power, _integral * 0.02 * dt);
             _integral -= learned; // the estimate rose by exactly this, so the output doesn't move
@@ -754,6 +783,12 @@ public sealed class FanController : IDisposable
             feedForward = Math.Round(feedForward, 2), proportional = Math.Round(tune.Kp * effective, 2),
             integral = Math.Round(_integral, 2), unclamped = Math.Round(unclamped, 2), pinnedHigh, pinnedLow,
             learned = Math.Round(learned, 4), stableTicks = _stableTicks, target = target100, held = hold,
+            model = new
+            {
+                samples = Thermal.Samples, used = _usedModel, fanForTarget = modelFan is double f ? Math.Round(f, 1) : (double?)null,
+                tableFan = Math.Round(tableFeedForward, 1), offset = Math.Round(_modelOffset, 2), roomC = Math.Round(Thermal.RoomC, 1),
+                steadyAtFanC = _applied is int a && Thermal.SteadyC(power, a) is double ss ? Math.Round(ss, 1) : (double?)null,
+            },
         };
 
         var ramped = o with { RampUpPerSecond = tune.RampUp, RampDownPerSecond = tune.RampDown };

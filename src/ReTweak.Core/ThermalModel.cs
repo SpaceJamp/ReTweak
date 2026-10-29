@@ -1,0 +1,89 @@
+namespace ReTweak.Core;
+
+/// <summary>
+/// A small physical model of this card in its case, learned while Auto runs. One heat store; power heats it and the air
+/// takes heat away in proportion to how far it sits above the room, more with more fan:
+///   dT/dt = a·P − (g0 + g1·f)·(T − Ta)
+/// with P the power fraction, T the temperature, f the fan fraction and Ta the room (the air the card breathes). For a
+/// known Ta that's linear in a, g0, g1, so recursive least squares fits them one reading at a time; old readings fade
+/// (Forget), so it follows dust and case changes. Ta is learned alongside, slowly, from what the fit can't explain.
+/// Solving dT/dt = 0 gives the fan that holds any target at any power, which the airflow table (one curve, learned at
+/// whatever target was running) can't.
+/// Five free coefficients (the same physics, multiplied out) didn't work: Auto holds the temperature nearly constant, so
+/// "fan" and "fan × temperature" moved together and the fit gave the fan the wrong sign (simulation, 2026-10-29).
+/// </summary>
+public sealed class ThermalModel
+{
+    private const int N = 3;
+    private const double Forget = 0.998;   // a reading's weight halves in ~6 minutes
+    private const double MaxTrace = 1e6;   // forgetting with steady readings inflates P; cap it instead of letting it blow up
+    private const double RoomStep = 0.002; // share of the room error moved per reading: a time constant of ~8 minutes
+    public const int MinSamples = 180;     // three minutes before the model may steer
+
+    private readonly double[] _theta = [1, 0.01, 0.05]; // a, g0, g1: a mild start, replaced by the data within minutes
+    private readonly double[,] _p = new double[N, N];
+
+    public int Samples { get; private set; }
+    /// <summary>The room temperature the model has settled on (°C).</summary>
+    public double RoomC { get; private set; } = 25;
+    /// <summary>a (°C/s at full power), g0 and g1 (1/s): heating, passive cooling, cooling per unit of fan.</summary>
+    public IReadOnlyList<double> Parameters => _theta;
+
+    public ThermalModel()
+    {
+        for (int i = 0; i < N; i++) _p[i, i] = 100;
+    }
+
+    private double[] X(double power, double tempC, double fan) => [power, -(tempC - RoomC), -fan * (tempC - RoomC)];
+
+    /// <summary>One reading: power fraction, temperature, fan fraction (0-1) and how fast the temperature moved (°C/s).</summary>
+    public void Update(double power, double tempC, double fan, double degreesPerSecond)
+    {
+        if (!double.IsFinite(power) || !double.IsFinite(tempC) || !double.IsFinite(fan) || !double.IsFinite(degreesPerSecond)) return;
+        var x = X(power, tempC, fan);
+        var px = new double[N];
+        for (int i = 0; i < N; i++)
+            for (int j = 0; j < N; j++) px[i] += _p[i, j] * x[j];
+        double denom = Forget;
+        for (int i = 0; i < N; i++) denom += x[i] * px[i];
+        double err = degreesPerSecond;
+        for (int i = 0; i < N; i++) err -= _theta[i] * x[i];
+        double trace = 0;
+        for (int i = 0; i < N; i++)
+        {
+            _theta[i] += px[i] / denom * err;
+            for (int j = 0; j < N; j++) _p[i, j] = (_p[i, j] - px[i] * px[j] / denom) / Forget;
+            trace += _p[i, i];
+        }
+        if (trace > MaxTrace)
+            for (int i = 0; i < N; i++)
+                for (int j = 0; j < N; j++) _p[i, j] *= MaxTrace / trace;
+        // Warming the fit can't explain means the room is warmer than assumed (cooling is overestimated), and the other
+        // way round: err/cooling is the room error that would explain it, taken a small step at a time so the
+        // temperature's noise averages out. Kept within a sane indoor range.
+        double cooling = _theta[1] + _theta[2] * fan;
+        if (cooling > 0.001) RoomC = Math.Clamp(RoomC + RoomStep * err / cooling, 10, 45);
+        Samples++;
+    }
+
+    private bool Trusted => Samples >= MinSamples && _theta[0] > 0 && _theta[1] >= 0 && _theta[2] > 0;
+
+    /// <summary>
+    /// Fan % that holds <paramref name="targetC"/> at this power, or null while the model isn't trustworthy: too few
+    /// readings, or a fit that breaks physics (power not heating, fans not cooling).
+    /// </summary>
+    public double? FanFor(double power, double targetC)
+    {
+        if (!Trusted || targetC <= RoomC + 1) return null;
+        double fan = (_theta[0] * power / (targetC - RoomC) - _theta[1]) / _theta[2];
+        return double.IsFinite(fan) ? fan * 100 : null;
+    }
+
+    /// <summary>Where the temperature settles at this power and fan % (null under the same conditions as FanFor). For the log and checks.</summary>
+    public double? SteadyC(double power, double fanPercent)
+    {
+        if (!Trusted) return null;
+        double cooling = _theta[1] + _theta[2] * fanPercent / 100;
+        return cooling > 0 ? RoomC + _theta[0] * power / cooling : null;
+    }
+}

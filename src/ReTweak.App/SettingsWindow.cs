@@ -200,6 +200,9 @@ internal sealed class SettingsWindow : Window
             ItemsSource = new[] { "Quiet (slow, rare changes)", "Balanced", "Tight (holds within ~1 °C)" },
         }, "Auto: favour");
         var smartIdle = new ToggleSwitch { Content = "Auto: 0 RPM at light load (idle, desktop, video)", IsChecked = f.SmartIdleStop };
+        var learnedModel = new ToggleSwitch { Content = "Auto: learn a thermal model of this card (experimental)", IsChecked = f.SmartLearnedModel };
+        ToolTip.SetTip(learnedModel, "Auto learns how fast power heats this card and how much the fans cool it, and uses that to " +
+                                     "correct its starting fan speed for any target. Takes about 3 minutes of use to start; starts over when ReTweak restarts.");
         var powerLimit = Num("Power limit (% of the card's default)", current.PowerLimitPercent, 5);
         powerLimit.IsEnabled = powerLimitInfo is not null;
         ToolTip.SetTip(powerLimit, "Less power means less heat for the fans to move, for a few % of performance (often less with DLSS). " +
@@ -375,7 +378,7 @@ internal sealed class SettingsWindow : Window
         items.AddRange([
             activityGrid,
             Caption("When Auto can't tell what you're doing (no load readings), it uses these:"),
-            Pairs((smartHot, smartCore), (smartPriority, smartInput)), smartIdle, smartIdleBelow,
+            Pairs((smartHot, smartCore), (smartPriority, smartInput)), smartIdle, smartIdleBelow, learnedModel,
             curveFold,
             Section("Failsafes (all modes that write)"), Pairs((failCore, failHot), (failMem, null)),
             assistFold,
@@ -436,6 +439,7 @@ internal sealed class SettingsWindow : Window
                 SmartPriority = (SmartPriority)Math.Max(0, smartPriority.SelectedIndex),
                 SmartInput = (SmartInput)Math.Max(0, smartInput.SelectedIndex),
                 SmartIdleStop = On(smartIdle),
+                SmartLearnedModel = On(learnedModel),
                 SmartIdleStopBelowC = V(smartIdleBelow),
                 CeilingC = V(ceiling),
                 AdaptToActivity = On(adapt),
