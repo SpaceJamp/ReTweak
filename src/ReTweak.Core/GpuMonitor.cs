@@ -186,6 +186,10 @@ public sealed class GpuMonitor : IDisposable
         }
         uint replays = 0;
         uint? pcieReplays = Get(Timed("nvml.pcie_replays", () => Nvml.DeviceGetPcieReplayCounter(h, out replays)), replays);
+        ulong energy = 0;
+        ulong? energyMj = Get(Timed("nvml.energy", () => Nvml.DeviceGetTotalEnergyConsumption(h, out energy)), energy);
+        IReadOnlyDictionary<int, uint>? programs;
+        using (Diag.Time("nvml.process_utilization")) programs = ProgramLoads(d);
 
         (double? corePrecise, double? memChip) = (null, null);
         if (d.Thermal is { } thermal)
@@ -238,7 +242,9 @@ public sealed class GpuMonitor : IDisposable
             d.Limits?.DefaultW,
             limits,
             rpms.Count == d.FanCount && rpms.Count > 0 ? rpms : null, // all or none: a failed read would shift fan 2's RPM to fan 1
-            pcieReplays);
+            pcieReplays,
+            energyMj,
+            programs);
         if (Diag.IsOn(DiagLevel.Debug)) LogSnapshot(snapshot, hotspot?.Samples);
         return snapshot;
     }
@@ -271,6 +277,8 @@ public sealed class GpuMonitor : IDisposable
         fansPct = s.FanPercents,
         fansRpm = s.FanRpms,
         pcieReplays = s.PcieReplays,
+        energyMj = s.EnergyMillijoules,
+        programs = s.ProgramLoads,
         vramUsedMiB = s.VramUsedBytes / 1048576,
     });
 
@@ -387,6 +395,28 @@ public sealed class GpuMonitor : IDisposable
             }
         }
         return error;
+    }
+
+    private readonly Dictionary<nint, ulong> _programsSeen = []; // per GPU: the newest program sample read so far (µs)
+
+    /// <summary>
+    /// Each program's GPU share (SM %) since the last call, averaged over the driver's samples, by process id. Empty when
+    /// no program used it; null when the driver can't tell. Read-only and works unelevated (RTX 5080, driver 621.01).
+    /// </summary>
+    private unsafe IReadOnlyDictionary<int, uint>? ProgramLoads(Device d)
+    {
+        _programsSeen.TryGetValue(d.Nvml, out ulong seen);
+        uint count = 0;
+        int rc = Nvml.DeviceGetProcessUtilization(d.Nvml, null, ref count, seen);
+        if (rc == Nvml.NotFound) return new Dictionary<int, uint>();
+        if (rc is not (Nvml.InsufficientSize or Nvml.Success) || count == 0) return null;
+        var buf = new Nvml.ProcessSample[count];
+        fixed (Nvml.ProcessSample* p = buf) rc = Nvml.DeviceGetProcessUtilization(d.Nvml, p, ref count, seen);
+        if (rc == Nvml.NotFound) return new Dictionary<int, uint>();
+        if (rc != Nvml.Success) return null;
+        var samples = buf.Take((int)Math.Min(count, (uint)buf.Length)).ToList();
+        if (samples.Count > 0) _programsSeen[d.Nvml] = samples.Max(s => s.TimeStamp);
+        return samples.GroupBy(s => (int)s.Pid).ToDictionary(g => g.Key, g => (uint)Math.Round(g.Average(s => s.Sm)));
     }
 
     private readonly Dictionary<int, nint> _xidSets = []; // per GPU; 0 when the driver can't report Xid events

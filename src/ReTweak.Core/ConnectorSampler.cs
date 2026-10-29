@@ -29,6 +29,7 @@ public sealed class ConnectorSampler : IDisposable
     private ConnectorReading? _lastRaw;
     private TimeSpan _lastChange, _lastFrameAt;
     private readonly double?[] _emaVolts = new double?[6], _emaAmps = new double?[6];
+    private readonly ConnectorMinute _minute = new();
 
     public AlertEngine Alerts { get; }
 
@@ -112,6 +113,8 @@ public sealed class ConnectorSampler : IDisposable
                 sincePreviousMs = Math.Round((uptime - _lastFrameAt).TotalMilliseconds),
             });
         _lastFrameAt = uptime;
+        if (Diag.IsOn(DiagLevel.Info) && _minute.Add(frame, Alerts.Options.MinLoadAmpsForBalance) is { } summary)
+            Diag.Info(DiagCategory.Connector, "connector minute", summary);
         Alerts.Process(frame);
         Volatile.Read(ref _log)?.Write(frame);
         FrameReceived?.Invoke(frame);
