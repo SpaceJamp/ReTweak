@@ -420,9 +420,9 @@ public sealed partial class MainViewModel : Observable, IDisposable
     private string ModelText(GpuSnapshot s)
     {
         var o = _fan!.Options;
-        if (o.Mode != FanMode.Smart || !o.SmartLearnedModel || !_fan.Thermal.Trusted || s.LoadFraction is not double load || !double.IsFinite(load)) return "";
-        // On the scale Auto steers: the activity targets are the hotspot's (or the core/hotspot average's); 8 °C less on the core.
-        double target = FanProfile.TargetHotspotC - (s.HotspotC is null ? 8 : 0);
+        // Auto's own target, on the scale it steers: worked out again here, it missed the core target used without a hotspot.
+        if (o.Mode != FanMode.Smart || !o.SmartLearnedModel || !_fan.Thermal.Trusted || _fan.SmartTargetC is not double target
+            || s.LoadFraction is not double load || !double.IsFinite(load)) return "";
         string Fan(double t) => _fan.Thermal.FanFor(load, t) switch
         {
             null => "?",

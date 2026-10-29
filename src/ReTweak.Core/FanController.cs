@@ -354,7 +354,10 @@ public sealed class FanController : IDisposable
     public AirflowModel Airflow { get; } = new();
     /// <summary>Learned whenever Auto writes the fans, used only with <see cref="FanOptions.SmartLearnedModel"/>.</summary>
     public ThermalModel Thermal { get; } = new();
-    private double? _modelLastC;     // the steering temperature a tick ago, for the model's rate of change
+    private double? _modelLastC;     // the steering temperature at the last Auto tick, for the model's rate of change
+    private long _ticks, _modelLastTick; // ticks so far (any mode), and the one _modelLastC is from
+    /// <summary>The target Auto steers towards right now, on its steering input's scale (before easing); null outside Auto.</summary>
+    public double? SmartTargetC { get; private set; }
     private bool _usedModel;         // the model is correcting the table this tick
     private double _modelOffset;     // the model's correction to the table, eased in (fan %)
     private const double ModelEaseSeconds = 120;
@@ -476,6 +479,8 @@ public sealed class FanController : IDisposable
         var now = _clock();
         double dt = _lastTick is TimeSpan last ? Math.Clamp((now - last).TotalSeconds, 0, 5) : 1;
         _lastTick = now;
+        _ticks++;
+        if (o.Mode != FanMode.Smart) SmartTargetC = null;
         // Before any early return: PowerEmergency ends a cut only when this goes false, and a stale "true" left
         // there by an early return kept a cut on for good after a switch to Driver mode (audit, 2026-10-22).
         string? failsafe = Failsafe(o, temps);
@@ -504,6 +509,7 @@ public sealed class FanController : IDisposable
             _envelope = null;
             _easedTarget = null;
             _smartRunning = false;
+            _modelLastC = null;
         }
         if (source is not double raw)
         {
@@ -618,6 +624,7 @@ public sealed class FanController : IDisposable
         // 55% -> 71% -> 30% in 12 s as Roblox got busy (log, 2026-10-27).
         if (_easedTarget is double from && primaryTarget > from && primaryTarget != _easeTo) _easedTarget = Math.Min(primaryTarget, Math.Max(from, temp));
         _easeTo = primaryTarget;
+        SmartTargetC = primaryTarget;
         _easedTarget = _easedTarget is double et ? et + (primaryTarget - et) * dt / (TargetEaseSeconds + dt) : primaryTarget;
         primaryTarget = _easedTarget.Value;
         double primaryLimit = targetScale ? o.FailsafeHotspotC : o.FailsafeTempC;
@@ -706,7 +713,6 @@ public sealed class FanController : IDisposable
             if (_smartIdle)
             {
                 _smartRunning = false;
-                _modelLastC = null; // the driver has the fans: no reading to learn from, and none to diff against later
                 Release();
                 return Status = new(FanMode.Smart, null, $"Auto · 0 RPM, driver can stop the fans ({input} {temp:F0} °C, back on at {stopBelow + 5:F0} °C)", SourceTempC: temp,
                                     Activity: activity);
@@ -717,9 +723,11 @@ public sealed class FanController : IDisposable
         // 4. Proportional-integral on the steering error, on top of the learned load estimate.
         // The thermal model learns from every tick with the fans in ReTweak's hands: the temperature's rate of change at
         // this power and fan speed. On the smoothed reading before the hold above, which is the card's real trajectory.
-        if (_modelLastC is double lastC && _applied is int fanNow && powerKnown && failsafe is null)
+        // Only from back-to-back Auto ticks: after a stretch in another mode, at 0 RPM or without a reading, the last
+        // reading is minutes old while dt is one tick, and a game's warm-up read as a 15 °C/s jump (audit, 2026-10-29).
+        if (_modelLastC is double lastC && _modelLastTick == _ticks - 1 && _applied is int fanNow && powerKnown && failsafe is null)
             Thermal.Update(power, smoothedC, fanNow / 100.0, (smoothedC - lastC) / dt);
-        _modelLastC = smoothedC;
+        (_modelLastC, _modelLastTick) = (smoothedC, _ticks);
         double tableFeedForward = Airflow.Estimate(predicted);
         // The model corrects the table's level, it doesn't replace it: the gap between them eases in over ModelEaseSeconds,
         // and the table keeps everything fast (look-ahead, holds through dips, averaged bursts). Used directly, the model's

@@ -615,7 +615,7 @@ static class Simulate
                                      bool hasHotspot = true, bool refuse = false, Func<int, ActivitySample>? activity = null,
                                      Func<int, double, int, double?>? memoryChips = null, double cooling = 1,
                                      IReadOnlyList<double>? airflow = null, double peakSpread = 1,
-                                     double spreadPerWatt = 0)
+                                     double spreadPerWatt = 0, Func<int, FanMode>? mode = null)
     {
         const double ambient = 30, heatCapacity = 150, powerLimit = 400;
         var fake = new FakeFans { DriverSpeed = driverSpeed, Refuse = refuse ? "needs administrator rights" : null };
@@ -627,6 +627,7 @@ static class Simulate
         for (int t = 0; t < seconds; t++)
         {
             double w = watts(t);
+            if (mode?.Invoke(t) is FanMode m && fc.Options.Mode != m) fc.Options = o with { Mode = m };
             int fan = fake.Speed ?? driverSpeed;
             double conductance = 2 + 10 * cooling * fan / 100.0; // W per °C above ambient
             hot += (w - conductance * (hot - ambient)) / heatCapacity;
@@ -1459,6 +1460,14 @@ static class Simulate
               picks.All(p => p.Got is double g && Math.Abs(g - p.Want) <= 5),
               string.Join(" | ", picks.Select(p => $"{p.Item1:F0} W @ {p.Item2:F0} °C: needs {p.Want:F1}%, model {p.Got:F1}%")) +
               $" ({model.Samples} readings, room {model.RoomC:F1} °C)");
+
+        // Five minutes in Fixed at 30 % while a 280 W load heats the card (~11 °C), then back to Auto: the model must not read
+        // the whole warm-up as one second's change. Same seed, so the first 900 s match learnRun exactly.
+        var detour = RunPlant(auto with { SmartLearnedModel = true, FixedPercent = 30 }, t => t < 900 ? Wander(t) : 280, 1202, startC: 45,
+                              activity: Game, mode: t => t is >= 900 and < 1200 ? FanMode.Fixed : FanMode.Smart);
+        double before = model.FanFor(0.75, gTarget) ?? double.NaN, after = detour.Thermal!.FanFor(0.75, gTarget) ?? double.NaN;
+        Check("Learned thermal model: a spell in another mode doesn't teach it a fake jump",
+              Math.Abs(after - before) <= 2, $"fan for {gTarget:F0} °C at 300 W: {before:F1}% before, {after:F1}% after 5 min in Fixed");
 
         // Saved between sessions: a reloaded model answers exactly as before (through JSON, as thermal.json stores it), and
         // a damaged save (NaN) is ignored rather than steering the fans.
