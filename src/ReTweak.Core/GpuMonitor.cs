@@ -284,6 +284,27 @@ public sealed class GpuMonitor : IDisposable
         return Nvml.ErrorString(rc);
     }
 
+    /// <summary>The core (or memory) clock offset at P0 and the range the driver allows (MHz), or null if not supported.</summary>
+    public (int Offset, int Min, int Max)? ClockOffset(int gpuIndex, bool memory)
+    {
+        var info = Nvml.ClockOffset.For(memory ? Nvml.ClockType.Memory : Nvml.ClockType.Graphics);
+        return Nvml.DeviceGetClockOffsets(_devices[gpuIndex].Nvml, ref info) == Nvml.Success
+            ? (info.OffsetMhz, info.MinOffsetMhz, info.MaxOffsetMhz) : null;
+    }
+
+    /// <summary>Sets the core (or memory) clock offset at P0 (MHz). Needs administrator rights. Null on success, else why it failed.</summary>
+    public string? SetClockOffset(int gpuIndex, bool memory, int mhz)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var info = Nvml.ClockOffset.For(memory ? Nvml.ClockType.Memory : Nvml.ClockType.Graphics);
+        info.OffsetMhz = mhz;
+        using var timer = Diag.Time("nvml.set_clock_offset");
+        int rc = Nvml.DeviceSetClockOffsets(_devices[gpuIndex].Nvml, ref info);
+        if (rc == Nvml.Success) return null;
+        timer.Fail(Nvml.ErrorString(rc));
+        return Nvml.ErrorString(rc);
+    }
+
     /// <summary>Lowest and highest manual fan speed the driver accepts (%), or null if unknown.</summary>
     public (int Min, int Max)? FanSpeedRange(int gpuIndex) =>
         Nvml.DeviceGetMinMaxFanSpeed(_devices[gpuIndex].Nvml, out uint min, out uint max) == Nvml.Success && max > min

@@ -5,7 +5,7 @@ namespace ReTweak.Core.Interop;
 
 /// <summary>
 /// Minimal NVML bindings. nvml.dll ships with every NVIDIA driver (System32).
-/// Only documented calls are used here; all are read-only except the fan and power-limit setters.
+/// Only documented calls are used here; all are read-only except the fan, power-limit and clock-offset setters.
 /// </summary>
 internal static partial class Nvml
 {
@@ -125,6 +125,25 @@ internal static partial class Nvml
     /// <summary>Hands the fan back to the driver's (and the card's VBIOS) automatic curve.</summary>
     [LibraryImport(Lib, EntryPoint = "nvmlDeviceSetDefaultFanSpeed_v2")]
     public static partial int DeviceSetDefaultFanSpeed(nint device, uint fan);
+
+    /// <summary>nvmlClockOffset_v1_t: a clock domain's offset at one P-state, with the range the driver allows.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ClockOffset
+    {
+        public uint Version;
+        public ClockType Type;
+        public uint Pstate; // nvmlPstates_t; 0 is P0, full performance
+        public int OffsetMhz, MinOffsetMhz, MaxOffsetMhz;
+        public static ClockOffset For(ClockType type) =>
+            new() { Version = (uint)Marshal.SizeOf<ClockOffset>() | (1u << 24), Type = type }; // NVML_STRUCT_VERSION(ClockOffset, 1)
+    }
+
+    [LibraryImport(Lib, EntryPoint = "nvmlDeviceGetClockOffsets")]
+    public static partial int DeviceGetClockOffsets(nint device, ref ClockOffset info);
+
+    /// <summary>Shifts the clock's whole voltage-frequency curve; voltages stay the driver's. Needs administrator rights.</summary>
+    [LibraryImport(Lib, EntryPoint = "nvmlDeviceSetClockOffsets")]
+    public static partial int DeviceSetClockOffsets(nint device, ref ClockOffset info);
 
     public static string ErrorString(int rc) => rc switch
     {

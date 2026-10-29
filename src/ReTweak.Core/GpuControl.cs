@@ -4,7 +4,7 @@ namespace ReTweak.Core;
 
 /// <summary>
 /// The once-a-second control loop for one GPU, shared by the app and the CLI (also on Linux): fan control, the
-/// power limit and the emergency power cut. Writing fans and the power limit needs administrator (Windows) or
+/// power limit, clock offsets and the emergency power cut. Writing fans, power and clocks needs administrator (Windows) or
 /// root (Linux); without it, everything reads and the fans stay with the driver.
 /// </summary>
 public sealed class GpuControl : IDisposable
@@ -14,7 +14,7 @@ public sealed class GpuControl : IDisposable
     private readonly string _gpuName;
     private readonly PowerEmergency _emergency = new();
     private readonly FanMinute _minute = new();
-    private int? _powerLimitApplied;
+    private int? _powerLimitApplied, _coreOffsetApplied, _memoryOffsetApplied;
     private AppSettings _settings = new();
     private bool _disposed;
     private readonly Mutex? _claim;
@@ -57,6 +57,8 @@ public sealed class GpuControl : IDisposable
     {
         _settings = settings;
         ApplyPowerLimit(settings.PowerLimitPercent);
+        ApplyClockOffset(memory: false, settings.CoreClockOffsetMhz, ref _coreOffsetApplied);
+        ApplyClockOffset(memory: true, settings.MemoryClockOffsetMhz, ref _memoryOffsetApplied);
         if (Fan is not null) Fan.Options = settings.Fans;
     }
 
@@ -98,6 +100,23 @@ public sealed class GpuControl : IDisposable
         // watts is what the driver got: a % outside its range is clamped (50 % became 250 W, 62.5 %, on an RTX 5080).
         Diag.Write(error is null ? DiagLevel.Info : DiagLevel.Warn, DiagCategory.Settings,
                    error is null ? "power limit set" : "power limit not set", new { percent, watts = Math.Round(watts), error });
+    }
+
+    /// <summary>Sets a clock offset when it changes, clamped to the driver's range. 0 at startup leaves the card alone, like the power limit.</summary>
+    private void ApplyClockOffset(bool memory, int mhz, ref int? applied)
+    {
+        if (mhz == (applied ?? 0) || !InControl) return;
+        string clock = memory ? "memory" : "core";
+        if (_monitor.ClockOffset(_gpu, memory) is not var (_, min, max))
+        {
+            Diag.Warn(DiagCategory.Settings, "clock offset not set", new { clock, mhz, error = "not supported on this card" });
+            return;
+        }
+        int set = Math.Clamp(mhz, min, max);
+        string? error = _monitor.SetClockOffset(_gpu, memory, set);
+        if (error is null) applied = mhz;
+        Diag.Write(error is null ? DiagLevel.Info : DiagLevel.Warn, DiagCategory.Settings,
+                   error is null ? "clock offset set" : "clock offset not set", new { clock, mhz, set, error });
     }
 
     /// <summary>Full fans can't hold a failsafe: cut the power to the driver's minimum until it cools (PowerEmergency).</summary>

@@ -33,6 +33,23 @@ public sealed record AppSettings
     /// <summary>The range accepted on load and in the Settings dialog (the driver's own range applies on top).</summary>
     public const int PowerLimitMinPercent = 50, PowerLimitMaxPercent = 150;
 
+    /// <summary>
+    /// Core and memory clock offsets at full performance (MHz; 0 = leave the card alone). They shift the clocks'
+    /// voltage-frequency curves, so the same voltage runs a higher (or lower) clock; ReTweak never sets voltages. Memory
+    /// counts in the driver's MHz, the scale of the memory clock ReTweak shows (15001 MHz on an RTX 5080). Applied as
+    /// administrator, clamped to the driver's range, each time ReTweak starts.
+    /// </summary>
+    public int CoreClockOffsetMhz { get; init; }
+    public int MemoryClockOffsetMhz { get; init; }
+    /// <summary>The ranges accepted on load and in Settings: what an RTX 5080 reports (driver 621.01). The driver's own range applies on top.</summary>
+    public const int CoreOffsetMinMhz = -1000, CoreOffsetMaxMhz = 1000, MemoryOffsetMinMhz = -2000, MemoryOffsetMaxMhz = 6000;
+
+    /// <summary>Why the clock offsets are out of range, in the dialog's words, or null.</summary>
+    public string? ClockOffsetProblem() =>
+        CoreClockOffsetMhz is < CoreOffsetMinMhz or > CoreOffsetMaxMhz ? $"Core clock offset must be {CoreOffsetMinMhz} to +{CoreOffsetMaxMhz} MHz."
+        : MemoryClockOffsetMhz is < MemoryOffsetMinMhz or > MemoryOffsetMaxMhz ? $"Memory clock offset must be {MemoryOffsetMinMhz} to +{MemoryOffsetMaxMhz} MHz."
+        : null;
+
     /// <summary>What <see cref="Load"/> had to replace with defaults, for the diagnostic log (it runs before logging starts).</summary>
     public static IReadOnlyList<string> LoadProblems { get; private set; } = [];
 
@@ -78,8 +95,15 @@ public sealed record AppSettings
             problems.Add($"power limit {powerLimit}% reset to 100%");
             powerLimit = 100;
         }
+        var (coreOffset, memoryOffset) = (s.CoreClockOffsetMhz, s.MemoryClockOffsetMhz);
+        if (s.ClockOffsetProblem() is { } offsetProblem)
+        {
+            problems.Add($"clock offsets reset to 0: {offsetProblem}");
+            (coreOffset, memoryOffset) = (0, 0);
+        }
         LoadProblems = problems;
-        return s with { Fans = fans ?? new(), Alerts = alerts ?? new(), LogFolder = logFolder, PowerLimitPercent = powerLimit };
+        return s with { Fans = fans ?? new(), Alerts = alerts ?? new(), LogFolder = logFolder, PowerLimitPercent = powerLimit,
+                        CoreClockOffsetMhz = coreOffset, MemoryClockOffsetMhz = memoryOffset };
     }
 
     /// <summary>
@@ -126,7 +150,7 @@ public sealed record AppSettings
         {
             problem = changed.PowerLimitPercent is < PowerLimitMinPercent or > PowerLimitMaxPercent
                 ? $"Power limit must be {PowerLimitMinPercent}-{PowerLimitMaxPercent} %."
-                : changed.Fans?.Validate() ?? (changed.Alerts is null ? null : Validate(changed.Alerts));
+                : changed.ClockOffsetProblem() ?? changed.Fans?.Validate() ?? (changed.Alerts is null ? null : Validate(changed.Alerts));
         }
         catch (Exception ex) { problem = ex.Message; }
         if (problem is not null) throw new ArgumentException(problem);
