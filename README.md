@@ -58,14 +58,15 @@ tools/make-appimage.sh   # artifacts/appimage/ReTweak-x86_64.AppImage
 
 ```bash
 ./ReTweak-x86_64.AppImage                # the window
-./ReTweak-x86_64.AppImage cli            # the CLI: a snapshot; add --fans, --run, --settings...
+./ReTweak-x86_64.AppImage cli            # the CLI as your user: a snapshot; add --fans, --settings...
 ./ReTweak-x86_64.AppImage cli --simulate
 ```
 
-An AppImage needs FUSE, which desktop installs have; without it, add `--appimage-extract-and-run`. For the
-[service](#linux-details), unpack it instead (`./ReTweak-x86_64.AppImage --appimage-extract`, then copy
-`squashfs-root/usr/bin` to `/opt/retweak`): the service hands the fans back when it stops, and that shouldn't depend on
-mounting an image. Or build the two programs yourself with `dotnet publish src/ReTweak.App` and
+An AppImage needs FUSE, which desktop installs have; without it, add `--appimage-extract-and-run`. Fans and power need
+root: don't `sudo` the AppImage where it sits, since anything running as you can replace a file you own. Unpack it
+instead (`./ReTweak-x86_64.AppImage --appimage-extract`, then copy `squashfs-root/usr/bin` to `/opt/retweak` as root) and
+use `/opt/retweak/ReTweak.Cli` or the [service](#linux-details). The service also hands the fans back when it stops, and
+that shouldn't depend on mounting an image. Or build the two programs yourself with `dotnet publish src/ReTweak.App` and
 `dotnet publish src/ReTweak.Cli` (`-c Release -r linux-x64 --self-contained`).
 
 The window is **Wayland only** (no X11 or XWayland): it needs a Wayland desktop such as GNOME, KDE Plasma, Hyprland or
