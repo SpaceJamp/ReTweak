@@ -39,6 +39,9 @@ public readonly record struct ActivitySample(double? GpuLoad, double? MemoryLoad
 public sealed class ActivityClassifier
 {
     private const int Window = 10, HeavierAfter = 3, LighterAfter = 15;
+    /// <summary>A game that was busy only counts as light again after this many seconds without being busy.</summary>
+    private const int LightAfterQuietSeconds = 60;
+    private int _quietSeconds = LightAfterQuietSeconds; // a lobby you start in is light straight away
 
     /// <summary>Programs whose GPU use is long, steady work: renderers, AI, video encoders.</summary>
     private static readonly string[] ComputeApps =
@@ -75,7 +78,8 @@ public sealed class ActivityClassifier
     public IReadOnlyList<string> GameFolders { get; set; } = [];
     /// <summary>
     /// The latest reading was a recognised game (list, folder or Steam) in front at light load (a lobby or menu): it
-    /// turns light under 35 % GPU load and 22 % of the power limit, and busy again from 45 % load or 30 % of the limit.
+    /// turns busy from 45 % GPU load or 30 % of the power limit (any second), and light again after a minute under 35 %
+    /// load and 22 % of the limit.
     /// </summary>
     public bool LightListedGame { get; private set; }
 
@@ -144,9 +148,14 @@ public sealed class ActivityClassifier
         string? computeApp = ComputeApps.FirstOrDefault(a => app.Contains(a, StringComparison.OrdinalIgnoreCase));
 
         // Busy by load or by power: Roblox drew 100-165 W at only 19-32 % GPU load, stayed "light" on Desktop's 40 °C
-        // target and pinned the fans at 100 % (log, 2026-10-27 19:54-19:57). Bands, so a value near a line doesn't flip it.
+        // target and pinned the fans at 100 % (log, 2026-10-27 19:54-19:57).
+        // Busy from this second's power, light again only after a quiet minute: its scenes alternate ~60 and ~200 W every
+        // 10-20 s, and judging both on the 10 s average switched profiles 7 times in 9 minutes, the fans 55 -> 98 -> 30 %
+        // each time (20:00-20:09).
         double powerShare = power ?? 0;
-        bool busyNow = load >= 45 || powerShare >= 0.30, lightNow = load < 35 && powerShare < 0.22;
+        bool busyNow = load >= 45 || powerShare >= 0.30 || latest.PowerFraction >= 0.30;
+        _quietSeconds = busyNow ? 0 : _quietSeconds + 1;
+        bool lightNow = load < 35 && powerShare < 0.22 && _quietSeconds >= LightAfterQuietSeconds;
         // Stays light while Gaming is held after the game leaves the front (15 s) and it isn't busy:
         // switching to another window flipped a lobby to Gaming's profile at 15 % load (log, 2026-10-27 18:51).
         bool wasLight = LightListedGame && _current == ActivityKind.Gaming;

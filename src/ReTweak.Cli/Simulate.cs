@@ -1075,6 +1075,31 @@ static class Simulate
               lobbyLight && !powerCls.LightListedGame && powerCls.Current == ActivityKind.Gaming,
               $"lobby (12 %, 15 % of the limit) light: {lobbyLight}; 25 % load at 38 % of the limit light: {powerCls.LightListedGame}");
 
+        // Busy scenes alternating with calm ones every 15 s (Roblox, 60 <-> 200 W, 20:00-20:09) switched profiles 7 times
+        // in 9 minutes. Once busy, it should stay busy through the calm gaps, and turn light only after a quiet minute.
+        var scenesCls = new ActivityClassifier { Games = ["RobloxPlayerBeta"] };
+        for (int s = 0; s < 20; s++) scenesCls.Update(new ActivitySample(15, 5, 0, 0, 0.18, false, "RobloxPlayerBeta", robloxPath));
+        int sceneFlips = 0;
+        bool sceneWasLight = scenesCls.LightListedGame, lightDuringScenes = false;
+        for (int s = 0; s < 120; s++)
+        {
+            bool busyScene = s % 30 < 15;
+            scenesCls.Update(new ActivitySample(busyScene ? 30 : 15, 10, 0, 0, busyScene ? 0.55 : 0.18, false, "RobloxPlayerBeta", robloxPath));
+            if (scenesCls.LightListedGame != sceneWasLight) sceneFlips++;
+            if (s > 0 && scenesCls.LightListedGame) lightDuringScenes = true;
+            sceneWasLight = scenesCls.LightListedGame;
+        }
+        int quietToLight = -1;
+        for (int s = 0; s < 120 && quietToLight < 0; s++)
+        {
+            scenesCls.Update(new ActivitySample(15, 5, 0, 0, 0.18, false, "RobloxPlayerBeta", robloxPath));
+            if (scenesCls.LightListedGame) quietToLight = s + 1;
+        }
+        int quietTotal = quietToLight + 15; // the scenes ended with a 15 s calm gap
+        Check("Games: busy scenes with calm gaps stay busy; light again after a quiet minute",
+              sceneFlips == 1 && !lightDuringScenes && quietTotal is >= 60 and <= 75,
+              $"{sceneFlips} switch(es) in 2 min of 15 s scenes (light again during them: {lightDuringScenes}); light after {quietTotal} s of quiet");
+
         // A game at 99 % with another window in front (Hogwarts Legacy, 2026-10-27) turned into Compute after 15 s.
         const string hogwartsPath = @"C:\Program Files (x86)\Steam\steamapps\common\Hogwarts Legacy\Phoenix\Binaries\Win64\HogwartsLegacy.exe";
         var tabbedCls = new ActivityClassifier { Games = [] };
