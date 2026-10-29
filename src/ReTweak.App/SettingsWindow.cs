@@ -360,7 +360,13 @@ internal sealed class SettingsWindow : Window
             Section("Alert thresholds"), grid, reset,
             Section("Power"), powerLimit, Caption(powerLimitInfo ?? "This card doesn't report its power limits."),
             Section("Fan control"), fanNote, Pairs((fanMode, fanSource)), fanFixed,
-            Section("Auto"), ceiling, adapt, foreground, games, gameFolders, addGameFolder, activityGrid,
+            Section("Auto"), ceiling, adapt, foreground,
+        ]);
+        // Windows only: Linux finds Steam games by their path, so names and folders never match there. Hidden, they still
+        // save as they were, so a settings.json brought over from Windows keeps them.
+        if (windows) items.AddRange([games, gameFolders, addGameFolder]);
+        items.AddRange([
+            activityGrid,
             Caption("When Auto can't tell what you're doing (no load readings), it uses these:"),
             Pairs((smartHot, smartCore), (smartPriority, smartInput)), smartIdle, smartIdleBelow,
             curveFold,
