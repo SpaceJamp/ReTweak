@@ -207,6 +207,11 @@ internal sealed class SettingsWindow : Window
         powerLimit.IsEnabled = powerLimitInfo is not null;
         ToolTip.SetTip(powerLimit, "Less power means less heat for the fans to move, for a few % of performance (often less with DLSS). " +
                                    "100 % is the card's default. The driver resets it at reboot; ReTweak sets it again when it starts.");
+        var connectorCut = new ToggleSwitch { Content = "Cut power on a critical connector alert", IsChecked = current.ConnectorPowerCut,
+                                              IsEnabled = powerLimitInfo is not null }; // the cut is a power limit, like the field above
+        ToolTip.SetTip(connectorCut, "A pin over its current, current imbalance, pin voltages diverging or a pin's voltage too low: the power limit " +
+                                     "drops to the driver's minimum until the pins have been normal for 60 s, then your limit comes back. " +
+                                     "Like MSI's GPU Safeguard+, from the card's own pin readings (ASUS Power Detector+).");
         var coreOffset = Num($"Core clock offset (MHz, {AppSettings.CoreOffsetMinMhz} to +{AppSettings.CoreOffsetMaxMhz})", current.CoreClockOffsetMhz, 15);
         var memoryOffset = Num($"Memory clock offset (MHz, {AppSettings.MemoryOffsetMinMhz} to +{AppSettings.MemoryOffsetMaxMhz})", current.MemoryClockOffsetMhz, 50);
         coreOffset.IsEnabled = memoryOffset.IsEnabled = clockOffsetInfo is not null;
@@ -364,7 +369,7 @@ internal sealed class SettingsWindow : Window
                                                          "risky drivers and Windows protections. Read-only."), runSecurity, securityResults]);
         items.AddRange([
             Section("Alert thresholds"), grid, reset,
-            Section("Power"), powerLimit, Caption(powerLimitInfo ?? "This card doesn't report its power limits."),
+            Section("Power"), powerLimit, Caption(powerLimitInfo ?? "This card doesn't report its power limits."), connectorCut,
             Section("Clocks"), Pairs((coreOffset, memoryOffset)),
             Caption((clockOffsetInfo ?? "This card's driver can't set clock offsets.") + " Shifts the clocks at full performance; " +
                     "voltages stay the driver's. The memory clock ReTweak shows rises by half the memory offset (+200 → +100 MHz). They stay set after " +
@@ -483,6 +488,7 @@ internal sealed class SettingsWindow : Window
                 LogConnector = On(log),
                 LogFolder = (logFolder.Text ?? "").Trim(),
                 PowerLimitPercent = double.IsNaN(V(powerLimit)) ? 100 : (int)Math.Round(V(powerLimit)),
+                ConnectorPowerCut = On(connectorCut),
                 CoreClockOffsetMhz = double.IsNaN(V(coreOffset)) ? 0 : (int)Math.Round(V(coreOffset)),
                 MemoryClockOffsetMhz = double.IsNaN(V(memoryOffset)) ? 0 : (int)Math.Round(V(memoryOffset)),
                 DiagnosticsLevel = Diagnostics.ForcedByArg ? current.DiagnosticsLevel

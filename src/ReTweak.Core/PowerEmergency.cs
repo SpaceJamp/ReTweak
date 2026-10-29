@@ -12,14 +12,19 @@ public sealed class PowerEmergency
     public enum Action { None, Cut, Restore }
 
     private TimeSpan? _hotSince, _coolSince;
+    private readonly TimeSpan _triggerAfter;
     public bool Active { get; private set; }
+
+    /// <param name="triggerAfter">How long the trouble must last before the cut; default <see cref="TriggerAfter"/>. The
+    /// connector guard passes zero: its alerts are already debounced.</param>
+    public PowerEmergency(TimeSpan? triggerAfter = null) => _triggerAfter = triggerAfter ?? TriggerAfter;
 
     public Action Update(bool failsafe, bool fansAtMax, TimeSpan now)
     {
         if (!Active)
         {
             _hotSince = failsafe && fansAtMax ? _hotSince ?? now : null;
-            if (_hotSince is not TimeSpan hot || now - hot < TriggerAfter) return Action.None;
+            if (_hotSince is not TimeSpan hot || now - hot < _triggerAfter) return Action.None;
             (Active, _hotSince, _coolSince) = (true, null, null);
             return Action.Cut;
         }

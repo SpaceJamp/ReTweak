@@ -13,6 +13,7 @@ public sealed class GpuControl : IDisposable
     private readonly int _gpu;
     private readonly string _gpuName;
     private readonly PowerEmergency _emergency = new();
+    private readonly PowerEmergency _connectorCut = new(triggerAfter: TimeSpan.Zero); // its alerts are debounced already
     private readonly FanMinute _minute = new();
     private int? _powerLimitApplied, _coreOffsetApplied, _memoryOffsetApplied;
     private AppSettings _settings = new();
@@ -32,6 +33,9 @@ public sealed class GpuControl : IDisposable
     /// <summary>False when another ReTweak already controls the fans and power: this one only reads.</summary>
     public bool InControl => _claim is not null;
     public bool EmergencyActive => _emergency.Active;
+    /// <summary>The connector's alerts, for <see cref="AppSettings.ConnectorPowerCut"/>; null on cards without the pin sensor.</summary>
+    public AlertEngine? Connector { get; set; }
+    public bool ConnectorCutActive => _connectorCut.Active;
     public double EmergencyWatts { get; private set; }
     public bool EmergencyFailed { get; private set; }
 
@@ -80,6 +84,7 @@ public sealed class GpuControl : IDisposable
             st = new(Fan.Options.Mode, null, $"Fan control error: {ex.Message}. The driver has the fans.", AlertSeverity.Warning);
         }
         HailMary(st);
+        ConnectorGuard();
         CheckDriverErrors(s);
         // Info and up: one summary line a minute, enough to check a tuning without the per-tick Debug log.
         if (Diag.IsOn(DiagLevel.Info))
@@ -100,8 +105,8 @@ public sealed class GpuControl : IDisposable
     /// <summary>Sets the power limit when it changes. 100 % at startup leaves the card alone (another tool may own it).</summary>
     private void ApplyPowerLimit(int percent)
     {
-        // During a hail-mary cut, a Settings save must not put the power back early: the cut ends by itself.
-        if (_emergency.Active || percent == (_powerLimitApplied ?? 100) || !InControl || _monitor.PowerLimits(_gpu) is null) return;
+        // During a hail-mary or connector cut, a Settings save must not put the power back early: the cut ends by itself.
+        if (_emergency.Active || _connectorCut.Active || percent == (_powerLimitApplied ?? 100) || !InControl || _monitor.PowerLimits(_gpu) is null) return;
         string? error = _monitor.SetPowerLimitPercent(_gpu, percent, out double watts);
         if (error is null) _powerLimitApplied = percent;
         // watts is what the driver got: a % outside its range is clamped (50 % became 250 W, 62.5 %, on an RTX 5080).
@@ -200,13 +205,46 @@ public sealed class GpuControl : IDisposable
         }
     }
 
+    /// <summary>Connector alerts that mean too much current, or current going where it shouldn't: a cut helps.</summary>
+    public static bool IsConnectorDanger(string key) => key is "imbalance" or "spread" || key.StartsWith("amps:") || key.StartsWith("vlow:");
+
+    /// <summary>
+    /// <see cref="AppSettings.ConnectorPowerCut"/>: a critical connector alert cuts the power to the driver's minimum, and
+    /// the user's limit comes back 60 s after the pins are normal. Less current is the only thing that helps a pin that's
+    /// overloaded or making poor contact; the fans can't. Shares the power limit with the hail mary: the limit comes back
+    /// only when neither cut is on.
+    /// </summary>
+    private void ConnectorGuard()
+    {
+        var alert = _settings.ConnectorPowerCut
+            ? Connector?.Active.FirstOrDefault(a => a.Severity == AlertSeverity.Critical && IsConnectorDanger(a.Key)) : null;
+        var action = _connectorCut.Update(alert is not null, true, TimeSpan.FromMilliseconds(Environment.TickCount64));
+        if (action == PowerEmergency.Action.Cut)
+        {
+            string? error = _monitor.SetPowerLimitPercent(_gpu, 0, out double watts); // 0 % clamps to the driver's minimum
+            _powerLimitApplied = 0; // so the restore always puts the user's limit back, even 100 %
+            Diag.Warn(DiagCategory.Alert, "connector power cut", new { watts = Math.Round(watts), error, alert = alert?.Title, alert?.Detail });
+            Notice?.Invoke("ReTweak: power cut to protect the connector",
+                error is null ? $"{alert?.Title}: {alert?.Detail} Power is limited to {watts:F0} W until the pins are normal again. Check the cable is fully seated."
+                              : $"{alert?.Title}, and the power limit couldn't be lowered: {error}. Stop the load and check the cable.");
+        }
+        else if (action == PowerEmergency.Action.Restore)
+        {
+            ApplyPowerLimit(_settings.PowerLimitPercent); // does nothing while the hail mary is still on
+            Diag.Info(DiagCategory.Alert, "connector power cut over", new { percent = _settings.PowerLimitPercent, hailMary = _emergency.Active });
+            Notice?.Invoke("ReTweak: connector back to normal",
+                $"The pins were normal for {PowerEmergency.ReleaseAfter.TotalSeconds:F0} s; " +
+                (_emergency.Active ? "the power stays cut until the card cools." : "your power limit is back."));
+        }
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
         // Exiting during a cut: give the user's limit back, or it stays at the minimum until a reboot (a 100 %
         // setting is left alone at the next start).
-        if (_emergency.Active && InControl) _monitor.SetPowerLimitPercent(_gpu, _settings.PowerLimitPercent, out _);
+        if ((_emergency.Active || _connectorCut.Active) && InControl) _monitor.SetPowerLimitPercent(_gpu, _settings.PowerLimitPercent, out _);
         if (CanWrite && !InControl) return; // the fans are the other ReTweak's: don't hand them back under it
         if (Fan is not null)
         {
