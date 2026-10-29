@@ -37,7 +37,7 @@ public sealed record FanPoint(double TempC, int Percent);
 /// <param name="MemoryChipMaxC">Hottest memory chip, read through PawnIO (null without it).</param>
 /// <param name="VrmMaxC">Hottest VRM board sensor (ASUS cards).</param>
 /// <param name="Activity">Load and foreground-app readings for activity detection (null: don't adapt).</param>
-/// <param name="FansStopped">Every fan reads 0 RPM: at Auto's 0 RPM the fan speed is known (0 %) though the driver has them.</param>
+/// <param name="FansStopped">Every fan reads 0 RPM and 0 %: at Auto's 0 RPM the fan speed is known (0 %) though the driver has them.</param>
 public readonly record struct FanTemps(double? CoreC, double? HotspotC = null, double? MemoryC = null, double? HotspotMaxC = null,
                                        double? PowerFraction = null, double? MemoryChipMaxC = null, double? VrmMaxC = null,
                                        ActivitySample? Activity = null, bool FansStopped = false)
@@ -50,7 +50,8 @@ public readonly record struct FanTemps(double? CoreC, double? HotspotC = null, d
         new(s.CoreTempC, s.HotspotC, s.MemoryTempC, s.HotspotMaxC, s.LoadFraction, s.MemoryChipMaxC, s.VrmMaxC,
             new ActivitySample(s.GpuUtilization, s.MemoryUtilization, s.DecoderUtilization, s.EncoderUtilization,
                                s.LoadFraction, fg.Fullscreen, fg.ProcessName, fg.ProcessPath),
-            FansStopped: s.FanRpms is { Count: > 0 } rpm && rpm.All(r => r == 0));
+            // Both readings must agree: a fan whose tach wire is loose reads 0 RPM while it spins (audit, 2026-10-29).
+            FansStopped: s.FanRpms is { Count: > 0 } rpm && rpm.All(r => r == 0) && s.FanPercents.Count > 0 && s.FanPercents.All(p => p == 0));
 }
 
 public sealed record FanOptions

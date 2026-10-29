@@ -1541,6 +1541,14 @@ static class Simulate
               $"with the stopped minutes: {Still(withStops):F1} °C at no fan ({withStops.Thermal!.Samples} readings); " +
               $"without: {Still(withoutStops):F1} °C ({withoutStops.Thermal!.Samples}); true 45.0 °C");
 
+        // "Stopped" needs both readings: 0 RPM with the driver at 30 % is a broken tach, not stopped fans.
+        GpuSnapshot Fans(uint[] percents, uint[] rpms) => new(DateTime.Now, new GpuInfo(0, "test", 1, 0x2C02, 0x1043, 0x89DE), null, null, null, null, null,
+                                                              40, 400, percents, null, null, null, FanRpms: rpms);
+        bool stopped = FanTemps.From(Fans([0, 0], [0, 0]), ReTweak.Core.Interop.ForegroundApp.None).FansStopped;
+        bool brokenTach = FanTemps.From(Fans([30, 30], [0, 0]), ReTweak.Core.Interop.ForegroundApp.None).FansStopped;
+        Check("Fans count as stopped only when RPM and the driver's % both say 0", stopped && !brokenTach,
+              $"0 RPM at 0 %: {stopped}; 0 RPM at 30 % (broken tach): {brokenTach}");
+
         // Five minutes in Fixed at 30 % while a 280 W load heats the card (~11 °C), then back to Auto: the model must not read
         // the whole warm-up as one second's change. Same seed, so the first 900 s match learnRun exactly.
         var detour = RunPlant(auto with { SmartLearnedModel = true, FixedPercent = 30 }, t => t < 900 ? Wander(t) : 280, 1202, startC: 45,

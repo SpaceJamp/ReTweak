@@ -11,12 +11,14 @@ public static class AirflowStore
 {
     public static IReadOnlyList<double>? Load(string gpu) => Load<double[]>("airflow.json", gpu, "learned airflow");
 
-    public static void Save(string gpu, IReadOnlyList<double> corrections) =>
-        Save("airflow.json", gpu, corrections.Select(c => Math.Round(c, 3)).ToArray(), "learned airflow");
+    /// <param name="level">Info at exit; the 10-minute saves pass Debug, or they'd fill the Info log with the whole table.</param>
+    public static void Save(string gpu, IReadOnlyList<double> corrections, DiagLevel level = DiagLevel.Info) =>
+        Save("airflow.json", gpu, corrections.Select(c => Math.Round(c, 3)).ToArray(), "learned airflow", level);
 
     public static ThermalModelState? LoadThermal(string gpu) => Load<ThermalModelState>("thermal.json", gpu, "thermal model");
 
-    public static void SaveThermal(string gpu, ThermalModelState state) => Save("thermal.json", gpu, state, "thermal model");
+    public static void SaveThermal(string gpu, ThermalModelState state, DiagLevel level = DiagLevel.Info) =>
+        Save("thermal.json", gpu, state, "thermal model", level);
 
     private static T? Load<T>(string file, string gpu, string what) where T : class
     {
@@ -34,7 +36,7 @@ public static class AirflowStore
         }
     }
 
-    private static void Save<T>(string file, string gpu, T value, string what)
+    private static void Save<T>(string file, string gpu, T value, string what, DiagLevel level)
     {
         string path = Path.Combine(AppSettings.Folder, file);
         try
@@ -43,7 +45,7 @@ public static class AirflowStore
             if (File.Exists(path)) all = JsonSerializer.Deserialize<Dictionary<string, T>>(File.ReadAllText(path)) ?? [];
             all[gpu] = value;
             TrustedPaths.WriteFileSafely(path, JsonSerializer.Serialize(all));
-            Diag.Info(DiagCategory.Fan, $"saved {what}", new { gpu, value });
+            Diag.Write(level, DiagCategory.Fan, $"saved {what}", new { gpu, value });
         }
         catch (Exception ex) { Diag.Warn(DiagCategory.Fan, $"couldn't save {what}", new { ex.Message }); }
     }

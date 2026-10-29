@@ -93,7 +93,7 @@ public sealed class GpuControl : IDisposable
         if (Environment.TickCount64 >= _nextLearnedSave)
         {
             _nextLearnedSave = Environment.TickCount64 + (long)LearnedSaveEvery.TotalMilliseconds;
-            SaveLearned();
+            SaveLearned(DiagLevel.Debug);
         }
         if (s.EnergyMillijoules is ulong mj)
         {
@@ -268,11 +268,11 @@ public sealed class GpuControl : IDisposable
     }
 
     /// <summary>What Auto learned about this card (airflow table, thermal model), to airflow.json and thermal.json.</summary>
-    private void SaveLearned()
+    private void SaveLearned(DiagLevel level = DiagLevel.Info)
     {
         if (Fan is null) return;
-        AirflowStore.Save(_gpuName, Fan.Airflow.Corrections);
-        if (Fan.Thermal.Samples > 0) AirflowStore.SaveThermal(_gpuName, Fan.Thermal.State);
+        AirflowStore.Save(_gpuName, Fan.Airflow.Corrections, level);
+        if (Fan.Thermal.Samples > 0) AirflowStore.SaveThermal(_gpuName, Fan.Thermal.State, level);
     }
 
     public void Dispose()
