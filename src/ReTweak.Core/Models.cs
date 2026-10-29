@@ -65,7 +65,9 @@ public sealed record GpuSnapshot(
     IReadOnlyList<int>? MemoryChipsC = null,       // each memory chip's temperature (PawnIO), when available
     double? HotspotSpreadC = null,                // hotspot minus the coolest die sensor, averaged over the last second
     double? PowerDefaultLimitWatts = null,        // the card's default power limit, whatever limit is set now
-    ulong? ClockLimitReasons = null)              // why the clocks are held back now (ClockLimits.Describe)
+    ulong? ClockLimitReasons = null,              // why the clocks are held back now (ClockLimits.Describe)
+    IReadOnlyList<uint>? FanRpms = null,          // each fan's measured speed (RPM)
+    uint? PcieReplays = null)                     // PCIe link errors the card has retried since the driver loaded
 {
     /// <summary>
     /// Power as a fraction of the card's default limit. Not of the current limit: Auto's learned airflow is per

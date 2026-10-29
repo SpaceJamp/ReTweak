@@ -79,13 +79,19 @@ public sealed class GpuControl : IDisposable
             st = new(Fan.Options.Mode, null, $"Fan control error: {ex.Message}. The driver has the fans.", AlertSeverity.Warning);
         }
         HailMary(st);
+        CheckDriverErrors(s);
         // Info and up: one summary line a minute, enough to check a tuning without the per-tick Debug log.
         if (Diag.IsOn(DiagLevel.Info))
         {
             var o = Fan.Options;
             double? target = o.Mode != FanMode.Smart ? null : Fan.SmartProfile?.TargetHotspotC; // the one actually used (light-game rule included)
             if (_minute.Add(TimeSpan.FromMilliseconds(Environment.TickCount64), s, st, Fan.FailsafeActive, target) is { } summary)
+            {
                 Diag.Info(DiagCategory.Fan, "minute", summary);
+                if (summary.PcieReplaysAdded > 0)
+                    Diag.Warn(DiagCategory.Driver, "PCIe link errors", new { added = summary.PcieReplaysAdded, total = summary.PcieReplays,
+                        hint = "retried PCIe transfers: check the card's seating, the slot and any riser" });
+            }
         }
         return st;
     }
@@ -117,6 +123,42 @@ public sealed class GpuControl : IDisposable
         if (error is null) applied = mhz;
         Diag.Write(error is null ? DiagLevel.Info : DiagLevel.Warn, DiagCategory.Settings,
                    error is null ? "clock offset set" : "clock offset not set", new { clock, mhz, set, error });
+    }
+
+    private DateTime _driverErrorsSince = DateTime.UtcNow.AddDays(-1); // the first check also reports the last day's
+    private TimeSpan _nextDriverCheck;
+    private bool _driverChecked;
+
+    /// <summary>
+    /// NVIDIA driver errors and resets, logged with the clock offsets and readings at the time: an offset set too high
+    /// shows up here first. Linux: NVML's Xid events, every tick. Windows: the System event log, once a minute.
+    /// </summary>
+    private void CheckDriverErrors(GpuSnapshot s)
+    {
+        var errors = new List<DriverError>();
+        if (OperatingSystem.IsLinux())
+            while (_monitor.NextXid(_gpu) is ulong xid) errors.Add(new(DateTime.UtcNow, "Xid", $"Xid {xid}"));
+        else if (OperatingSystem.IsWindows() && TimeSpan.FromMilliseconds(Environment.TickCount64) is var now && now >= _nextDriverCheck)
+        {
+            _nextDriverCheck = now + FanMinute.Length;
+            errors = WindowsEventLog.DriverErrorsSince(_driverErrorsSince);
+            if (errors.Count > 0) _driverErrorsSince = errors.Max(e => e.Time);
+        }
+        // Windows' first check looks back a day: those are from before this start, logged but not notified.
+        bool earlier = OperatingSystem.IsWindows() && !_driverChecked;
+        _driverChecked = true;
+        if (errors.Count == 0) return;
+        int core = _monitor.ClockOffset(_gpu, false)?.Offset ?? 0, memory = _monitor.ClockOffset(_gpu, true)?.Offset ?? 0;
+        foreach (var e in errors)
+            Diag.Write(earlier ? DiagLevel.Info : DiagLevel.Error, DiagCategory.Driver, earlier ? "earlier driver error" : "driver error", new
+            {
+                time = e.Time.ToLocalTime(), e.Source, e.Detail, coreOffsetMhz = core, memoryOffsetMhz = memory,
+                powerLimitPercent = _settings.PowerLimitPercent, coreMhz = s.CoreClockMhz, s.PowerWatts, coreC = s.CoreTempC, s.HotspotC,
+            });
+        if (!earlier && (core != 0 || memory != 0))
+            Notice?.Invoke("ReTweak: NVIDIA driver error",
+                $"The driver reported an error ({errors[^1].Source}) with clock offsets set (core {core:+0;-0}, memory {memory:+0;-0} MHz). " +
+                "If games crash or the screen flickers, lower them in Settings → Clocks.");
     }
 
     /// <summary>Full fans can't hold a failsafe: cut the power to the driver's minimum until it cools (PowerEmergency).</summary>

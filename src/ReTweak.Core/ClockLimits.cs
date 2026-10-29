@@ -17,7 +17,9 @@ public static class ClockLimits
         (0x400, "voltage reliability limit"),
     ];
 
+    /// <summary>Each reason set in <paramref name="reasons"/>, in nvml.h order.</summary>
+    public static IEnumerable<string> Names(ulong reasons) => Reasons.Where(r => (reasons & r.Bit) != 0).Select(r => r.Text);
+
     /// <summary>"power limit, temperature", or "" when nothing holds the clocks back.</summary>
-    public static string Describe(ulong reasons) =>
-        string.Join(", ", Reasons.Where(r => (reasons & r.Bit) != 0).Select(r => r.Text));
+    public static string Describe(ulong reasons) => string.Join(", ", Names(reasons));
 }
