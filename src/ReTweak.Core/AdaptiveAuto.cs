@@ -84,8 +84,8 @@ public sealed class ActivityClassifier
     {
         if (IsListedGame(games, app)) return "game list";
         if (string.IsNullOrEmpty(path)) return null;
-        // Every Steam library, on any drive, keeps its games in steamapps\common.
-        if (path.Contains(@"\steamapps\common\", StringComparison.OrdinalIgnoreCase)) return "Steam library";
+        // Every Steam library, on any drive, keeps its games in steamapps\common (steamapps/common on Linux).
+        if (path.Replace('\\', '/').Contains("/steamapps/common/", StringComparison.OrdinalIgnoreCase)) return "Steam library";
         // A whole drive (Add folder can pick C:\) would make every program a game, a browser on YouTube included.
         // Ignored here rather than refused when settings load: a refused setting resets all fan settings.
         return folders.Select(f => f.Trim()).Any(f => Path.GetPathRoot(f) != f && TrustedPaths.IsUnder(path, f)) ? "game folder" : null;
