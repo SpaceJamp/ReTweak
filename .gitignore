@@ -13,3 +13,7 @@ artifacts/
 .*.cmd
 Module.symvers
 modules.order
+# makepkg output (linux/arch)
+linux/arch/pkg/
+linux/arch/src/
+*.pkg.tar.zst

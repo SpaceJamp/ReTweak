@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=ReTweak
+Comment=GPU monitoring, connector safety and fan control
+Exec=retweak
+Icon=retweak
+Categories=System;Monitor;
