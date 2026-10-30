@@ -232,6 +232,23 @@ internal static partial class Nvml
     [LibraryImport(Lib, EntryPoint = "nvmlDeviceSetClockOffsets")]
     public static partial int DeviceSetClockOffsets(nint device, ref ClockOffset info);
 
+    /// <summary>The card's top clock of a domain (MHz): its stock maximum boost.</summary>
+    [LibraryImport(Lib, EntryPoint = "nvmlDeviceGetMaxClockInfo")]
+    public static partial int DeviceGetMaxClockInfo(nint device, ClockType type, out uint mhz);
+
+    [LibraryImport(Lib, EntryPoint = "nvmlDeviceGetSupportedMemoryClocks")]
+    public static unsafe partial int DeviceGetSupportedMemoryClocks(nint device, ref uint count, uint* mhz);
+
+    [LibraryImport(Lib, EntryPoint = "nvmlDeviceGetSupportedGraphicsClocks")]
+    public static unsafe partial int DeviceGetSupportedGraphicsClocks(nint device, uint memoryMhz, ref uint count, uint* mhz);
+
+    /// <summary>Keeps the core clock within [min, max] MHz until reset or reboot. Needs administrator rights.</summary>
+    [LibraryImport(Lib, EntryPoint = "nvmlDeviceSetGpuLockedClocks")]
+    public static partial int DeviceSetGpuLockedClocks(nint device, uint minMhz, uint maxMhz);
+
+    [LibraryImport(Lib, EntryPoint = "nvmlDeviceResetGpuLockedClocks")]
+    public static partial int DeviceResetGpuLockedClocks(nint device);
+
     public static string ErrorString(int rc) => rc switch
     {
         Success => "ok",

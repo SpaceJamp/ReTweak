@@ -363,6 +363,47 @@ public sealed class GpuMonitor : IDisposable
         return Nvml.ErrorString(rc);
     }
 
+    /// <summary>
+    /// The core clocks the card supports at full memory clock: the lowest (its idle floor) and the highest (its stock
+    /// maximum boost), in MHz; null if the driver won't say. 180-3090 on an RTX 5080 (driver 621.01).
+    /// </summary>
+    public unsafe (int Min, int Max)? CoreClockRange(int gpuIndex)
+    {
+        nint h = _devices[gpuIndex].Nvml;
+        uint count = 0;
+        int rc = Nvml.DeviceGetSupportedMemoryClocks(h, ref count, null);
+        if (rc is not (Nvml.InsufficientSize or Nvml.Success) || count == 0) return null;
+        var memory = new uint[count];
+        fixed (uint* p = memory) rc = Nvml.DeviceGetSupportedMemoryClocks(h, ref count, p);
+        if (rc != Nvml.Success || count == 0) return null;
+        uint memoryTop = memory.Take((int)count).Max();
+        count = 0;
+        rc = Nvml.DeviceGetSupportedGraphicsClocks(h, memoryTop, ref count, null);
+        if (rc is not (Nvml.InsufficientSize or Nvml.Success) || count == 0) return null;
+        var core = new uint[count];
+        fixed (uint* p = core) rc = Nvml.DeviceGetSupportedGraphicsClocks(h, memoryTop, ref count, p);
+        if (rc != Nvml.Success || count == 0) return null;
+        var list = core.Take((int)count).ToList();
+        // The top boost can sit above the supported list's top; the cap never goes past either.
+        int max = Nvml.DeviceGetMaxClockInfo(h, Nvml.ClockType.Graphics, out uint top) == Nvml.Success ? (int)Math.Min(top, list.Max()) : (int)list.Max();
+        return ((int)list.Min(), max);
+    }
+
+    /// <summary>
+    /// Caps the core clock at <paramref name="maxMhz"/> (the card's range floor to the cap), or removes the cap with null.
+    /// Needs administrator rights. Null on success, else why it failed.
+    /// </summary>
+    public string? SetCoreClockCap(int gpuIndex, int minMhz, int? maxMhz)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        using var timer = Diag.Time("nvml.set_locked_clocks");
+        nint h = _devices[gpuIndex].Nvml;
+        int rc = maxMhz is int max ? Nvml.DeviceSetGpuLockedClocks(h, (uint)minMhz, (uint)max) : Nvml.DeviceResetGpuLockedClocks(h);
+        if (rc == Nvml.Success) return null;
+        timer.Fail(Nvml.ErrorString(rc));
+        return Nvml.ErrorString(rc);
+    }
+
     /// <summary>Lowest and highest manual fan speed the driver accepts (%), or null if unknown.</summary>
     public (int Min, int Max)? FanSpeedRange(int gpuIndex) =>
         Nvml.DeviceGetMinMaxFanSpeed(_devices[gpuIndex].Nvml, out uint min, out uint max) == Nvml.Success && max > min

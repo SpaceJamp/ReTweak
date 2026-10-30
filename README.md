@@ -29,7 +29,8 @@ has (the RTX 50 hotspot included), and runs **Auto**, its own fan controller.
 - **Fan control:** [Auto](#auto), the card's own curve with a safety net, a fixed speed, or a 5-point curve.
 - **Power limit** in Settings, and an emergency power cut when the fans can't hold a failsafe, or (optional) on a
   critical connector alert.
-- **Core and memory clock offsets** (overclocking or underclocking, no voltage changes).
+- **Undervolting and underclocking**, no overclocking: a core clock cap with a core offset (off until you turn it on), and
+  core and memory offsets down. ReTweak never sets a voltage.
 - **Diagnostic log** and a one-click diagnostics bundle.
 - **Windows:** runs in the notification area (closing the window keeps monitoring; the icon shows the worst active
   alert), notifications for alerts, optional start with Windows as administrator.
@@ -210,13 +211,21 @@ again, in case the driver put its defaults back; during a power cut it writes th
   your limit back once the pins have been normal for 60 s. Less current is the only thing that helps a pin that's
   overloaded or making poor contact. It's the idea behind MSI's GPU Safeguard+ (which measures in MSI power supplies and
   drops to 75 %), from the card's own pin readings instead. With both cuts on, your limit comes back when neither is.
-- **Clock offsets** (Settings → Clocks, or `--set CoreClockOffsetMhz 150` / `--set MemoryClockOffsetMhz 500`): shift
-  the core and memory clocks at full performance through NVML, the way an overclock does, without touching voltage.
-  0 leaves the card alone. The memory clock ReTweak shows rises by half the memory offset: +200 took an RTX 5080 from
-  15001 to 15101 MHz. Accepted: core -1000 to +1000, memory -2000 to +6000 (what an RTX 5080 reports), clamped to your
-  card's range. ReTweak sets them each time it starts, and they stay set after it exits: to remove them, set 0 in
-  Settings while ReTweak runs, or reboot. Too high can crash games or the driver: raise in small steps. The dashboard
-  shows offsets that are set; `ReTweak.Cli` shows them and the card's range.
+- **No overclocking.** The clock offsets (Settings → Clocks, or `--set CoreClockOffsetMhz -100` /
+  `--set MemoryClockOffsetMhz -500`) shift the core and memory clocks at full performance through NVML, without
+  touching voltage, and only down: core -1000 to 0, memory -2000 to 0, clamped to your card's range. 0 leaves the card
+  alone. ReTweak sets them each time it starts, and they stay set after it exits: to remove them, set 0 in Settings
+  while ReTweak runs, or reboot.
+- **Undervolt** (off until you turn it on: Settings → Clocks, or `--set UndervoltEnabled true` and
+  `--set CoreClockCapMhz 2700`): caps the core clock (NVML's locked clocks, from the card's lowest clock up to the cap,
+  never above its own top clock: 3090 MHz on an RTX 5080), and only then lets the core offset go positive, up to +1000.
+  The offset lifts the voltage-frequency curve, so the card reaches the cap at a lower voltage; the cap stops it going
+  faster. Less voltage means less heat and power at about the same clock, and ReTweak still never sets a voltage: the
+  driver picks it. So it's never an overclock, not even for a moment: the cap is set before a positive offset and only
+  removed after the offset is back to 0 or below, and a positive offset isn't written at all if the cap couldn't be set.
+  Like the offsets, the cap stays set after ReTweak exits, until you turn the undervolt off or reboot. Start with a cap a
+  little under your usual game clock and the offset at 0, then raise the offset in small steps: too much crashes games
+  or the driver. The dashboard shows the cap from your settings (NVML can't read it back).
 
 ReTweak never changes voltages.
 
