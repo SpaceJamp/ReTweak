@@ -14,7 +14,8 @@ public enum AutostartState
 /// <summary>
 /// Start with Windows through a per-user logon task with highest privileges, so ReTweak starts
 /// elevated (GPU hotspot, fan control) without a UAC prompt at every logon. Creating the task
-/// needs administrator rights once.
+/// needs administrator rights once. On Linux, an XDG autostart entry (~/.config/autostart) that opens the window in the
+/// tray at login; nothing elevated (the service does the controlling).
 /// </summary>
 public static class Autostart
 {
@@ -26,11 +27,21 @@ public static class Autostart
     /// <summary>This exe is under Program Files, where only administrators can change it.</summary>
     public static bool IsInstalledCopy => TrustedPaths.IsUnder(Exe, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles));
 
-    /// <summary>Runs schtasks.exe, so call it once per use rather than per property read. Always Off outside Windows.</summary>
+    private static string LinuxEntry => Path.Combine(
+        Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } c ? c : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config"),
+        "autostart", "retweak.desktop");
+    // The Exec line of the desktop entry spec: the path quoted, with its reserved characters escaped.
+    private static string LinuxExec =>
+        "Exec=\"" + Exe.Replace(@"\", @"\\").Replace("\"", "\\\"").Replace("`", @"\`").Replace("$", @"\$") + "\" " + Arguments;
+
+    /// <summary>Runs schtasks.exe (Windows), so call it once per use rather than per property read.</summary>
     public static AutostartState State
     {
         get
         {
+            if (OperatingSystem.IsLinux())
+                return !File.Exists(LinuxEntry) ? AutostartState.Off
+                    : File.ReadLines(LinuxEntry).Contains(LinuxExec) ? AutostartState.On : AutostartState.Stale;
             if (OperatingSystem.IsWindows() && LogonTask.Query() is { } t)
                 return string.Equals(t.Command, Exe, StringComparison.OrdinalIgnoreCase) && t.Arguments == Arguments
                     ? AutostartState.On : AutostartState.Stale;
@@ -45,6 +56,21 @@ public static class Autostart
     /// </summary>
     public static string? Set(bool enabled, bool elevate)
     {
+        if (OperatingSystem.IsLinux())
+        {
+            try
+            {
+                if (!enabled) File.Delete(LinuxEntry);
+                else
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(LinuxEntry)!);
+                    File.WriteAllLines(LinuxEntry, ["[Desktop Entry]", "Type=Application", "Name=ReTweak",
+                        "Comment=GPU monitoring, connector safety and fan control", LinuxExec, "Icon=retweak", "X-GNOME-Autostart-enabled=true"]);
+                }
+                return null;
+            }
+            catch (Exception ex) { return ex.Message; }
+        }
         string? error;
         bool ok = enabled ? LogonTask.Register(Exe, Arguments, elevate, out error) : LogonTask.Remove(elevate, out error);
         return ok ? null : error;

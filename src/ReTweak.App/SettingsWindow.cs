@@ -28,18 +28,20 @@ internal sealed class SettingsWindow : Window
         var startState = Autostart.State;
         var autostart = new ToggleSwitch
         {
-            Content = "Start with Windows as administrator (in the tray, no window)",
+            Content = windows ? "Start with Windows as administrator (in the tray, no window)" : "Open ReTweak when you log in (in the tray, if your desktop has one)",
             IsChecked = startState != AutostartState.Off,
         };
         var autostartNote = Caption(startState switch
         {
             AutostartState.Stale => "Registered for a ReTweak in another folder. Save to point it at this one" +
-                                    (Elevation.IsAdmin ? "." : "; Windows asks for permission once."),
+                                    (Elevation.IsAdmin || !windows ? "." : "; Windows asks for permission once."),
+            _ when !windows => "An entry in ~/.config/autostart. The fans and power are the service's job; this is the window and its tray.",
             _ => "Uses a Task Scheduler logon task with highest privileges, so ReTweak starts elevated without a prompt" +
                  (Elevation.IsAdmin ? "." : ". Turning it on or off asks for administrator permission once."),
         });
-        var tray = new ToggleSwitch { Content = "Keep monitoring in the tray when the window is closed", IsChecked = current.CloseToTray };
-        var toasts = new ToggleSwitch { Content = "Windows notifications for warnings and critical alerts", IsChecked = current.Toasts };
+        var tray = new ToggleSwitch { Content = "Keep monitoring in the tray when the window is closed" + (windows ? "" : " (KDE, or GNOME with the AppIndicator extension)"),
+                                      IsChecked = current.CloseToTray };
+        var toasts = new ToggleSwitch { Content = $"{(windows ? "Windows" : "Desktop")} notifications for warnings and critical alerts", IsChecked = current.Toasts };
         var log = new ToggleSwitch { Content = "Log connector readings to CSV", IsChecked = current.LogConnector };
         var logFolder = H(new TextBox { Text = current.LogFolder }, "Log folder");
         // Diagnostic log
@@ -356,9 +358,8 @@ internal sealed class SettingsWindow : Window
         var assistFold = Fold("Auto safety net (Driver mode)", f.Mode == FanMode.Driver,
                               assistNote, assist, Pairs((assistHot, assistMem), (assistGap, assistBoost), (assistHold, assistMargin)));
         var panel = new StackPanel { Spacing = 8, Margin = new Thickness(20, 12, 24, 12) };
-        // Windows only: Start with Windows (Task Scheduler), notifications (tray), the security check (registry, ACLs).
-        var items = new List<Control> { error.Box, Section("General") };
-        if (windows) items.AddRange([autostart, autostartNote, tray, toasts]);
+        // Start at logon, the tray and notifications on both; the security check (registry, ACLs) on Windows only.
+        var items = new List<Control> { error.Box, Section("General"), autostart, autostartNote, tray, toasts };
         items.AddRange([
             Section("Logging"), log, logFolder, logNote,
             Section("Diagnostics"), diagLevel, diagNote, diagButtons,
@@ -496,17 +497,17 @@ internal sealed class SettingsWindow : Window
             problem ??= updated.Problem();
 
             bool wantStart = On(autostart);
-            if (problem is null && windows && (wantStart != (startState != AutostartState.Off) || (wantStart && startState != AutostartState.On)))
+            if (problem is null && (wantStart != (startState != AutostartState.Off) || (wantStart && startState != AutostartState.On)))
             {
                 // Registering the task can show a UAC prompt: wait for it off the UI thread.
                 save.IsEnabled = false;
                 try
                 {
                     string? why = await Task.Run(() => Autostart.Set(wantStart, elevate: true));
-                    if (why is not null) problem = $"Start with Windows wasn't {(wantStart ? "set up" : "turned off")}: {why}";
+                    if (why is not null) problem = $"{(windows ? "Start with Windows" : "Open at login")} wasn't {(wantStart ? "set up" : "turned off")}: {why}";
                     else startState = wantStart ? AutostartState.On : AutostartState.Off;
                 }
-                catch (Exception ex) { problem = $"Start with Windows wasn't changed: {ex.Message}"; }
+                catch (Exception ex) { problem = $"{(windows ? "Start with Windows" : "Open at login")} wasn't changed: {ex.Message}"; }
                 finally { save.IsEnabled = true; }
             }
 

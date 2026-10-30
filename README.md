@@ -256,7 +256,9 @@ headless with your saved settings (fans, power limit, emergency cut, alerts). Wr
 - **What it's doing:** the service writes its status to `/run/retweak/status.json` every second, and the window's fan
   card shows it ("The ReTweak service controls the fans: ...").
 - **The window** (Avalonia, the same as on Windows) monitors as your user, with settings in
-  `~/.local/share/ReTweak`. No tray icon, notifications or Start with Windows on Linux.
+  `~/.local/share/ReTweak`. It has a tray icon when your desktop has a tray (KDE, or GNOME with the AppIndicator
+  extension; Wayland can't place the styled menu, so the tray uses your desktop's own menu), desktop notifications for
+  warnings and critical alerts, and *Open ReTweak when you log in* in Settings (an entry in `~/.config/autostart`).
 - **Connector pins (ASUS Power Detector+):** read as root through the nvidia driver's I2C bus. Load i2c-dev once and at
   every boot: `sudo modprobe i2c-dev` and `echo i2c-dev | sudo tee /etc/modules-load.d/i2c-dev.conf`. The snapshot says
   where the chip was found, or why not.
@@ -378,7 +380,7 @@ Arch Linux, in the official `archlinux` container with Arch's own .NET package
 | Path | What |
 |---|---|
 | `src/ReTweak.Core` | NVML/NVAPI interop, sensors, fan controller, alert engine, loggers |
-| `src/ReTweak.App` | Avalonia dashboard (Windows, and Wayland on Linux; tray and notifications on Windows) |
+| `src/ReTweak.App` | Avalonia dashboard (Windows, and Wayland on Linux), tray and notifications |
 | `src/ReTweak.Cli` | Console readout, alerts, benchmark, simulations, log replay, the headless control loop |
 | `linux/` | systemd service, Arch PKGBUILD and the hotspot kernel module |
 | `tools/` | Windows installer, Linux AppImage builder, icon generator, load-test analysis |

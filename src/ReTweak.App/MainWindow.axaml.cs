@@ -66,7 +66,11 @@ public sealed partial class MainWindow : Window
             _tray.MenuRequested += ShowTrayMenu;
             Closing += OnClosing;
         }
-        if (OperatingSystem.IsLinux()) Opened += async (_, _) => await OfferService();
+        if (OperatingSystem.IsLinux())
+        {
+            Opened += async (_, _) => await OfferService();
+            _ = AddLinuxTrayAsync();
+        }
         Closed += (_, _) =>
         {
             Notifications.Tray = null;
@@ -125,6 +129,54 @@ public sealed partial class MainWindow : Window
         _trayMenu.ShowAt(x, y);
     }
 
+    private Avalonia.Controls.TrayIcon? _linuxTray;
+
+    /// <summary>
+    /// Linux: a tray icon (Avalonia's, over D-Bus) when the desktop has a tray host: KDE, or GNOME with the AppIndicator
+    /// extension. Its menu is the desktop's own: Wayland doesn't let a window place itself by the cursor, which the styled
+    /// menu needs. Without a host there's no icon and no hiding to it; a window started hidden (at login) shows instead.
+    /// </summary>
+    private async Task AddLinuxTrayAsync()
+    {
+        if (!await LinuxDesktop.HasTrayHostAsync())
+        {
+            if (!IsVisible) Show();
+            return;
+        }
+        string[] names = ["Auto", "Driver", "Fixed", "Curve"]; // in FanModeOrder's order, as on the dashboard
+        var modes = names.Select((name, i) =>
+        {
+            var item = new NativeMenuItem($"Fans: {name}") { ToggleType = MenuItemToggleType.Radio };
+            item.Click += (_, _) => ViewModel.FanModeIndex = i;
+            return item;
+        }).ToArray();
+        var cut = new NativeMenuItem("Cut power on connector trouble") { ToggleType = MenuItemToggleType.CheckBox };
+        cut.Click += (_, _) => ViewModel.SetConnectorPowerCut(!ViewModel.Settings.ConnectorPowerCut);
+        var open = new NativeMenuItem("Open ReTweak");
+        open.Click += (_, _) => ShowFromTray();
+        var exit = new NativeMenuItem("Exit (stop monitoring)");
+        exit.Click += (_, _) => ExitApp();
+        var menu = new NativeMenu { open, new NativeMenuItemSeparator() };
+        foreach (var m in modes) menu.Add(m);
+        if (ViewModel.HasConnector) menu.Add(cut);
+        menu.Add(new NativeMenuItemSeparator());
+        menu.Add(exit);
+        _linuxTray = new Avalonia.Controls.TrayIcon { Icon = Icon, ToolTipText = ViewModel.TrayText, Menu = menu };
+        _linuxTray.Clicked += (_, _) => ShowFromTray();
+        // Once a second with the fan status; only what changed is set, so the menu isn't sent to the desktop each time.
+        void Refresh()
+        {
+            for (int i = 0; i < modes.Length; i++)
+                if (modes[i].IsChecked != (ViewModel.FanModeIndex == i)) modes[i].IsChecked = ViewModel.FanModeIndex == i;
+            if (cut.IsChecked != ViewModel.Settings.ConnectorPowerCut) cut.IsChecked = ViewModel.Settings.ConnectorPowerCut;
+            if (_linuxTray.ToolTipText != ViewModel.TrayText) _linuxTray.ToolTipText = ViewModel.TrayText;
+        }
+        Refresh();
+        ViewModel.FanChanged += Refresh;
+        Closing += OnClosing;
+        Closed += (_, _) => _linuxTray.Dispose();
+    }
+
     public void ShowFromTray()
     {
         Show();
@@ -148,7 +200,8 @@ public sealed partial class MainWindow : Window
         {
             _toldAboutTray = true;
             Notifications.ShowInfo("ReTweak is still monitoring",
-                "It's in the notification area. Right-click the icon and choose Exit to stop.");
+                OperatingSystem.IsWindows() ? "It's in the notification area. Right-click the icon and choose Exit to stop."
+                                        : "It's in the tray. Choose Exit in the icon's menu to stop.");
         }
     }
 
