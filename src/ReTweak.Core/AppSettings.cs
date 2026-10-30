@@ -77,12 +77,14 @@ public sealed record AppSettings
     /// <summary>What <see cref="Load"/> had to replace with defaults, for the diagnostic log (it runs before logging starts).</summary>
     public static IReadOnlyList<string> LoadProblems { get; private set; } = [];
 
-    public static AppSettings Load()
+    /// <param name="path">Another settings file (the Linux service following the window's); this user's by default.</param>
+    public static AppSettings Load(string? path = null)
     {
+        path ??= FilePath;
         try
         {
-            if (File.Exists(FilePath))
-                return Checked(JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Json) ?? new());
+            if (File.Exists(path))
+                return Checked(JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), Json) ?? new());
         }
         catch (Exception ex) { LoadProblems = [$"settings.json unreadable, using defaults: {ex.Message}"]; } // rather than refuse to monitor
         return new();

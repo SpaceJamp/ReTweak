@@ -24,7 +24,7 @@ using ReTweak.Core;
 
 // --debug: full diagnostic log (JSON lines) to %LocalAppData%\ReTweak\diagnostics, like the app's --debug.
 // --run also follows the saved DiagnosticsLevel, like the app (Settings -> Diagnostics, or --set DiagnosticsLevel Info).
-var diagLevel = args.Contains("--debug") ? DiagLevel.Trace : args.Contains("--run") ? AppSettings.Load().DiagnosticsLevel : DiagLevel.Off;
+var diagLevel = args.Contains("--debug") ? DiagLevel.Trace : args.Contains("--run") ? AppSettings.Load(OperatingSystem.IsLinux() ? ServiceLink.FollowedSettings(out _) : null).DiagnosticsLevel : DiagLevel.Off;
 if (diagLevel != DiagLevel.Off)
 {
     // Same rule as the app: elevated, only into the admin-only %ProgramData% folder. Root on Linux: /var/log, root-only already.
@@ -211,12 +211,17 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
 
     // --run: the saved settings, power limit included. --fan <mode>: a quick test with defaults (power left alone).
     AppSettings settings;
+    // Linux service: the window's settings file when it was turned on from there (ServiceLink), else root's own.
+    string? refused = null;
+    string? follow = saved && OperatingSystem.IsLinux() ? ServiceLink.FollowedSettings(out refused) : null;
     if (saved)
     {
-        settings = AppSettings.Load();
+        if (refused is not null) Console.WriteLine($"Not following the window's settings: {refused}");
+        settings = AppSettings.Load(follow);
         // Under sudo this is root's home (/root/.local/share/...), not yours: say which file, so defaults aren't a surprise.
-        Console.WriteLine(File.Exists(AppSettings.FilePath) ? $"Settings: {AppSettings.FilePath}"
-                                                            : $"Settings: {AppSettings.FilePath} not found, using defaults");
+        string file = follow ?? AppSettings.FilePath;
+        Console.WriteLine(follow is not null ? $"Settings: following {file} (the window's; changes there apply within 5 s)"
+                          : File.Exists(file) ? $"Settings: {file}" : $"Settings: {file} not found, using defaults");
         foreach (var problem in AppSettings.LoadProblems) Console.WriteLine($"settings: {problem}");
     }
     else if (mode.Equals("curve", StringComparison.OrdinalIgnoreCase)) settings = new() { Fans = new() { Mode = FanMode.Curve } };
@@ -263,11 +268,34 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
     var started = System.Diagnostics.Stopwatch.StartNew();
     int result = 0;
     string? lastText = null;
+    DateTime? followStamp = follow is not null && File.Exists(follow) ? File.GetLastWriteTimeUtc(follow) : null;
+    var nextFollowCheck = TimeSpan.FromSeconds(5);
     do
     {
+        // The window saved its settings: apply them (checked again each time, in case the path became a link).
+        if (follow is not null && started.Elapsed >= nextFollowCheck)
+        {
+            nextFollowCheck = started.Elapsed + TimeSpan.FromSeconds(5);
+            string? now = ServiceLink.FollowedSettings(out string? why);
+            DateTime? stamp = now is not null && File.Exists(now) ? File.GetLastWriteTimeUtc(now) : null;
+            if (now is null) Console.WriteLine($"Stopped following the window's settings: {why ?? "service-owner removed"}");
+            else if (stamp != followStamp)
+            {
+                settings = AppSettings.Load(now);
+                control.Apply(settings);
+                alerts.Options = settings.Alerts;
+                Console.WriteLine($"{DateTime.Now:HH:mm:ss}  settings changed in the window: applied ({settings.Fans.Mode}, power limit {settings.PowerLimitPercent} %)");
+                Diag.Info(DiagCategory.Settings, "settings followed from the window", new { file = now, problems = AppSettings.LoadProblems });
+            }
+            (follow, followStamp) = (now, stamp);
+        }
         var s = monitor.Sample(gpu.Index, includeConnector: false);
         var st = control.Tick(s)!; // a GPU with fans: picked above
         alerts.ProcessGpu(s);
+        if (saved && OperatingSystem.IsLinux() && GpuControl.CanWrite && control.InControl)
+            ServiceLink.WriteStatus(new(DateTime.UtcNow, BuildInfo.Display, st.Mode, st.Text,
+                control.EmergencyActive || control.ConnectorCutActive ? AlertSeverity.Critical : st.Severity,
+                settings.PowerLimitPercent, control.EmergencyActive || control.ConnectorCutActive, follow));
         // To a terminal, every second; to a log (the systemd journal), only when the status changes.
         if (!Console.IsOutputRedirected || st.Text != lastText)
             Console.WriteLine($"{DateTime.Now:HH:mm:ss}  core {s.CoreTempC:F1} °C  fans {string.Join("/", s.FanPercents.Select(f => $"{f}%"))}  {st.Text}");
