@@ -1,0 +1,46 @@
+# ReTweak for Arch, built from this checkout (uncommitted changes included; the version then ends in .dirty):
+#   cd linux/arch && makepkg -si
+# Installs to /opt/retweak, owned by root (fans and power run as root, so only root may change the files), plus the
+# systemd service (sudo systemctl enable --now retweak), a desktop entry, and `retweak` / `retweak-cli` on PATH.
+pkgname=retweak
+_repo="$(cd "$startdir/../.." && pwd)"
+# The same numbers as the app's version: VersionPrefix and the commit count (Directory.Build.props). Worked out here,
+# not in pkgver(): makepkg writes pkgver()'s answer back into this file, and a changed tracked file stamps the build
+# "modified".
+pkgver="$(sed -n 's:.*<VersionPrefix>\(.*\)</VersionPrefix>.*:\1:p' "$_repo/Directory.Build.props").r$(git -C "$_repo" rev-list --count HEAD).g$(git -C "$_repo" rev-parse --short HEAD)"
+pkgrel=1
+pkgdesc="GPU monitoring, connector safety and fan control for NVIDIA cards"
+arch=(x86_64)
+url="https://github.com/SpaceJamp/ReTweak"
+license=(GPL-3.0-only)
+# The libraries the self-contained build loads (NVML, then the window's Skia, Wayland and EGL); .NET itself is bundled.
+depends=(glibc gcc-libs icu nvidia-utils fontconfig wayland libxkbcommon libglvnd libdrm mesa glib2)
+makedepends=(dotnet-sdk-10.0 git)
+optdepends=('dkms: the RTX 50 hotspot kernel module in linux/retweak-hotspot')
+options=(!strip !debug) # stripping breaks .NET's self-contained native files
+
+build() {
+    cd "$_repo"
+    export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+    # Both into one folder: the .NET runtime files are the same, so they're stored once (as in the AppImage).
+    for project in ReTweak.App ReTweak.Cli; do
+        dotnet publish "src/$project" -c Release -r linux-x64 --self-contained -o "$srcdir/publish"
+    done
+}
+
+package() {
+    install -d "$pkgdir/opt/retweak"
+    # Modes set here, not copied: a build on a Windows drive (WSL) reports every file as 777, and root runs these.
+    cp -r --no-preserve=mode,ownership "$srcdir/publish/." "$pkgdir/opt/retweak/"
+    rm -f "$pkgdir"/opt/retweak/*.pdb
+    chmod -R u=rwX,go=rX "$pkgdir/opt/retweak"
+    chmod 755 "$pkgdir"/opt/retweak/{ReTweak,ReTweak.Cli,createdump}
+    install -Dm644 "$_repo/linux/retweak.service" "$pkgdir/usr/lib/systemd/system/retweak.service"
+    install -Dm644 "$_repo/linux/retweak.desktop" "$pkgdir/usr/share/applications/retweak.desktop"
+    install -Dm644 "$_repo/docs/icon.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/retweak.png"
+    install -Dm644 "$_repo/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -d "$pkgdir/usr/bin"
+    printf '#!/bin/sh\nexec /opt/retweak/ReTweak "$@"\n' > "$pkgdir/usr/bin/retweak"
+    printf '#!/bin/sh\nexec /opt/retweak/ReTweak.Cli "$@"\n' > "$pkgdir/usr/bin/retweak-cli"
+    chmod 755 "$pkgdir/usr/bin/retweak" "$pkgdir/usr/bin/retweak-cli"
+}

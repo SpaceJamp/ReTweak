@@ -58,7 +58,21 @@ Close GPU Tweak III and other fan tools first. ReTweak warns when another progra
 
 ### Linux
 
-One AppImage holds the window and the CLI. Build it with the .NET 10 SDK and
+**Arch:** a PKGBUILD builds and installs ReTweak from your checkout, with the service, a menu entry and `retweak` /
+`retweak-cli` on your PATH. It installs to `/opt/retweak`, owned by root, so the service runs files only root can change:
+
+```bash
+cd linux/arch && makepkg -si
+```
+
+```bash
+sudo systemctl enable --now retweak   # the control loop at boot
+```
+
+Run it again after `git pull` to update (the version follows the commit count, like the app's). The hotspot module is
+separate: [linux/retweak-hotspot](linux/retweak-hotspot).
+
+**Any distro:** one AppImage holds the window and the CLI. Build it with the .NET 10 SDK and
 [appimagetool](https://github.com/AppImage/appimagetool/releases) on your PATH:
 
 ```bash
@@ -320,7 +334,7 @@ Arch Linux, in the official `archlinux` container with Arch's own .NET package
 | `src/ReTweak.Core` | NVML/NVAPI interop, sensors, fan controller, alert engine, loggers |
 | `src/ReTweak.App` | Avalonia dashboard (Windows, and Wayland on Linux; tray and notifications on Windows) |
 | `src/ReTweak.Cli` | Console readout, alerts, benchmark, simulations, log replay, the headless control loop |
-| `linux/` | systemd service and the hotspot kernel module |
+| `linux/` | systemd service, Arch PKGBUILD and the hotspot kernel module |
 | `tools/` | Windows installer, Linux AppImage builder, icon generator, load-test analysis |
 | `research/` | Reverse-engineering scripts used to recover the sensor protocol |
 | `docs/` | Protocol and measurement notes |
