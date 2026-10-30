@@ -419,7 +419,9 @@ public sealed partial class MainViewModel : Observable, IDisposable
             FanStatusBrush = Palette.Critical;
         }
         // Linux, as you: the service (root) controls the fans, so show what it's doing instead of this window's "needs root".
-        if (OperatingSystem.IsLinux() && !Elevation.IsAdmin && ServiceLink.ReadStatus(DateTime.UtcNow) is { } svc)
+        var svc = OperatingSystem.IsLinux() && !Elevation.IsAdmin ? ServiceLink.ReadStatus(DateTime.UtcNow) : null;
+        if (OperatingSystem.IsLinux()) ShowServiceAlerts(svc?.Alerts ?? []); // a stopped service's alerts go too
+        if (svc is not null)
         {
             FanStatus = $"The ReTweak service controls the fans: {svc.Text}" + (svc.PowerCut ? " Power is cut." : "")
                         + (svc.SettingsFrom is null ? " It uses root's settings, not the ones here." : "");
@@ -508,6 +510,23 @@ public sealed partial class MainViewModel : Observable, IDisposable
         else Alerts.Insert(0, vm);
         RefreshStatus();
         AlertRaised?.Invoke(a);
+    }
+
+    // The service's alerts shown last, by key, with their severity: so each is raised once, again only if it gets worse.
+    private Dictionary<string, AlertSeverity> _serviceAlerts = [];
+
+    /// <summary>
+    /// Linux: the service's alerts (connector pins, read as root) into the dashboard and notifications, as if raised here.
+    /// Keyed "service:" so they can't clash with this window's own.
+    /// </summary>
+    private void ShowServiceAlerts(IReadOnlyList<Alert> active)
+    {
+        var now = active.ToDictionary(a => "service:" + a.Key, a => a.Severity);
+        foreach (var a in active)
+            if (!_serviceAlerts.TryGetValue("service:" + a.Key, out var was) || was < a.Severity)
+                OnAlert(a with { Key = "service:" + a.Key });
+        foreach (var key in _serviceAlerts.Keys.Except(now.Keys)) OnCleared(key);
+        _serviceAlerts = now;
     }
 
     private void OnCleared(string key)

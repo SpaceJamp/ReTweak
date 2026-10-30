@@ -254,7 +254,8 @@ headless with your saved settings (fans, power limit, emergency cut, alerts). Wr
   `--set Fans.Activities.Gaming.TargetHotspotC 65`); restart the service to apply. To make a hand-started service follow
   the window instead: `echo ~/.local/share/ReTweak/settings.json | sudo tee /root/.local/share/ReTweak/service-owner`.
 - **What it's doing:** the service writes its status to `/run/retweak/status.json` every second, and the window's fan
-  card shows it ("The ReTweak service controls the fans: ...").
+  card shows it ("The ReTweak service controls the fans: ..."). Its alerts (the connector pins are read as root, so only
+  the service sees them) show on the dashboard and as desktop notifications, like the window's own.
 - **The window** (Avalonia, the same as on Windows) monitors as your user, with settings in
   `~/.local/share/ReTweak`. It has a tray icon when your desktop has a tray (KDE, or GNOME with the AppIndicator
   extension; Wayland can't place the styled menu, so the tray uses your desktop's own menu), desktop notifications for

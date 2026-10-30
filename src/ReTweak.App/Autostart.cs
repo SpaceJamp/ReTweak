@@ -31,8 +31,9 @@ public static class Autostart
         Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } c ? c : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config"),
         "autostart", "retweak.desktop");
     // The Exec line of the desktop entry spec: the path quoted, with its reserved characters escaped.
+    // An AppImage runs from a mount that's gone after a reboot: its own path ($APPIMAGE) is the one to start.
     private static string LinuxExec =>
-        "Exec=\"" + Exe.Replace(@"\", @"\\").Replace("\"", "\\\"").Replace("`", @"\`").Replace("$", @"\$") + "\" " + Arguments;
+        "Exec=\"" + (Environment.GetEnvironmentVariable("APPIMAGE") ?? Exe).Replace(@"\", @"\\").Replace("\"", "\\\"").Replace("`", @"\`").Replace("$", @"\$") + "\" " + Arguments;
 
     /// <summary>Runs schtasks.exe (Windows), so call it once per use rather than per property read.</summary>
     public static AutostartState State
