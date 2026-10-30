@@ -65,6 +65,7 @@ public sealed partial class MainWindow : Window
             _tray.ExitRequested += ExitApp;
             Closing += OnClosing;
         }
+        if (OperatingSystem.IsLinux()) Opened += async (_, _) => await OfferService();
         Closed += (_, _) =>
         {
             Notifications.Tray = null;
@@ -82,6 +83,33 @@ public sealed partial class MainWindow : Window
         Title = "ReTweak", Width = 560, Height = 240,
         Content = new TextBlock { Text = $"ReTweak couldn't start monitoring.\n\n{message}", Margin = new Thickness(24), TextWrapping = TextWrapping.Wrap },
     };
+
+    /// <summary>
+    /// Linux, the first time the service is installed but off: offer to turn it on. The window runs as you and only
+    /// monitors; the service controls the fans and power as root, from boot. Asked once, whatever the answer.
+    /// </summary>
+    private async Task OfferService()
+    {
+        if (ViewModel.Settings.ServicePromptShown || !await Task.Run(LinuxService.InstalledButOff)) return;
+        var asked = ViewModel.Settings with { ServicePromptShown = true };
+        try { asked.Save(); } catch (Exception) { /* still applied for this session */ }
+        ViewModel.Apply(asked);
+        const string later = "You can turn it on later with: sudo systemctl enable --now retweak";
+        if (!await SettingsWindow.Ask(this, "Turn on the ReTweak service?",
+                "This window runs as you, so it only monitors. The ReTweak service runs as root from boot and applies your fan " +
+                "control, power limit, clock offsets and connector power cut, even with this window closed. It hands the fans " +
+                $"back to the driver when it stops.\n\nTurning it on asks for your password. {later}.", "Turn on", "Not now"))
+        {
+            Diag.Info(DiagCategory.App, "service prompt: not now");
+            return;
+        }
+        string? error = await Task.Run(LinuxService.Enable);
+        Diag.Write(error is null ? DiagLevel.Info : DiagLevel.Warn, DiagCategory.App, error is null ? "service turned on" : "service not turned on", new { error });
+        await SettingsWindow.Message(this, error is null ? "Service on" : "Service not turned on",
+            error is null
+                ? "The ReTweak service is running and starts at boot. Its settings are root's: sudo retweak-cli --settings shows them and --set changes one."
+                : $"{error}\n\n{later}.");
+    }
 
     public void ShowFromTray()
     {

@@ -557,4 +557,28 @@ internal sealed class SettingsWindow : Window
         ok.Click += (_, _) => w.Close();
         return w.ShowDialog(owner);
     }
+
+    /// <summary>A small question window with two buttons; true for <paramref name="yes"/>, false for the other or closing it.</summary>
+    public static async Task<bool> Ask(Window owner, string title, string text, string yes, string no)
+    {
+        var accept = new Button { Content = yes, IsDefault = true, MinWidth = 90 };
+        var decline = new Button { Content = no, IsCancel = true, MinWidth = 90 };
+        var w = new Window
+        {
+            Title = title, Width = 460, SizeToContent = SizeToContent.Height, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new StackPanel
+            {
+                Margin = new Thickness(20), Spacing = 16,
+                Children =
+                {
+                    new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
+                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { decline, accept } },
+                },
+            },
+        };
+        accept.Click += (_, _) => w.Close(true);
+        decline.Click += (_, _) => w.Close(false);
+        return await w.ShowDialog<bool?>(owner) == true;
+    }
 }
