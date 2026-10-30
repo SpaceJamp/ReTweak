@@ -4,8 +4,8 @@ using TrayIcon = ReTweak.App.Native.TrayIcon;
 namespace ReTweak.App;
 
 /// <summary>
-/// Windows notifications for alerts, sent as the tray icon's balloons (Windows 10/11 show them as notifications).
-/// None on Linux: the in-app alerts show either way.
+/// Notifications for alerts: on Windows the tray icon's balloons (Windows 10/11 show them as notifications), on Linux
+/// the desktop's own (D-Bus). The in-app alerts show either way.
 /// </summary>
 internal static class Notifications
 {
@@ -20,16 +20,22 @@ internal static class Notifications
     /// <summary>A plain informational notification (e.g. "still running in the tray").</summary>
     public static void ShowInfo(string title, string text)
     {
-        if (Enabled) Tray?.ShowBalloon(title, text, AlertSeverity.Info);
+        if (Enabled) Send(title, text, AlertSeverity.Info);
     }
 
     /// <summary>Shows warnings and criticals, at most once per alert per cooldown.</summary>
     public static void Show(Alert a)
     {
-        if (!Enabled || Tray is null || a.Severity < AlertSeverity.Warning) return;
+        if (!Enabled || (Tray is null && !OperatingSystem.IsLinux()) || a.Severity < AlertSeverity.Warning) return;
         string key = $"{a.Key}:{a.Severity}";
         if (_lastShown.TryGetValue(key, out var last) && DateTime.Now - last < Cooldown) return;
         _lastShown[key] = DateTime.Now;
-        Tray.ShowBalloon(a.Severity == AlertSeverity.Critical ? $"⚠ {a.Title}" : a.Title, a.Detail, a.Severity);
+        Send(a.Severity == AlertSeverity.Critical ? $"⚠ {a.Title}" : a.Title, a.Detail, a.Severity);
+    }
+
+    private static void Send(string title, string text, AlertSeverity severity)
+    {
+        if (OperatingSystem.IsLinux()) _ = LinuxDesktop.NotifyAsync(title, text, severity);
+        else Tray?.ShowBalloon(title, text, severity);
     }
 }
