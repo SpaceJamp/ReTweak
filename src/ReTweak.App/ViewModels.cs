@@ -430,7 +430,11 @@ public sealed partial class MainViewModel : Observable, IDisposable
             double f when f <= _fan.Range.Min => $"minimum ({_fan.Range.Min}%)",
             double f => $"about {f:F0}%",
         };
-        return $"Learned model: {Fan(target)} fan holds {target:F0} °C at this load · {Fan(target + 5)} at {target + 5:F0} °C";
+        var acc = _control.ModelAccuracy;
+        string accuracy = acc.MeanAbsC is double e && acc.BiasC is double b
+            ? $" · off by {e:F1} °C on average over the last {acc.Count} steady minutes" + (Math.Abs(b) >= 0.5 ? $" (reads {(b > 0 ? "warm" : "cool")})" : "")
+            : $" · accuracy after 5 steady minutes ({acc.Count} so far)";
+        return $"Learned model: {Fan(target)} fan holds {target:F0} °C at this load · {Fan(target + 5)} at {target + 5:F0} °C" + accuracy;
     }
 
     public FanOptions FanOptions => _settings.Fans;

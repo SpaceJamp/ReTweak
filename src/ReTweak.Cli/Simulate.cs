@@ -1591,6 +1591,17 @@ static class Simulate
               && damaged.Samples == 0 && !damaged.Trusted,
               $"reloaded: {reloaded.FanFor(0.75, gTarget):F2}% vs {model.FanFor(0.75, gTarget):F2}%, {reloaded.Samples} readings; damaged: {damaged.Samples} readings");
 
+        var acc = new ModelAccuracy();
+        for (int i = 0; i < 4; i++) acc.Add(66, 65, 66);           // reads 1 °C warm
+        acc.Add(60, 50, 58);                                       // climbing 8 °C above its average: left out
+        acc.Add(null, 65, 66);                                     // no prediction: left out
+        bool notYet = acc.MeanAbsC is null;
+        acc.Add(63, 65, 65.5);                                     // reads 2 °C cool
+        for (int i = 0; i < ModelAccuracy.Minutes; i++) acc.Add(65.5, 65, 65); // 30 newer minutes push the first five out
+        Check("Model accuracy: steady minutes only, needs 5, keeps the last 30",
+              notYet && acc.Count == ModelAccuracy.Minutes && acc.MeanAbsC == 0.5 && acc.BiasC == 0.5,
+              $"after 4: {(notYet ? "none" : "shown")}; after 35: {acc.Count} minutes, off by {acc.MeanAbsC} °C, bias {acc.BiasC}");
+
         // A game at 75 °C for 15 minutes, then a render with a 62 °C target at the same power: the table learned the
         // game's fan, the model knows the fan for any target.
         var twoTargets = auto with { Activities = new Dictionary<ActivityKind, ActivityProfile>(FanOptions.DefaultActivities)

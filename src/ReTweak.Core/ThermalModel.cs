@@ -4,6 +4,32 @@ namespace ReTweak.Core;
 public sealed record ThermalModelState(double[] Parameters, double[] Covariance, double RoomC, int Samples);
 
 /// <summary>
+/// How far the model's steady temperature (at the minute's power and fan) sits from the real minute average, over the
+/// last <see cref="Minutes"/> steady minutes. A minute whose temperature climbed or fell isn't steady, and the model
+/// predicts where it settles, not where it passes through, so those are left out.
+/// </summary>
+public sealed class ModelAccuracy
+{
+    public const int Minutes = 30;
+    public const double SteadySpreadC = 2; // a minute whose peak sits within this of its average counts as steady
+    private readonly Queue<double> _errors = new();
+
+    /// <summary>One model minute. Ignored when it wasn't steady or something is missing.</summary>
+    public void Add(double? predictedC, double? averageC, double? maxC)
+    {
+        if (predictedC is not double p || averageC is not double avg || maxC is not double max || max - avg > SteadySpreadC) return;
+        _errors.Enqueue(p - avg);
+        if (_errors.Count > Minutes) _errors.Dequeue();
+    }
+
+    public int Count => _errors.Count;
+    /// <summary>The average gap regardless of side (°C), null with fewer than 5 minutes.</summary>
+    public double? MeanAbsC => _errors.Count < 5 ? null : _errors.Average(Math.Abs);
+    /// <summary>Above 0: the model reads warmer than the card; below 0: cooler.</summary>
+    public double? BiasC => _errors.Count < 5 ? null : _errors.Average();
+}
+
+/// <summary>
 /// A small physical model of this card in its case, learned while Auto runs. One heat store; power heats it and the air
 /// takes heat away in proportion to how far it sits above the room, more with more fan:
 ///   dT/dt = a·P − (g0 + g1·f)·(T − Ta)
