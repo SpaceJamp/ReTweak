@@ -837,12 +837,28 @@ static class Simulate
         finally { Directory.Delete(linkDir, recursive: true); }
         Check("Linux service link: status (with its alerts) read while fresh; only a plain absolute settings path is followed", linkOk, symlinkCase);
 
-        // Clock offsets: in range saved, out of range refused (the same check resets a hand-edited settings.json on load).
-        var clocks = new AppSettings().With("CoreClockOffsetMhz", "150").With("MemoryClockOffsetMhz", "-500");
-        var clockRefusals = new[] { Refused("CoreClockOffsetMhz", "1001"), Refused("MemoryClockOffsetMhz", "6001"), Refused("MemoryClockOffsetMhz", "-2001") };
-        Check("Settings: clock offsets in range are saved, out of range refused",
-              clocks is { CoreClockOffsetMhz: 150, MemoryClockOffsetMhz: -500 } && !clockRefusals.Contains("accepted"),
-              $"{clocks.CoreClockOffsetMhz}/{clocks.MemoryClockOffsetMhz} MHz; {string.Join(" | ", clockRefusals)}");
+        // Clock offsets, no overclocking: 0 or below, except the core offset under the undervolt's cap. Out of range refused
+        // (the same check resets a hand-edited settings.json on load).
+        var undervolt = new AppSettings().With("UndervoltEnabled", "true");
+        string RefusedWith(AppSettings from, string path, string value)
+        {
+            try { from.With(path, value); return "accepted"; }
+            catch (ArgumentException ex) { return ex.Message; }
+        }
+        var clocks = undervolt.With("CoreClockCapMhz", "2700").With("CoreClockOffsetMhz", "150").With("MemoryClockOffsetMhz", "-500");
+        var down = new AppSettings().With("CoreClockOffsetMhz", "-100");
+        var clockRefusals = new[]
+        {
+            Refused("CoreClockOffsetMhz", "150"),                      // a positive core offset without the cap: an overclock
+            Refused("MemoryClockOffsetMhz", "200"),                    // a positive memory offset: an overclock
+            RefusedWith(undervolt, "CoreClockOffsetMhz", "1001"), Refused("MemoryClockOffsetMhz", "-2001"),
+            RefusedWith(undervolt, "CoreClockCapMhz", "400"),
+            RefusedWith(clocks, "UndervoltEnabled", "false"),          // the cap can't go while the offset is positive
+        };
+        Check("Settings: no overclocking (offsets 0 or below; a positive core offset only under the undervolt's cap)",
+              clocks is { UndervoltEnabled: true, CoreClockCapMhz: 2700, CoreClockOffsetMhz: 150, MemoryClockOffsetMhz: -500 }
+              && down.CoreClockOffsetMhz == -100 && !clockRefusals.Contains("accepted"),
+              $"{clocks.CoreClockOffsetMhz}/{clocks.MemoryClockOffsetMhz} MHz under a {clocks.CoreClockCapMhz} MHz cap; {string.Join(" | ", clockRefusals)}");
 
         // Clock limits: NVML's bits in nvml.h order; a bit newer than this list is left out rather than misnamed.
         string none = ClockLimits.Describe(0), two = ClockLimits.Describe(0x4 | 0x20), unknown = ClockLimits.Describe(0x800 | 0x400);

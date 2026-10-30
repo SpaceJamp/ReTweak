@@ -44,9 +44,20 @@ public sealed record AppSettings
     /// voltage-frequency curves, so the same voltage runs a higher (or lower) clock; ReTweak never sets voltages. The
     /// memory clock ReTweak shows rises by half the memory offset (+200 took an RTX 5080 from 15001 to 15101 MHz at P0).
     /// Applied as administrator, clamped to the driver's range, each time ReTweak starts. They stay set after it exits.
+    /// ReTweak doesn't overclock: both are 0 or below, except a positive core offset while the undervolt caps the clock.
     /// </summary>
     public int CoreClockOffsetMhz { get; init; }
     public int MemoryClockOffsetMhz { get; init; }
+
+    /// <summary>
+    /// Undervolt, off until you turn it on: caps the core clock at <see cref="CoreClockCapMhz"/> (never above the card's
+    /// own top clock), which then allows a positive core offset. The offset lifts the voltage-frequency curve, so the card
+    /// reaches the cap at a lower voltage; the cap stops it going any faster. ReTweak never sets a voltage: the driver
+    /// picks it. Like the offsets, the cap stays set after ReTweak exits, until it's turned off or the PC restarts.
+    /// </summary>
+    public bool UndervoltEnabled { get; init; }
+    public int CoreClockCapMhz { get; init; } = 2700;
+    public const int CoreClockCapMinMhz = 500, CoreClockCapMaxMhz = 4000;
 
     /// <summary>
     /// The version of the window's disclaimer (warranty, liability) that was accepted, 0 for none. Until the current one
@@ -57,7 +68,8 @@ public sealed record AppSettings
     /// <summary>Linux: the window has asked once whether to turn on the systemd service (it asks only while it's installed but off).</summary>
     public bool ServicePromptShown { get; init; }
     /// <summary>The ranges accepted on load and in Settings: what an RTX 5080 reports (driver 621.01). The driver's own range applies on top.</summary>
-    public const int CoreOffsetMinMhz = -1000, CoreOffsetMaxMhz = 1000, MemoryOffsetMinMhz = -2000, MemoryOffsetMaxMhz = 6000;
+    /// A positive core offset only with the undervolt (it's capped there); no positive memory offset (an overclock).
+    public const int CoreOffsetMinMhz = -1000, CoreOffsetMaxMhz = 1000, MemoryOffsetMinMhz = -2000, MemoryOffsetMaxMhz = 0;
 
     /// <summary>
     /// The first thing wrong with these settings, in the Settings dialog's words, or null: the one check behind the dialog
@@ -76,8 +88,13 @@ public sealed record AppSettings
 
     /// <summary>Why the clock offsets are out of range, in the dialog's words, or null.</summary>
     public string? ClockOffsetProblem() =>
-        CoreClockOffsetMhz is < CoreOffsetMinMhz or > CoreOffsetMaxMhz ? $"Core clock offset must be {CoreOffsetMinMhz} to +{CoreOffsetMaxMhz} MHz."
-        : MemoryClockOffsetMhz is < MemoryOffsetMinMhz or > MemoryOffsetMaxMhz ? $"Memory clock offset must be {MemoryOffsetMinMhz} to +{MemoryOffsetMaxMhz} MHz."
+        CoreClockOffsetMhz < CoreOffsetMinMhz || CoreClockOffsetMhz > (UndervoltEnabled ? CoreOffsetMaxMhz : 0)
+            ? UndervoltEnabled ? $"Core clock offset must be {CoreOffsetMinMhz} to +{CoreOffsetMaxMhz} MHz."
+              : $"Core clock offset must be {CoreOffsetMinMhz} to 0 MHz: ReTweak doesn't overclock (a positive offset needs the undervolt on)."
+        : MemoryClockOffsetMhz is < MemoryOffsetMinMhz or > MemoryOffsetMaxMhz
+            ? $"Memory clock offset must be {MemoryOffsetMinMhz} to 0 MHz: ReTweak doesn't overclock."
+        : UndervoltEnabled && CoreClockCapMhz is < CoreClockCapMinMhz or > CoreClockCapMaxMhz
+            ? $"Undervolt clock cap must be {CoreClockCapMinMhz} to {CoreClockCapMaxMhz} MHz."
         : null;
 
     /// <summary>What <see cref="Load"/> had to replace with defaults, for the diagnostic log (it runs before logging starts).</summary>
@@ -130,12 +147,13 @@ public sealed record AppSettings
         var (coreOffset, memoryOffset) = (s.CoreClockOffsetMhz, s.MemoryClockOffsetMhz);
         if (s.ClockOffsetProblem() is { } offsetProblem)
         {
-            problems.Add($"clock offsets reset to 0: {offsetProblem}");
+            problems.Add($"clock offsets reset to 0 and undervolt off: {offsetProblem}");
             (coreOffset, memoryOffset) = (0, 0);
         }
+        bool undervolt = s.UndervoltEnabled && s.ClockOffsetProblem() is null;
         LoadProblems = problems;
         return s with { Fans = fans ?? new(), Alerts = alerts ?? new(), LogFolder = logFolder, PowerLimitPercent = powerLimit,
-                        CoreClockOffsetMhz = coreOffset, MemoryClockOffsetMhz = memoryOffset };
+                        CoreClockOffsetMhz = coreOffset, MemoryClockOffsetMhz = memoryOffset, UndervoltEnabled = undervolt };
     }
 
     /// <summary>

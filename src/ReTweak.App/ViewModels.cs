@@ -366,7 +366,9 @@ public sealed partial class MainViewModel : Observable, IDisposable
         CoreClock = s.CoreClockMhz is uint c ? $"{c} MHz" : "-";
         MemoryClock = s.MemoryClockMhz is uint m ? $"{m} MHz" : "-";
         // From the card, not the settings: also shows offsets another tool (or an earlier run) left set.
-        CoreOffset = OffsetText(false);
+        // NVML can't read the cap back: this is the setting (applied by this window as administrator, or by the Linux service).
+        CoreOffset = string.Join(" · ", new[] { OffsetText(false), _settings.UndervoltEnabled ? $"undervolt cap {_settings.CoreClockCapMhz} MHz" : "" }
+                                         .Where(t => t.Length > 0));
         MemoryOffset = OffsetText(true);
         ClockLimit = s.ClockLimitReasons is ulong r && ClockLimits.Describe(r) is { Length: > 0 } why ? $"held back by {why}" : "";
         Load = s.GpuUtilization is uint u ? $"{u} %" : "-";
