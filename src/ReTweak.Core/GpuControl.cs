@@ -22,6 +22,7 @@ public sealed class GpuControl : IDisposable
     /// <summary>The learned model against the real temperature, from the model minutes (shown on the dashboard).</summary>
     public ModelAccuracy ModelAccuracy { get; } = new();
     private int? _powerLimitApplied, _coreOffsetApplied, _memoryOffsetApplied;
+    private int? _capApplied; // the undervolt's core clock cap as asked for (MHz); 0 removed, null untouched since start
     /// <summary>A gap this long between ticks (one a second) means the PC slept: the wall clock runs on through sleep, the ticks don't.</summary>
     public static readonly TimeSpan SleepGap = TimeSpan.FromSeconds(30);
     private DateTime? _lastTickUtc;
@@ -71,8 +72,15 @@ public sealed class GpuControl : IDisposable
     {
         _settings = settings;
         ApplyPowerLimit(settings.PowerLimitPercent);
-        ApplyClockOffset(memory: false, settings.CoreClockOffsetMhz, ref _coreOffsetApplied);
-        ApplyClockOffset(memory: true, settings.MemoryClockOffsetMhz, ref _memoryOffsetApplied);
+        // No overclocking, not even for a moment: the cap goes on before a positive core offset and comes off after it,
+        // and a positive offset is only written under a cap that's really set (otherwise it'd raise the top clock).
+        if (settings.UndervoltEnabled) ApplyCoreClockCap(settings.CoreClockCapMhz);
+        int core = settings.CoreClockOffsetMhz > 0 && _capApplied is not > 0 ? 0 : settings.CoreClockOffsetMhz;
+        if (core != settings.CoreClockOffsetMhz && InControl)
+            Diag.Warn(DiagCategory.Settings, "positive core offset not set: the undervolt's clock cap isn't on", new { mhz = settings.CoreClockOffsetMhz });
+        ApplyClockOffset(memory: false, core, ref _coreOffsetApplied);
+        ApplyClockOffset(memory: true, Math.Min(0, settings.MemoryClockOffsetMhz), ref _memoryOffsetApplied);
+        if (!settings.UndervoltEnabled) ApplyCoreClockCap(0);
         if (Fan is not null) Fan.Options = settings.Fans;
     }
 
@@ -155,7 +163,7 @@ public sealed class GpuControl : IDisposable
     private void ReapplyAfterSleep(TimeSpan asleep)
     {
         Diag.Info(DiagCategory.Settings, "woke from sleep: writing the power limit and clock offsets again", new { asleepSeconds = (int)asleep.TotalSeconds, cut = _cuts.Active });
-        _coreOffsetApplied = _memoryOffsetApplied = null;
+        _coreOffsetApplied = _memoryOffsetApplied = _capApplied = null;
         if (!_cuts.Active) _powerLimitApplied = null;
         else if (InControl) _monitor.SetPowerLimitPercent(_gpu, 0, out _); // 0 % clamps to the driver's minimum
         Apply(_settings);
@@ -174,6 +182,38 @@ public sealed class GpuControl : IDisposable
     }
 
     /// <summary>Sets a clock offset when it changes, clamped to the driver's range. 0 at startup leaves the card alone, like the power limit.</summary>
+    /// <summary>
+    /// Sets the undervolt's core clock cap (the card's lowest clock up to <paramref name="mhz"/>, never above its own top
+    /// clock), or removes it with 0. Off at startup leaves the card alone, like the offsets. The cap stays on while a
+    /// positive core offset is still set: without it, the offset would overclock.
+    /// </summary>
+    private void ApplyCoreClockCap(int mhz)
+    {
+        if (mhz == (_capApplied ?? 0) || !InControl) return;
+        if (mhz == 0)
+        {
+            if (_coreOffsetApplied > 0)
+            {
+                Diag.Warn(DiagCategory.Settings, "undervolt cap kept: a positive core offset is still set", new { offset = _coreOffsetApplied });
+                return;
+            }
+            string? why = _monitor.SetCoreClockCap(_gpu, 0, null);
+            if (why is null) _capApplied = 0;
+            Diag.Write(why is null ? DiagLevel.Info : DiagLevel.Warn, DiagCategory.Settings, why is null ? "undervolt cap removed" : "undervolt cap not removed", new { error = why });
+            return;
+        }
+        if (_monitor.CoreClockRange(_gpu) is not var (min, max))
+        {
+            Diag.Warn(DiagCategory.Settings, "undervolt cap not set", new { mhz, error = "the card doesn't report its clock range" });
+            return;
+        }
+        int cap = Math.Clamp(mhz, min, max);
+        string? error = _monitor.SetCoreClockCap(_gpu, min, cap);
+        if (error is null) _capApplied = mhz;
+        Diag.Write(error is null ? DiagLevel.Info : DiagLevel.Warn, DiagCategory.Settings,
+                   error is null ? "undervolt cap set" : "undervolt cap not set", new { mhz, cap, range = $"{min}-{max}", error });
+    }
+
     private void ApplyClockOffset(bool memory, int mhz, ref int? applied)
     {
         if (mhz == (applied ?? 0) || !InControl) return;

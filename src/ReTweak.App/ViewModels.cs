@@ -369,7 +369,9 @@ public sealed partial class MainViewModel : Observable, IDisposable
         // The effective rate, as GPU Tweak III shows it: twice NVML's figure (15001 -> 30002 MHz, GDDR7's 30 Gbps on an RTX 5080).
         MemoryClock = s.MemoryClockMhz is uint m ? $"{m * 2} MHz" : "-";
         // From the card, not the settings: also shows offsets another tool (or an earlier run) left set.
-        CoreOffset = OffsetText(false);
+        // NVML can't read the cap back: this is the setting (applied by this window as administrator, or by the Linux service).
+        CoreOffset = string.Join(" · ", new[] { OffsetText(false), _settings.UndervoltEnabled ? $"undervolt cap {_settings.CoreClockCapMhz} MHz" : "" }
+                                         .Where(t => t.Length > 0));
         MemoryOffset = OffsetText(true);
         ClockLimit = s.ClockLimitReasons is ulong r && ClockLimits.Describe(r) is { Length: > 0 } why ? $"held back by {why}" : "";
         Load = s.GpuUtilization is uint u ? $"{u} %" : "-";
@@ -423,7 +425,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         }
         // Linux, as you: the service (root) controls the fans, so show what it's doing instead of this window's "needs root".
         var svc = OperatingSystem.IsLinux() && !Elevation.IsAdmin ? ServiceLink.ReadStatus(DateTime.UtcNow) : null;
-        if (OperatingSystem.IsLinux()) ShowServiceAlerts(svc?.Alerts ?? []); // a stopped service's alerts go too
+        if (OperatingSystem.IsLinux()) ShowServiceAlerts([.. ServiceLink.OnlyFromService(svc?.Alerts ?? [])]); // a stopped service's alerts go too
         if (svc is not null)
         {
             FanStatus = $"The ReTweak service controls the fans: {svc.Text}" + (svc.PowerCut ? " Power is cut." : "")

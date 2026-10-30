@@ -214,9 +214,14 @@ internal sealed class SettingsWindow : Window
         ToolTip.SetTip(connectorCut, "A pin over its current, current imbalance, pin voltages diverging or a pin's voltage too low: the power limit " +
                                      "drops to the driver's minimum until the pins have been normal for 60 s, then your limit comes back. " +
                                      "Like MSI's GPU Safeguard+, from the card's own pin readings (ASUS Power Detector+).");
-        var coreOffset = Num($"Core clock offset (MHz, {AppSettings.CoreOffsetMinMhz} to +{AppSettings.CoreOffsetMaxMhz})", current.CoreClockOffsetMhz, 15);
-        var memoryOffset = Num($"Memory clock offset (MHz, {AppSettings.MemoryOffsetMinMhz} to +{AppSettings.MemoryOffsetMaxMhz})", current.MemoryClockOffsetMhz, 50);
+        var coreOffset = Num($"Core clock offset (MHz, {AppSettings.CoreOffsetMinMhz} to 0; up to +{AppSettings.CoreOffsetMaxMhz} with the undervolt)", current.CoreClockOffsetMhz, 15);
+        var memoryOffset = Num($"Memory clock offset (MHz, {AppSettings.MemoryOffsetMinMhz} to 0)", current.MemoryClockOffsetMhz, 50);
         coreOffset.IsEnabled = memoryOffset.IsEnabled = clockOffsetInfo is not null;
+        // Off until you turn it on yourself; the cap's value does nothing until then.
+        var undervolt = new ToggleSwitch { Content = "Undervolt: cap the core clock (experimental)", IsChecked = current.UndervoltEnabled, IsEnabled = clockOffsetInfo is not null };
+        var clockCap = Num($"Core clock cap (MHz, {AppSettings.CoreClockCapMinMhz} to {AppSettings.CoreClockCapMaxMhz}; never above the card's own top clock)", current.CoreClockCapMhz, 15);
+        clockCap.IsEnabled = current.UndervoltEnabled && undervolt.IsEnabled;
+        undervolt.IsCheckedChanged += (_, _) => clockCap.IsEnabled = On(undervolt);
         var smartIdleBelow = Num("Auto: 0 RPM below (°C hotspot; fans return 5 °C above)", f.SmartIdleStopBelowC, 1);
         var ceiling = Num("Auto: keep the hotspot under (°C, 0 = no ceiling)", f.CeilingC, 1);
         var adapt = new ToggleSwitch { Content = "Auto: adapt to what you're doing (idle, video, gaming, rendering)", IsChecked = f.AdaptToActivity };
@@ -373,8 +378,14 @@ internal sealed class SettingsWindow : Window
             Section("Power"), powerLimit, Caption(powerLimitInfo ?? "This card doesn't report its power limits."), connectorCut,
             Section("Clocks"), Pairs((coreOffset, memoryOffset)),
             Caption((clockOffsetInfo ?? "This card's driver can't set clock offsets.") + " Shifts the clocks at full performance; " +
-                    "voltages stay the driver's. The memory clock ReTweak shows is the effective rate, like GPU Tweak III's, and moves by the memory offset (+200 → +200 MHz). They stay set after " +
-                    "ReTweak exits: set 0 here to remove them. Too high can crash games or the driver: raise in small steps."),
+                    "voltages stay the driver's. The memory clock ReTweak shows is the effective rate, like GPU Tweak III's, and moves by the memory offset (-200 → 200 MHz lower). They stay set after " +
+                    "ReTweak exits: set 0 here to remove them. ReTweak doesn't overclock: offsets are 0 or below, except the core offset with the undervolt on."),
+            undervolt, clockCap,
+            Caption("The undervolt caps the core clock and lets the core offset go positive: the offset lifts the voltage-frequency curve, " +
+                    "so the card reaches the cap at a lower voltage, and the cap stops it going faster. Less voltage means less heat and power " +
+                    "at about the same clock. ReTweak never sets a voltage; the driver picks it. Start with a cap a little under your card's usual " +
+                    "game clock and the offset at 0, then raise the offset in small steps: too much crashes games or the driver. The cap stays set " +
+                    "after ReTweak exits, until you turn the undervolt off or restart the PC."),
             Section("Fan control"), fanNote, Pairs((fanMode, fanSource)), fanFixed,
             Section("Auto"), ceiling, adapt, foreground,
         ]);
@@ -490,6 +501,8 @@ internal sealed class SettingsWindow : Window
                 ConnectorPowerCut = On(connectorCut),
                 CoreClockOffsetMhz = double.IsNaN(V(coreOffset)) ? 0 : (int)Math.Round(V(coreOffset)),
                 MemoryClockOffsetMhz = double.IsNaN(V(memoryOffset)) ? 0 : (int)Math.Round(V(memoryOffset)),
+                UndervoltEnabled = On(undervolt),
+                CoreClockCapMhz = double.IsNaN(V(clockCap)) ? current.CoreClockCapMhz : (int)Math.Round(V(clockCap)),
                 DiagnosticsLevel = Diagnostics.ForcedByArg ? current.DiagnosticsLevel
                     : diagLevel.SelectedIndex switch { 1 => DiagLevel.Info, 2 => DiagLevel.Debug, 3 => DiagLevel.Trace, _ => DiagLevel.Off },
             };
