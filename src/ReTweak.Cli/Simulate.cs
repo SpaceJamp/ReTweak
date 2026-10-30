@@ -810,7 +810,10 @@ static class Simulate
             var pin = new Alert("pin3", AlertSeverity.Critical, "Pin 3 over current", "10.2 A", now);
             ServiceLink.WriteStatus(new(now, "test", FanMode.Smart, "Auto holds 65 °C", AlertSeverity.None, 100, false, null, [pin]), status);
             var read = ServiceLink.ReadStatus(now.AddSeconds(2), status);
-            bool fresh = read?.Text == "Auto holds 65 °C" && read.Alerts is [{ Key: "pin3", Severity: AlertSeverity.Critical }];
+            bool fresh = read?.Text == "Auto holds 65 °C" && read.Alerts is [{ Key: "pin3", Severity: AlertSeverity.Critical }]
+                         // the temperatures the window raises itself aren't taken from the service (they showed twice)
+                         && ServiceLink.OnlyFromService([pin, new Alert("temp:core", AlertSeverity.Warning, "GPU core temperature high", "", now)])
+                                       .Select(a => a.Key).SequenceEqual(["pin3"]);
             bool staleDropped = ServiceLink.ReadStatus(now + ServiceLink.Fresh, status) is null;
             string settings = Path.Combine(linkDir, "settings.json");
             File.WriteAllText(owner, settings + "\n");
