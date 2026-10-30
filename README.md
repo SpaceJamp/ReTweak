@@ -65,8 +65,12 @@ Close GPU Tweak III and other fan tools first. ReTweak warns when another progra
 cd linux/arch && makepkg -si
 ```
 
+The first time you open the window it offers to turn on the service (the control loop as root, from boot), with your
+desktop's password prompt. The service starts with a copy of the window's settings (root's own, if any, kept as
+`settings.json~`); after that it keeps its own, changed with `sudo retweak-cli --set`. Or turn it on yourself:
+
 ```bash
-sudo systemctl enable --now retweak   # the control loop at boot
+sudo systemctl enable --now retweak
 ```
 
 Run it again after `git pull` to update (the version follows the commit count, like the app's). The hotspot module is

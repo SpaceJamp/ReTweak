@@ -47,6 +47,9 @@ public sealed record AppSettings
     /// </summary>
     public int CoreClockOffsetMhz { get; init; }
     public int MemoryClockOffsetMhz { get; init; }
+
+    /// <summary>Linux: the window has asked once whether to turn on the systemd service (it asks only while it's installed but off).</summary>
+    public bool ServicePromptShown { get; init; }
     /// <summary>The ranges accepted on load and in Settings: what an RTX 5080 reports (driver 621.01). The driver's own range applies on top.</summary>
     public const int CoreOffsetMinMhz = -1000, CoreOffsetMaxMhz = 1000, MemoryOffsetMinMhz = -2000, MemoryOffsetMaxMhz = 6000;
 

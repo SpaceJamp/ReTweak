@@ -1,0 +1,52 @@
+using System.Diagnostics;
+
+namespace ReTweak.App;
+
+/// <summary>
+/// The systemd service (linux/retweak.service) that runs the control loop as root from boot. The window runs as you and
+/// only monitors, so on Linux it offers once to turn the service on (<see cref="Core.AppSettings.ServicePromptShown"/>).
+/// </summary>
+public static class LinuxService
+{
+    private const string Unit = "retweak.service";
+    /// <summary>Where the service reads its settings: it runs as root, with HOME=/root (linux/retweak.service).</summary>
+    public const string ServiceSettings = "/root/.local/share/ReTweak/settings.json";
+
+    /// <summary>Installed but not enabled: the Arch package installs it, the AppImage doesn't ("not-found" or an error then).</summary>
+    public static bool InstalledButOff() => Run("systemctl", "is-enabled", Unit).Output == "disabled";
+
+    /// <summary>
+    /// Copies your settings to the service (root's old ones kept as settings.json~), then enables and starts it, through
+    /// polkit's password prompt unless already root (whose settings the service reads already). Null when it worked, else why not.
+    /// </summary>
+    public static string? Enable(string settingsFile)
+    {
+        // One root command, so one password prompt. Full paths: pkexec runs this as root. The file goes in as "$1", never
+        // into the script text.
+        string[] command = Elevation.IsAdmin || !File.Exists(settingsFile)
+            ? ["/usr/bin/systemctl", "enable", "--now", Unit]
+            : ["/usr/bin/sh", "-c", $"/usr/bin/install -D -b -m 600 \"$1\" {ServiceSettings} && exec /usr/bin/systemctl enable --now {Unit}", "sh", settingsFile];
+        var (code, _, error) = Elevation.IsAdmin ? Run(command[0], command[1..]) : Run("pkexec", command);
+        return code switch
+        {
+            0 => null,
+            126 when !Elevation.IsAdmin => "The password prompt was cancelled.",
+            _ => error.Length > 0 ? error : $"systemctl ended with code {code}.",
+        };
+    }
+
+    private static (int Code, string Output, string Error) Run(string file, params string[] args)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo(file) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+            foreach (var a in args) psi.ArgumentList.Add(a);
+            using var p = Process.Start(psi)!;
+            var error = p.StandardError.ReadToEndAsync(); // both at once: one full pipe would stall the other
+            string output = p.StandardOutput.ReadToEnd();
+            p.WaitForExit();
+            return (p.ExitCode, output.Trim(), error.Result.Trim());
+        }
+        catch (Exception ex) { return (-1, "", $"Couldn't run {file}: {ex.Message}"); }
+    }
+}
