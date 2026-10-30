@@ -22,6 +22,9 @@ public sealed class GpuControl : IDisposable
     /// <summary>The learned model against the real temperature, from the model minutes (shown on the dashboard).</summary>
     public ModelAccuracy ModelAccuracy { get; } = new();
     private int? _powerLimitApplied, _coreOffsetApplied, _memoryOffsetApplied;
+    /// <summary>A gap this long between ticks (one a second) means the PC slept: the wall clock runs on through sleep, the ticks don't.</summary>
+    public static readonly TimeSpan SleepGap = TimeSpan.FromSeconds(30);
+    private DateTime? _lastTickUtc;
     private AppSettings _settings = new();
     private bool _disposed;
     private readonly Mutex? _claim;
@@ -77,6 +80,9 @@ public sealed class GpuControl : IDisposable
     public FanStatus? Tick(GpuSnapshot s)
     {
         if (Fan is null) return null;
+        var nowUtc = DateTime.UtcNow;
+        if (_lastTickUtc is DateTime lastUtc && nowUtc - lastUtc > SleepGap) ReapplyAfterSleep(nowUtc - lastUtc);
+        _lastTickUtc = nowUtc;
         if (CanWrite && !InControl)
             return new(Fan.Options.Mode, null, "Another ReTweak is controlling the fans and power; this one only reads.", AlertSeverity.Warning);
         var fg = Fan.Options.UseForegroundApp ? Foreground.Read() : ForegroundApp.None;
@@ -140,6 +146,19 @@ public sealed class GpuControl : IDisposable
             }
         }
         return st;
+    }
+
+    /// <summary>
+    /// After sleep the driver may have put the power limit and clock offsets back to its defaults, and they're only
+    /// written when they change, so write them again (harmless if it kept them). A power cut must hold: back to the minimum.
+    /// </summary>
+    private void ReapplyAfterSleep(TimeSpan asleep)
+    {
+        Diag.Info(DiagCategory.Settings, "woke from sleep: writing the power limit and clock offsets again", new { asleepSeconds = (int)asleep.TotalSeconds, cut = _cuts.Active });
+        _coreOffsetApplied = _memoryOffsetApplied = null;
+        if (!_cuts.Active) _powerLimitApplied = null;
+        else if (InControl) _monitor.SetPowerLimitPercent(_gpu, 0, out _); // 0 % clamps to the driver's minimum
+        Apply(_settings);
     }
 
     /// <summary>Sets the power limit when it changes. 100 % at startup leaves the card alone (another tool may own it).</summary>

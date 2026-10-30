@@ -48,7 +48,8 @@ powershell -ExecutionPolicy Bypass -File tools/install.ps1
 
 This builds a self-contained Release (ReTweak carries its own .NET runtime) and, after one UAC prompt, installs it to
 `C:\Program Files\ReTweak` and adds it to the Start menu for all users. Opening it while ReTweak runs in the tray brings
-its window up. Run it again to update. Settings and learned data stay in `%LocalAppData%\ReTweak`.
+its window up; right-clicking the tray icon switches the fan mode and turns the connector power cut on or off. Run it
+again to update. Settings and learned data stay in `%LocalAppData%\ReTweak`.
 
 `-Uninstall` closes ReTweak (the fans go back to the driver) and removes the Program Files folder, the Start menu entry,
 the Start with Windows task and the notification registration older builds made. Your settings, learned data and
@@ -159,6 +160,8 @@ With PawnIO (Windows) or the kernel module (Linux), Auto also sees the hotspot a
 Monitoring is read-only. ReTweak writes fan speeds (always in Auto, Fixed and Curve; in Driver only when the safety net
 steps in), the power limit and the clock offsets you set. All of these need administrator rights (root on Linux); on Windows the dashboard
 offers *Restart as administrator*, and Start with Windows starts it elevated.
+After sleep (a gap of more than 30 s between its once-a-second checks) ReTweak writes the power limit and clock offsets
+again, in case the driver put its defaults back; during a power cut it writes the cut again instead.
 
 - Switching to Driver, exiting, losing the temperature reading for 3 s or a failed write hands the fans back to the
   driver's own curve.
