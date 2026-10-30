@@ -13,7 +13,7 @@ public sealed class GpuMonitor : IDisposable
 {
     private sealed record Device(GpuInfo Info, nint Nvml, uint FanCount, AsusPowerDetector? Detector, NvidiaThermal? Thermal,
                                  HotspotSampler? Hotspot, HotspotAvailability HotspotState, string HotspotNote,
-                                 PowerLimits? Limits, string ConnectorNote);
+                                 PowerLimits? Limits, string ConnectorNote, (int Base, int Boost)? RatedClocks);
 
     private readonly List<Device> _devices = [];
     private bool _disposed;
@@ -70,9 +70,11 @@ public sealed class GpuMonitor : IDisposable
             var hotspotState = HotspotAvailability.NotApplicable;
             uint? arch = Nvml.DeviceGetArchitecture(handle, out uint a) == Nvml.Success ? a : null;
             string connectorNote = info.IsAsus ? "ASUS connector chip not found" : "not an ASUS card";
+            (int Base, int Boost)? rated = null; // NVAPI only (Windows): NVML says "not supported" on GeForce cards
             if (nvapi is not null && nvapiByBus.TryGetValue(pci.Bus, out var nvHandle))
             {
                 if (info.IsAsus) detector = AsusPowerDetector.TryCreate(nvapi, nvHandle);
+                rated = nvapi.RatedCoreClocks(nvHandle);
                 uint? nvmlCore = Nvml.DeviceGetTemperature(handle, 0, out uint c) == Nvml.Success ? c : null;
                 if (arch is uint ar) thermal = NvidiaThermal.TryCreate(nvapi, nvHandle, ar, nvmlCore);
             }
@@ -98,7 +100,7 @@ public sealed class GpuMonitor : IDisposable
             PowerLimits? limits = Nvml.DeviceGetPowerManagementLimitConstraints(handle, out uint minMw, out uint maxMw) == Nvml.Success
                                   && Nvml.DeviceGetPowerManagementDefaultLimit(handle, out uint defMw) == Nvml.Success && defMw > 0
                 ? new PowerLimits(minMw / 1000.0, maxMw / 1000.0, defMw / 1000.0) : null;
-            _devices.Add(new Device(info, handle, fans, detector, thermal, hotspot, hotspotState, hotspotNote, limits, connectorNote));
+            _devices.Add(new Device(info, handle, fans, detector, thermal, hotspot, hotspotState, hotspotNote, limits, connectorNote, rated));
         }
     }
 
@@ -286,6 +288,8 @@ public sealed class GpuMonitor : IDisposable
 
     /// <summary>The power limits the driver allows, or null if the card doesn't report them.</summary>
     public PowerLimits? PowerLimits(int gpuIndex) => _devices[gpuIndex].Limits;
+    /// <summary>The rated base and boost core clocks (MHz), or null where the driver won't say (Linux, older drivers).</summary>
+    public (int Base, int Boost)? RatedCoreClocks(int gpuIndex) => _devices[gpuIndex].RatedClocks;
 
     /// <summary>
     /// Sets the power limit to <paramref name="percent"/> of the card's default (clamped to what the driver

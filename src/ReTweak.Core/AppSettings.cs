@@ -42,7 +42,8 @@ public sealed record AppSettings
     /// <summary>
     /// Core and memory clock offsets at full performance (MHz; 0 = leave the card alone). They shift the clocks'
     /// voltage-frequency curves, so the same voltage runs a higher (or lower) clock; ReTweak never sets voltages. The
-    /// memory clock ReTweak shows rises by half the memory offset (+200 took an RTX 5080 from 15001 to 15101 MHz at P0).
+    /// memory clock ReTweak shows is the effective rate (twice NVML's), so it moves by the memory offset: +200 took an RTX 5080
+    /// from 30002 to 30202 MHz at P0 (NVML: 15001 to 15101).
     /// Applied as administrator, clamped to the driver's range, each time ReTweak starts. They stay set after it exits.
     /// ReTweak doesn't overclock: both are 0 or below, except a positive core offset while the undervolt caps the clock.
     /// </summary>

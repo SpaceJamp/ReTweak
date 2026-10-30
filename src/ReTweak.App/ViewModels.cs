@@ -124,6 +124,8 @@ public sealed partial class MainViewModel : Observable, IDisposable
     private string _coreOffset = "", _memoryOffset = "";
     /// <summary>"offset +150 MHz" under the clock while the card has one set, else empty (hidden).</summary>
     public string CoreOffset { get => _coreOffset; private set => Set(ref _coreOffset, value); }
+    /// <summary>"boost 2760 · base 2295 MHz": the card's rated clocks, as GPU Tweak III shows them; empty where unknown (Linux).</summary>
+    public string RatedClocks => _monitor.RatedCoreClocks(_gpu) is var (b, boost) ? $"boost {boost} · base {b} MHz" : "";
     public string MemoryOffset { get => _memoryOffset; private set => Set(ref _memoryOffset, value); }
     private string _clockLimit = "";
     /// <summary>"held back by power limit": why the core clock is below its maximum now, or empty.</summary>
@@ -364,7 +366,8 @@ public sealed partial class MainViewModel : Observable, IDisposable
                 BoardTemps[i].Value = board[i].Celsius is double bc ? $"{bc:F1} °C" : "-";
         }
         CoreClock = s.CoreClockMhz is uint c ? $"{c} MHz" : "-";
-        MemoryClock = s.MemoryClockMhz is uint m ? $"{m} MHz" : "-";
+        // The effective rate, as GPU Tweak III shows it: twice NVML's figure (15001 -> 30002 MHz, GDDR7's 30 Gbps on an RTX 5080).
+        MemoryClock = s.MemoryClockMhz is uint m ? $"{m * 2} MHz" : "-";
         // From the card, not the settings: also shows offsets another tool (or an earlier run) left set.
         // NVML can't read the cap back: this is the setting (applied by this window as administrator, or by the Linux service).
         CoreOffset = string.Join(" · ", new[] { OffsetText(false), _settings.UndervoltEnabled ? $"undervolt cap {_settings.CoreClockCapMhz} MHz" : "" }

@@ -378,7 +378,7 @@ internal sealed class SettingsWindow : Window
             Section("Power"), powerLimit, Caption(powerLimitInfo ?? "This card doesn't report its power limits."), connectorCut,
             Section("Clocks"), Pairs((coreOffset, memoryOffset)),
             Caption((clockOffsetInfo ?? "This card's driver can't set clock offsets.") + " Shifts the clocks at full performance; " +
-                    "voltages stay the driver's. The memory clock ReTweak shows rises by half the memory offset (+200 → +100 MHz). They stay set after " +
+                    "voltages stay the driver's. The memory clock ReTweak shows is the effective rate, like GPU Tweak III's, and moves by the memory offset (-200 → 200 MHz lower). They stay set after " +
                     "ReTweak exits: set 0 here to remove them. ReTweak doesn't overclock: offsets are 0 or below, except the core offset with the undervolt on."),
             undervolt, clockCap,
             Caption("The undervolt caps the core clock and lets the core offset go positive: the offset lifts the voltage-frequency curve, " +
