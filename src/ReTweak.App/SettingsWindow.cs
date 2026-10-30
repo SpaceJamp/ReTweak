@@ -376,7 +376,9 @@ internal sealed class SettingsWindow : Window
         items.AddRange([
             Section("Alert thresholds"), grid, reset,
             Section("Power"), powerLimit, Caption(powerLimitInfo ?? "This card doesn't report its power limits."), connectorCut,
-            Section("Clocks"), Pairs((coreOffset, memoryOffset)),
+            // Folded like Curve: out of the way unless something here is set, so a value in it is never hidden.
+            Fold("Clocks", current.CoreClockOffsetMhz != 0 || current.MemoryClockOffsetMhz != 0 || current.UndervoltEnabled,
+                Pairs((coreOffset, memoryOffset)),
             Caption((clockOffsetInfo ?? "This card's driver can't set clock offsets.") + " Shifts the clocks at full performance; " +
                     "voltages stay the driver's. The memory clock ReTweak shows is the effective rate, like GPU Tweak III's, and moves by the memory offset (-200 → 200 MHz lower). They stay set after " +
                     "ReTweak exits: set 0 here to remove them. ReTweak doesn't overclock: offsets are 0 or below, except the core offset with the undervolt on."),
@@ -385,7 +387,7 @@ internal sealed class SettingsWindow : Window
                     "so the card reaches the cap at a lower voltage, and the cap stops it going faster. Less voltage means less heat and power " +
                     "at about the same clock. ReTweak never sets a voltage; the driver picks it. Start with a cap a little under your card's usual " +
                     "game clock and the offset at 0, then raise the offset in small steps: too much crashes games or the driver. The cap stays set " +
-                    "after ReTweak exits, until you turn the undervolt off or restart the PC."),
+                    "after ReTweak exits, until you turn the undervolt off or restart the PC.")),
             Section("Fan control"), fanNote, Pairs((fanMode, fanSource)), fanFixed,
             Section("Auto"), ceiling, adapt, foreground,
         ]);
