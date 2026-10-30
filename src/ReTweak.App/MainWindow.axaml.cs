@@ -63,7 +63,7 @@ public sealed partial class MainWindow : Window
             UpdateTray();
             _tray.OpenRequested += ShowFromTray;
             _tray.ExitRequested += ExitApp;
-            _tray.Items = TrayItems;
+            _tray.MenuRequested += ShowTrayMenu;
             Closing += OnClosing;
         }
         if (OperatingSystem.IsLinux()) Opened += async (_, _) => await OfferService();
@@ -114,20 +114,15 @@ public sealed partial class MainWindow : Window
                 : $"{error}\n\n{later}.");
     }
 
-    /// <summary>The tray menu's quick settings: the fan mode (the dashboard's buttons) and, with the pin sensor, the connector power cut.</summary>
-    private IReadOnlyList<TrayIcon.Item?> TrayItems()
+    private TrayMenu? _trayMenu;
+
+    /// <summary>The tray icon's right-click menu, in the app's style (one at a time).</summary>
+    private void ShowTrayMenu(int x, int y)
     {
-        var vm = ViewModel;
-        bool canSet = vm.HasFanControl && vm.FanControlsEnabled;
-        string[] names = ["Fans: Auto", "Fans: Driver", "Fans: Fixed", "Fans: Curve"]; // in FanModeOrder's order, as on the dashboard
-        List<TrayIcon.Item?> items = [.. names.Select((name, i) => new TrayIcon.Item(name, vm.FanModeIndex == i, canSet, () => vm.FanModeIndex = i))];
-        if (vm.HasConnector)
-        {
-            bool cut = vm.Settings.ConnectorPowerCut;
-            items.Add(null);
-            items.Add(new TrayIcon.Item("Cut power on connector trouble", cut, vm.FanControlsEnabled, () => vm.SetConnectorPowerCut(!cut)));
-        }
-        return items;
+        _trayMenu?.Close();
+        _trayMenu = new TrayMenu(ViewModel, ShowFromTray, ExitApp);
+        _trayMenu.Closed += (_, _) => _trayMenu = null;
+        _trayMenu.ShowAt(x, y);
     }
 
     public void ShowFromTray()
