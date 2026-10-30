@@ -63,6 +63,7 @@ public sealed partial class MainWindow : Window
             UpdateTray();
             _tray.OpenRequested += ShowFromTray;
             _tray.ExitRequested += ExitApp;
+            _tray.Items = TrayItems;
             Closing += OnClosing;
         }
         if (OperatingSystem.IsLinux()) Opened += async (_, _) => await OfferService();
@@ -111,6 +112,22 @@ public sealed partial class MainWindow : Window
                 ? "The ReTweak service is running with your settings and starts at boot. It keeps its own copy, so later changes " +
                   "here don't reach it: sudo retweak-cli --settings shows its settings, --set changes one, then restart the service."
                 : $"{error}\n\n{later}.");
+    }
+
+    /// <summary>The tray menu's quick settings: the fan mode (the dashboard's buttons) and, with the pin sensor, the connector power cut.</summary>
+    private IReadOnlyList<TrayIcon.Item?> TrayItems()
+    {
+        var vm = ViewModel;
+        bool canSet = vm.HasFanControl && vm.FanControlsEnabled;
+        string[] names = ["Fans: Auto", "Fans: Driver", "Fans: Fixed", "Fans: Curve"]; // in FanModeOrder's order, as on the dashboard
+        List<TrayIcon.Item?> items = [.. names.Select((name, i) => new TrayIcon.Item(name, vm.FanModeIndex == i, canSet, () => vm.FanModeIndex = i))];
+        if (vm.HasConnector)
+        {
+            bool cut = vm.Settings.ConnectorPowerCut;
+            items.Add(null);
+            items.Add(new TrayIcon.Item("Cut power on connector trouble", cut, vm.FanControlsEnabled, () => vm.SetConnectorPowerCut(!cut)));
+        }
+        return items;
     }
 
     public void ShowFromTray()

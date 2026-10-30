@@ -22,10 +22,10 @@ internal sealed partial class TrayIcon : IDisposable
     private const uint NimAdd = 0, NimModify = 1, NimDelete = 2;
     private const uint NifMessage = 0x1, NifIcon = 0x2, NifTip = 0x4, NifInfo = 0x10;
     private const uint NiifInfo = 0x1, NiifWarning = 0x2, NiifError = 0x3;
-    private const uint MfString = 0x0, MfSeparator = 0x800;
+    private const uint MfString = 0x0, MfGrayed = 0x1, MfChecked = 0x8, MfSeparator = 0x800;
     private const uint TpmRightButton = 0x2, TpmReturnCmd = 0x100;
     private const int IdiApplication = 32512, IdiError = 32513, IdiWarning = 32515;
-    private const int CmdOpen = 1, CmdExit = 2;
+    private const int CmdOpen = 1, CmdExit = 2, CmdFirstItem = 100;
 
     private static readonly uint WmTaskbarCreated = RegisterWindowMessage("TaskbarCreated");
 
@@ -40,6 +40,11 @@ internal sealed partial class TrayIcon : IDisposable
 
     public event Action? OpenRequested;
     public event Action? ExitRequested;
+
+    /// <summary>A menu item between Open and Exit; null in the list is a separator.</summary>
+    public sealed record Item(string Text, bool Checked, bool Enabled, Action Run);
+    /// <summary>Asked each time the menu opens, so the ticks show the state at that moment.</summary>
+    public Func<IReadOnlyList<Item?>>? Items { get; set; }
 
     public TrayIcon()
     {
@@ -151,6 +156,13 @@ internal sealed partial class TrayIcon : IDisposable
         var menu = CreatePopupMenu();
         AppendMenu(menu, MfString, CmdOpen, "Open ReTweak");
         AppendMenu(menu, MfSeparator, 0, null);
+        var items = Items?.Invoke() ?? [];
+        for (int i = 0; i < items.Count; i++)
+        {
+            if (items[i] is not { } item) AppendMenu(menu, MfSeparator, 0, null);
+            else AppendMenu(menu, MfString | (item.Checked ? MfChecked : 0) | (item.Enabled ? 0 : MfGrayed), CmdFirstItem + i, item.Text);
+        }
+        if (items.Count > 0) AppendMenu(menu, MfSeparator, 0, null);
         AppendMenu(menu, MfString, CmdExit, "Exit (stop monitoring)");
         GetCursorPos(out var pt);
         SetForegroundWindow(_hwnd); // required so the menu closes when clicking elsewhere
@@ -159,6 +171,7 @@ internal sealed partial class TrayIcon : IDisposable
         DestroyMenu(menu);
         if (cmd == CmdOpen) OpenRequested?.Invoke();
         else if (cmd == CmdExit) ExitRequested?.Invoke();
+        else if (cmd - CmdFirstItem is int i && i >= 0 && i < items.Count) items[i]?.Run();
     }
 
     /// <summary>Asks an already-running instance to show its window. Returns false if none was found.</summary>

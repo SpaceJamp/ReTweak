@@ -164,6 +164,14 @@ public sealed partial class MainViewModel : Observable, IDisposable
     /// <summary>Order of the mode buttons and Settings list: Auto (smart) first, then Driver, Fixed, Curve.</summary>
     public static readonly FanMode[] FanModeOrder = [FanMode.Smart, FanMode.Driver, FanMode.Fixed, FanMode.Curve];
 
+    /// <summary>The connector power cut on or off (the tray menu), saved like the other quick settings.</summary>
+    public void SetConnectorPowerCut(bool on)
+    {
+        var updated = _settings with { ConnectorPowerCut = on };
+        try { updated.Save(); } catch (Exception) { /* still apply it for this session */ }
+        Apply(updated);
+    }
+
     /// <summary>Selected index of the dashboard's mode buttons (see <see cref="FanModeOrder"/>); setting it saves the mode.</summary>
     public int FanModeIndex
     {
