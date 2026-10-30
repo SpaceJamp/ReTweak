@@ -19,6 +19,8 @@ public sealed class GpuControl : IDisposable
     private ulong _sessionEnergyLast;
     private long _sessionStartedAt;
     private readonly FanMinute _minute = new();
+    /// <summary>The learned model against the real temperature, from the model minutes (shown on the dashboard).</summary>
+    public ModelAccuracy ModelAccuracy { get; } = new();
     private int? _powerLimitApplied, _coreOffsetApplied, _memoryOffsetApplied;
     private AppSettings _settings = new();
     private bool _disposed;
@@ -115,17 +117,21 @@ public sealed class GpuControl : IDisposable
                 {
                     double load = w / limitW;
                     double? steeringC = o.SmartInput == SmartInput.Average ? summary.AverageAvgC : summary.HotspotAvgC ?? summary.CoreAvgC;
+                    double? steeringMaxC = o.SmartInput == SmartInput.Average ? summary.AverageMaxC : summary.HotspotMaxC ?? summary.CoreMaxC;
                     // The fan over the whole minute, 0 RPM seconds (driver ticks) counted as 0 %: FanAvg covers only the seconds
                     // ReTweak wrote, and a minute mostly at 0 RPM read 61 % against a temperature set by stopped fans (log, 2026-10-29).
                     double? fanMinute = summary.Ticks == 0 ? null
                         : summary.FanAvg is double fa ? Math.Round(fa * (summary.Ticks - summary.DriverTicks) / summary.Ticks, 1)
                         : summary.DriverTicks == summary.Ticks ? 0 : null;
+                    double? steadyC = fanMinute is double fm && Fan.Thermal.SteadyC(load, fm) is double ss ? Math.Round(ss, 1) : null;
+                    ModelAccuracy.Add(steadyC, steeringC, steeringMaxC);
                     Diag.Info(DiagCategory.Fan, "model minute", new
                     {
                         on = o.SmartLearnedModel, trusted = Fan.Thermal.Trusted, samples = Fan.Thermal.Samples, roomC = Math.Round(Fan.Thermal.RoomC, 1),
                         targetC = Fan.SmartTargetC, steeringAvgC = steeringC, fanAvg = fanMinute, stoppedSeconds = summary.DriverTicks,
                         fanForTarget = Fan.SmartTargetC is double t && Fan.Thermal.FanFor(load, t) is double f ? Math.Round(f, 1) : (double?)null,
-                        steadyAtFanAvgC = fanMinute is double fm && Fan.Thermal.SteadyC(load, fm) is double ss ? Math.Round(ss, 1) : (double?)null,
+                        steadyAtFanAvgC = steadyC,
+                        offByC = ModelAccuracy.MeanAbsC is double e ? Math.Round(e, 1) : (double?)null, steadyMinutes = ModelAccuracy.Count,
                     });
                 }
                 if (summary.PcieReplaysAdded > 0)
