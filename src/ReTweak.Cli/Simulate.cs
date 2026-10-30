@@ -807,8 +807,10 @@ static class Simulate
         {
             string status = Path.Combine(linkDir, "status.json"), owner = Path.Combine(linkDir, "service-owner");
             var now = DateTime.UtcNow;
-            ServiceLink.WriteStatus(new(now, "test", FanMode.Smart, "Auto holds 65 °C", AlertSeverity.None, 100, false, null), status);
-            bool fresh = ServiceLink.ReadStatus(now.AddSeconds(2), status)?.Text == "Auto holds 65 °C";
+            var pin = new Alert("pin3", AlertSeverity.Critical, "Pin 3 over current", "10.2 A", now);
+            ServiceLink.WriteStatus(new(now, "test", FanMode.Smart, "Auto holds 65 °C", AlertSeverity.None, 100, false, null, [pin]), status);
+            var read = ServiceLink.ReadStatus(now.AddSeconds(2), status);
+            bool fresh = read?.Text == "Auto holds 65 °C" && read.Alerts is [{ Key: "pin3", Severity: AlertSeverity.Critical }];
             bool staleDropped = ServiceLink.ReadStatus(now + ServiceLink.Fresh, status) is null;
             string settings = Path.Combine(linkDir, "settings.json");
             File.WriteAllText(owner, settings + "\n");
@@ -830,7 +832,7 @@ static class Simulate
             symlinkCase = $"fresh {fresh}, stale dropped {staleDropped}, plain followed {plain}, relative refused {relative}, no owner file {noOwner}; {symlinkCase}";
         }
         finally { Directory.Delete(linkDir, recursive: true); }
-        Check("Linux service link: status read while fresh; only a plain absolute settings path is followed", linkOk, symlinkCase);
+        Check("Linux service link: status (with its alerts) read while fresh; only a plain absolute settings path is followed", linkOk, symlinkCase);
 
         // Clock offsets: in range saved, out of range refused (the same check resets a hand-edited settings.json on load).
         var clocks = new AppSettings().With("CoreClockOffsetMhz", "150").With("MemoryClockOffsetMhz", "-500");

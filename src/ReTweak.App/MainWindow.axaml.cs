@@ -124,9 +124,11 @@ public sealed partial class MainWindow : Window
     private void ShowTrayMenu(int x, int y)
     {
         _trayMenu?.Close();
-        _trayMenu = new TrayMenu(ViewModel, ShowFromTray, ExitApp);
-        _trayMenu.Closed += (_, _) => _trayMenu = null;
-        _trayMenu.ShowAt(x, y);
+        var menu = new TrayMenu(ViewModel, ShowFromTray, ExitApp);
+        // Only if it's still the current one: a closing menu's animation ends after the next has opened.
+        menu.Closed += (_, _) => { if (_trayMenu == menu) _trayMenu = null; };
+        _trayMenu = menu;
+        menu.ShowAt(x, y);
     }
 
     private Avalonia.Controls.TrayIcon? _linuxTray;

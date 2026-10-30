@@ -2,9 +2,13 @@ using System.Text.Json;
 
 namespace ReTweak.Core;
 
-/// <summary>What the Linux service is doing, for the window (which runs as you and can only read): written every tick.</summary>
+/// <summary>
+/// What the Linux service is doing, for the window (which runs as you and can only read): written every tick. Alerts are
+/// its active ones: the connector pins are read as root, so only the service sees those, and the window shows and
+/// notifies them.
+/// </summary>
 public sealed record ServiceStatus(DateTime Utc, string Version, FanMode Mode, string Text, AlertSeverity Severity,
-                                   int PowerLimitPercent, bool PowerCut, string? SettingsFrom);
+                                   int PowerLimitPercent, bool PowerCut, string? SettingsFrom, IReadOnlyList<Alert>? Alerts = null);
 
 /// <summary>
 /// Links the Linux service (root, from boot) and the window (you). The service writes its status to
