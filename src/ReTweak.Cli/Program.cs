@@ -167,7 +167,8 @@ do
                           (s.HotspotC is double hs ? $"  hotspot {hs:F1}°C (1 s avg, peak {s.HotspotMaxC:F1})" : $"  hotspot - ({monitor.HotspotNote(gpu.Index)}" +
                                                          (monitor.HotspotState(gpu.Index) == HotspotAvailability.PawnIoMissing ? "; optional, see https://pawnio.eu/" : "") + ")") +
                           (s.MemoryTempC is double mt ? $"  memory {mt:F1}°C ({s.MemoryTempSource})" : "") +
-                          $"  core clock {s.CoreClockMhz} MHz  mem clock {s.MemoryClockMhz} MHz  load {s.GpuUtilization}%");
+                          $"  core clock {s.CoreClockMhz} MHz" + (monitor.RatedCoreClocks(gpu.Index) is var (rb, rboost) ? $" (boost {rboost}, base {rb})" : "") +
+                          $"  mem clock {s.MemoryClockMhz * 2} MHz effective  load {s.GpuUtilization}%");
         if (s.ThermalChannels is { } ch)
             Console.WriteLine("    gpu thermal channels: " + string.Join("  ", ch.Select((c, i) => $"#{i + 1} {(c is double v ? $"{v:F1}°C" : "-")}")) + "  (#5 = max of #1-#4 = hotspot, #6 = die average)" +
                               (s.HotspotSpreadC is double sp ? $"  die spread {sp:F1}°C" : ""));

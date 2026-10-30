@@ -212,8 +212,8 @@ again, in case the driver put its defaults back; during a power cut it writes th
   drops to 75 %), from the card's own pin readings instead. With both cuts on, your limit comes back when neither is.
 - **Clock offsets** (Settings → Clocks, or `--set CoreClockOffsetMhz 150` / `--set MemoryClockOffsetMhz 500`): shift
   the core and memory clocks at full performance through NVML, the way an overclock does, without touching voltage.
-  0 leaves the card alone. The memory clock ReTweak shows rises by half the memory offset: +200 took an RTX 5080 from
-  15001 to 15101 MHz. Accepted: core -1000 to +1000, memory -2000 to +6000 (what an RTX 5080 reports), clamped to your
+  0 leaves the card alone. The memory clock ReTweak shows is the effective rate, as GPU Tweak III shows it (twice what
+  NVML reports), so it moves by the memory offset: +200 took an RTX 5080 from 30002 to 30202 MHz. Accepted: core -1000 to +1000, memory -2000 to +6000 (what an RTX 5080 reports), clamped to your
   card's range. ReTweak sets them each time it starts, and they stay set after it exits: to remove them, set 0 in
   Settings while ReTweak runs, or reboot. Too high can crash games or the driver: raise in small steps. The dashboard
   shows offsets that are set; `ReTweak.Cli` shows them and the card's range.

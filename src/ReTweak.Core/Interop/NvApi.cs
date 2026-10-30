@@ -13,6 +13,7 @@ internal sealed unsafe class NvApi
     private const uint IdGetBusId = 0x1BE0B8E5;
     private const uint IdI2CReadEx = 0x4D7B0709;
     private const uint IdThermalGetSensors = 0x65FE3AAD; // undocumented; used by HWiNFO / LibreHardwareMonitor
+    private const uint IdGetAllClockFrequencies = 0xDCB616C3;
 
     /// <summary>Slot value the driver returns for "no sensor here" (255 °C in 1/256 °C units).</summary>
     public const int NoThermalSensor = 0xFF00;
@@ -40,6 +41,16 @@ internal sealed unsafe class NvApi
     private readonly delegate* unmanaged[Cdecl]<nint, uint*, int> _getBusId;
     private readonly delegate* unmanaged[Cdecl]<nint, I2CInfoV3*, uint*, int> _i2cReadEx;
     private readonly delegate* unmanaged[Cdecl]<nint, ThermalSensors*, int> _thermalGetSensors; // null if unavailable
+    private readonly delegate* unmanaged[Cdecl]<nint, ClockFrequencies*, int> _getClocks;          // null if unavailable
+
+    /// <summary>NV_GPU_CLOCK_FREQUENCIES_V2: the clock type asked for, then 32 domains of (present flag, kHz).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ClockFrequencies
+    {
+        public uint Version;
+        public uint ClockType;       // 0 current, 1 base, 2 boost (low 4 bits)
+        public fixed uint Domain[64]; // per domain: bit 0 present, then the frequency in kHz; 0 graphics, 4 memory
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct ThermalSensors
@@ -61,6 +72,7 @@ internal sealed unsafe class NvApi
         _getBusId = (delegate* unmanaged[Cdecl]<nint, uint*, int>)Resolve(IdGetBusId);
         _i2cReadEx = (delegate* unmanaged[Cdecl]<nint, I2CInfoV3*, uint*, int>)Resolve(IdI2CReadEx);
         _thermalGetSensors = (delegate* unmanaged[Cdecl]<nint, ThermalSensors*, int>)qi(IdThermalGetSensors); // optional
+        _getClocks = (delegate* unmanaged[Cdecl]<nint, ClockFrequencies*, int>)qi(IdGetAllClockFrequencies); // optional
     }
 
     /// <summary>
@@ -88,6 +100,21 @@ internal sealed unsafe class NvApi
         if (_thermalGetSensors(gpu, &t) != 0) return false;
         for (int i = 0; i < count && i < temps.Length; i++) temps[i] = t.Temp[i];
         return true;
+    }
+
+    /// <summary>
+    /// The card's rated core clocks in MHz, as its maker sets them in the VBIOS: (base, boost), what GPU Tweak III and
+    /// GPU-Z show. 2295 and 2760 on an ASUS ROG Astral RTX 5080 OC (driver 621.01). Null if the driver won't say.
+    /// </summary>
+    public (int Base, int Boost)? RatedCoreClocks(nint gpu)
+    {
+        if (_getClocks == null) return null;
+        int? Core(uint type)
+        {
+            var c = new ClockFrequencies { Version = (uint)sizeof(ClockFrequencies) | (2u << 16), ClockType = type };
+            return _getClocks(gpu, &c) == 0 && (c.Domain[0] & 1) != 0 && c.Domain[1] > 0 ? (int)(c.Domain[1] / 1000) : null;
+        }
+        return Core(1) is int b && Core(2) is int boost ? (b, boost) : null;
     }
 
     /// <summary>Loads NVAPI, or returns null when no NVIDIA driver is present.</summary>
