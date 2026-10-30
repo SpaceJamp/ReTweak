@@ -296,7 +296,7 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
         if (saved && OperatingSystem.IsLinux() && GpuControl.CanWrite && control.InControl)
             ServiceLink.WriteStatus(new(DateTime.UtcNow, BuildInfo.Display, st.Mode, st.Text,
                 control.EmergencyActive || control.ConnectorCutActive ? AlertSeverity.Critical : st.Severity,
-                settings.PowerLimitPercent, control.EmergencyActive || control.ConnectorCutActive, follow, alerts.Active));
+                settings.PowerLimitPercent, control.EmergencyActive || control.ConnectorCutActive, follow, alerts.Active, control.CoreClockCap));
         // To a terminal, every second; to a log (the systemd journal), only when the status changes.
         if (!Console.IsOutputRedirected || st.Text != lastText)
             Console.WriteLine($"{DateTime.Now:HH:mm:ss}  core {s.CoreTempC:F1} °C  fans {string.Join("/", s.FanPercents.Select(f => $"{f}%"))}  {st.Text}");

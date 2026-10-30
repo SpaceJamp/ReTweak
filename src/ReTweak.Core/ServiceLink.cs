@@ -8,7 +8,8 @@ namespace ReTweak.Core;
 /// notifies them.
 /// </summary>
 public sealed record ServiceStatus(DateTime Utc, string Version, FanMode Mode, string Text, AlertSeverity Severity,
-                                   int PowerLimitPercent, bool PowerCut, string? SettingsFrom, IReadOnlyList<Alert>? Alerts = null);
+                                   int PowerLimitPercent, bool PowerCut, string? SettingsFrom, IReadOnlyList<Alert>? Alerts = null,
+                                   int? ClockCapMhz = null);
 
 /// <summary>
 /// Links the Linux service (root, from boot) and the window (you). The service writes its status to

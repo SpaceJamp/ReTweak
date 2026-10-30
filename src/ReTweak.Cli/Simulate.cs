@@ -837,6 +837,18 @@ static class Simulate
         finally { Directory.Delete(linkDir, recursive: true); }
         Check("Linux service link: status (with its alerts) read while fresh; only a plain absolute settings path is followed", linkOk, symlinkCase);
 
+        // A setting this build doesn't know (written by a newer one) survives loading, a change and saving: an older build
+        // dropped them, and the disclaimer's accepted version with them.
+        string futureFile = Path.Combine(Path.GetTempPath(), $"retweak-settings-{Guid.NewGuid():N}.json");
+        File.WriteAllText(futureFile, """{ "PowerLimitPercent": 90, "FutureSetting": { "Level": 3 } }""");
+        AppSettings future;
+        try { future = AppSettings.Load(futureFile).With("PowerLimitPercent", "95"); }
+        finally { File.Delete(futureFile); }
+        string written = future.Describe();
+        Check("Settings: one this build doesn't know is kept and written back",
+              future.PowerLimitPercent == 95 && written.Contains("\"FutureSetting\"") && written.Contains("\"Level\": 3"),
+              written.Contains("FutureSetting") ? "kept" : "dropped");
+
         // Clock offsets, no overclocking: 0 or below, except the core offset under the undervolt's cap. Out of range refused
         // (the same check resets a hand-edited settings.json on load).
         var undervolt = new AppSettings().With("UndervoltEnabled", "true");

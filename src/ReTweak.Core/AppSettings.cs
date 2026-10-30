@@ -68,6 +68,13 @@ public sealed record AppSettings
 
     /// <summary>Linux: the window has asked once whether to turn on the systemd service (it asks only while it's installed but off).</summary>
     public bool ServicePromptShown { get; init; }
+
+    /// <summary>
+    /// Settings this build doesn't know, kept and written back unchanged: an older build saving used to drop them (a test
+    /// build from before the disclaimer lost its accepted version, 2026-10-30). Top level only.
+    /// </summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Unknown { get; init; }
     /// <summary>The ranges accepted on load and in Settings: what an RTX 5080 reports (driver 621.01). The driver's own range applies on top.</summary>
     /// A positive core offset only with the undervolt (it's capped there); no positive memory offset (an overclock).
     public const int CoreOffsetMinMhz = -1000, CoreOffsetMaxMhz = 1000, MemoryOffsetMinMhz = -2000, MemoryOffsetMaxMhz = 0;
