@@ -418,6 +418,14 @@ public sealed partial class MainViewModel : Observable, IDisposable
                               $"Your limit comes back after {PowerEmergency.ReleaseAfter.TotalSeconds:F0} s without one. ") + FanStatus;
             FanStatusBrush = Palette.Critical;
         }
+        // Linux, as you: the service (root) controls the fans, so show what it's doing instead of this window's "needs root".
+        if (OperatingSystem.IsLinux() && !Elevation.IsAdmin && ServiceLink.ReadStatus(DateTime.UtcNow) is { } svc)
+        {
+            FanStatus = $"The ReTweak service controls the fans: {svc.Text}" + (svc.PowerCut ? " Power is cut." : "")
+                        + (svc.SettingsFrom is null ? " It uses root's settings, not the ones here." : "");
+            FanStatusBrush = svc.Severity > AlertSeverity.None ? Palette.For(svc.Severity) : svc.Mode == FanMode.Driver ? Palette.Muted : Palette.Ok;
+            FanNeedsAdmin = false;
+        }
         FanChanged?.Invoke();
     }
 

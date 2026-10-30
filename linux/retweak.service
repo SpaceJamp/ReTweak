@@ -8,6 +8,8 @@ After=systemd-modules-load.service
 
 [Service]
 User=root
+# /run/retweak: the status the window shows (ServiceLink).
+RuntimeDirectory=retweak
 ExecStart=/opt/retweak/ReTweak.Cli --run
 # Runs however ReTweak ended (stopped, crashed, killed): a manual fan speed would otherwise outlive it.
 ExecStopPost=/opt/retweak/ReTweak.Cli --fan auto

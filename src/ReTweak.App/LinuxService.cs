@@ -9,15 +9,15 @@ namespace ReTweak.App;
 public static class LinuxService
 {
     private const string Unit = "retweak.service";
-    /// <summary>Where the service reads its settings: it runs as root, with HOME=/root (linux/retweak.service).</summary>
-    public const string ServiceSettings = "/root/.local/share/ReTweak/settings.json";
+    /// <summary>ServiceLink.OwnerFile as the service sees it: it runs as root, with HOME=/root (linux/retweak.service).</summary>
+    private const string OwnerFile = "/root/.local/share/ReTweak/service-owner";
 
     /// <summary>Installed but not enabled: the Arch package installs it, the AppImage doesn't ("not-found" or an error then).</summary>
     public static bool InstalledButOff() => Run("systemctl", "is-enabled", Unit).Output == "disabled";
 
     /// <summary>
-    /// Copies your settings to the service (root's old ones kept as settings.json~), then enables and starts it, through
-    /// polkit's password prompt unless already root (whose settings the service reads already). Null when it worked, else why not.
+    /// Points the service at your settings file (it follows it from then on), then enables and starts it, through polkit's
+    /// password prompt unless already root (whose settings the service reads already). Null when it worked, else why not.
     /// </summary>
     public static string? Enable(string settingsFile)
     {
@@ -25,7 +25,8 @@ public static class LinuxService
         // into the script text.
         string[] command = Elevation.IsAdmin || !File.Exists(settingsFile)
             ? ["/usr/bin/systemctl", "enable", "--now", Unit]
-            : ["/usr/bin/sh", "-c", $"/usr/bin/install -D -b -m 600 \"$1\" {ServiceSettings} && exec /usr/bin/systemctl enable --now {Unit}", "sh", settingsFile];
+            : ["/usr/bin/sh", "-c", $"/usr/bin/install -d -m 700 {Path.GetDirectoryName(OwnerFile)} && printf '%s\\n' \"$1\" > {OwnerFile} " +
+               $"&& exec /usr/bin/systemctl enable --now {Unit}", "sh", settingsFile];
         var (code, _, error) = Elevation.IsAdmin ? Run(command[0], command[1..]) : Run("pkexec", command);
         return code switch
         {

@@ -797,6 +797,41 @@ static class Simulate
               entries.Contains("environment.json") && entries.Contains("security-check.txt") == OperatingSystem.IsWindows(),
               string.Join(", ", entries.Where(e => !e.StartsWith("diagnostics/"))));
 
+        // The Linux service link: the status the window reads is dropped once stale, and the settings file root follows
+        // must be a plain absolute path (a symlink could lead root to some other file). In the profile, like the bundle.
+        string linkDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), $"retweak-link-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(linkDir);
+        string symlinkCase;
+        bool linkOk;
+        try
+        {
+            string status = Path.Combine(linkDir, "status.json"), owner = Path.Combine(linkDir, "service-owner");
+            var now = DateTime.UtcNow;
+            ServiceLink.WriteStatus(new(now, "test", FanMode.Smart, "Auto holds 65 °C", AlertSeverity.None, 100, false, null), status);
+            bool fresh = ServiceLink.ReadStatus(now.AddSeconds(2), status)?.Text == "Auto holds 65 °C";
+            bool staleDropped = ServiceLink.ReadStatus(now + ServiceLink.Fresh, status) is null;
+            string settings = Path.Combine(linkDir, "settings.json");
+            File.WriteAllText(owner, settings + "\n");
+            bool plain = ServiceLink.FollowedSettings(out _, owner) == settings;
+            File.WriteAllText(owner, "relative/settings.json");
+            bool relative = ServiceLink.FollowedSettings(out string? whyRelative, owner) is null && whyRelative is not null;
+            bool noOwner = ServiceLink.FollowedSettings(out string? whyNone, Path.Combine(linkDir, "missing")) is null && whyNone is null;
+            bool linked;
+            try
+            {
+                string link = Path.Combine(linkDir, "link.json");
+                File.CreateSymbolicLink(link, settings);
+                File.WriteAllText(owner, link);
+                linked = ServiceLink.FollowedSettings(out _, owner) is null;
+                symlinkCase = linked ? "symlink refused" : "symlink FOLLOWED";
+            }
+            catch (Exception ex) { linked = true; symlinkCase = $"symlink case skipped ({ex.GetType().Name}: no rights to make one here)"; }
+            linkOk = fresh && staleDropped && plain && relative && noOwner && linked;
+            symlinkCase = $"fresh {fresh}, stale dropped {staleDropped}, plain followed {plain}, relative refused {relative}, no owner file {noOwner}; {symlinkCase}";
+        }
+        finally { Directory.Delete(linkDir, recursive: true); }
+        Check("Linux service link: status read while fresh; only a plain absolute settings path is followed", linkOk, symlinkCase);
+
         // Clock offsets: in range saved, out of range refused (the same check resets a hand-edited settings.json on load).
         var clocks = new AppSettings().With("CoreClockOffsetMhz", "150").With("MemoryClockOffsetMhz", "-500");
         var clockRefusals = new[] { Refused("CoreClockOffsetMhz", "1001"), Refused("MemoryClockOffsetMhz", "6001"), Refused("MemoryClockOffsetMhz", "-2001") };

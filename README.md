@@ -60,25 +60,57 @@ Close GPU Tweak III and other fan tools first. ReTweak warns when another progra
 
 ### Linux
 
-**Arch:** a PKGBUILD builds and installs ReTweak from your checkout, with the service, a menu entry and `retweak` /
-`retweak-cli` on your PATH. It installs to `/opt/retweak`, owned by root, so the service runs files only root can change:
+You need an NVIDIA card with the NVIDIA driver, and a Wayland desktop (KDE Plasma, GNOME, Hyprland, Sway...).
+
+**Arch (and Arch-based distros):**
+
+1. Install the build tools:
+
+   ```bash
+   sudo pacman -S --needed git base-devel
+   ```
+
+2. Download ReTweak:
+
+   ```bash
+   git clone https://github.com/SpaceJamp/ReTweak.git
+   ```
+
+   While the repository is private, git asks you to sign in: use your GitHub name and a
+   [personal access token](https://github.com/settings/tokens) as the password.
+
+3. Build and install it (this also installs .NET, and asks for your password):
+
+   ```bash
+   cd ReTweak/linux/arch && makepkg -si
+   ```
+
+4. Open **ReTweak** from your app menu (or type `retweak`). It asks to turn on the ReTweak service: click
+   **Turn on** and enter your password. That's it: the service controls the fans and power from now on, even after a
+   reboot or with the window closed, and it follows the settings you change in the window.
+
+**To update:** in the `ReTweak` folder, run `git pull`, then step 3 again.
+
+**To uninstall:**
 
 ```bash
-cd linux/arch && makepkg -si
+sudo systemctl disable --now retweak && sudo pacman -R retweak
 ```
 
-The first time you open the window it offers to turn on the service (the control loop as root, from boot), with your
-desktop's password prompt. The service starts with a copy of the window's settings (root's own, if any, kept as
-`settings.json~`); after that it keeps its own, changed with `sudo retweak-cli --set`. Or turn it on yourself:
+**Optional:**
+- **ASUS cards with Power Detector+** (the per-pin connector readings): run these once.
 
-```bash
-sudo systemctl enable --now retweak
-```
+  ```bash
+  sudo modprobe i2c-dev
+  echo i2c-dev | sudo tee /etc/modules-load.d/i2c-dev.conf
+  ```
 
-Run it again after `git pull` to update (the version follows the commit count, like the app's). The hotspot module is
-separate: [linux/retweak-hotspot](linux/retweak-hotspot).
+- **RTX 50 hotspot:** a small kernel module, see [linux/retweak-hotspot](linux/retweak-hotspot).
 
-**Any distro:** one AppImage holds the window and the CLI. Build it with the .NET 10 SDK and
+<details>
+<summary><b>Other distros (AppImage)</b></summary>
+
+One AppImage holds the window and the CLI. Build it with the .NET 10 SDK and
 [appimagetool](https://github.com/AppImage/appimagetool/releases) on your PATH:
 
 ```bash
@@ -98,10 +130,10 @@ use `/opt/retweak/ReTweak.Cli` or the [service](#linux-details). The service als
 that shouldn't depend on mounting an image. Or build the two programs yourself with `dotnet publish src/ReTweak.App` and
 `dotnet publish src/ReTweak.Cli` (`-c Release -r linux-x64 --self-contained`).
 
-The window is **Wayland only** (no X11 or XWayland): it needs a Wayland desktop such as GNOME, KDE Plasma, Hyprland or
-Sway. Without one (an X11 session, a console, or WSL, whose compositor is too old) it says so and exits, and the CLI does
-everything except the window. Run as your user, it monitors; fan and power changes need root, so leave those to the service. See [Linux details](#linux-details) for
-the service, the connector pins and the hotspot module.
+</details>
+
+The window needs Wayland (no X11 or XWayland). Without it (an X11 session, a console, or WSL) it says so and exits, and
+the CLI does everything except the window. See [Linux details](#linux-details) for how the service works.
 
 ## Fan control
 
@@ -213,10 +245,16 @@ The CLI runs on Linux through NVML: monitoring, `--fans`, `--fan`, and `--run`, 
 headless with your saved settings (fans, power limit, emergency cut, alerts). Writing needs root.
 
 - **Start at boot:** [linux/retweak.service](linux/retweak.service) runs `--run` as a systemd service and hands the fans
-  back to the driver however it stops. Its settings live in `/root/.local/share/ReTweak/settings.json` (a Windows
-  `settings.json` works as is). `sudo ReTweak.Cli --settings` shows them and `--set` changes one, checked like the
-  Settings window: `sudo ReTweak.Cli --set PowerLimitPercent 85`, `--set Fans.Mode Smart`, or a per-activity target:
-  `--set Fans.Activities.Gaming.TargetHotspotC 65`. Restart the service to apply.
+  back to the driver however it stops.
+- **Its settings:** turned on from the window, the service follows the window's settings file (checked every 5 s), so
+  whatever you change in the window reaches it. Which file is kept in `/root/.local/share/ReTweak/service-owner`, which
+  only root can write; a file reached through a symlink is refused. Turned on by hand, it uses root's own
+  `/root/.local/share/ReTweak/settings.json` (a Windows `settings.json` works as is): `sudo retweak-cli --settings` shows
+  them and `--set` changes one, checked like the Settings window (`--set PowerLimitPercent 85`, `--set Fans.Mode Smart`,
+  `--set Fans.Activities.Gaming.TargetHotspotC 65`); restart the service to apply. To make a hand-started service follow
+  the window instead: `echo ~/.local/share/ReTweak/settings.json | sudo tee /root/.local/share/ReTweak/service-owner`.
+- **What it's doing:** the service writes its status to `/run/retweak/status.json` every second, and the window's fan
+  card shows it ("The ReTweak service controls the fans: ...").
 - **The window** (Avalonia, the same as on Windows) monitors as your user, with settings in
   `~/.local/share/ReTweak`. No tray icon, notifications or Start with Windows on Linux.
 - **Connector pins (ASUS Power Detector+):** read as root through the nvidia driver's I2C bus. Load i2c-dev once and at
