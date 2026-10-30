@@ -48,6 +48,12 @@ public sealed record AppSettings
     public int CoreClockOffsetMhz { get; init; }
     public int MemoryClockOffsetMhz { get; init; }
 
+    /// <summary>
+    /// The version of the window's disclaimer (warranty, liability) that was accepted, 0 for none. Until the current one
+    /// is accepted ReTweak does nothing; changing its terms raises the version, so they're asked again.
+    /// </summary>
+    public int DisclaimerVersion { get; init; }
+
     /// <summary>Linux: the window has asked once whether to turn on the systemd service (it asks only while it's installed but off).</summary>
     public bool ServicePromptShown { get; init; }
     /// <summary>The ranges accepted on load and in Settings: what an RTX 5080 reports (driver 621.01). The driver's own range applies on top.</summary>

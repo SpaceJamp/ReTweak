@@ -54,6 +54,20 @@ public partial class App : Application
         Diagnostics.Apply(settings.DiagnosticsLevel); // before anything else, so startup problems are logged
         Diagnostics.HookCrashes();
         foreach (var problem in AppSettings.LoadProblems) Diag.Warn(DiagCategory.Settings, problem);
+        if (settings.DisclaimerVersion >= Disclaimer.Version) { Start(desktop, settings, minimized); return; }
+        // Nothing starts (no monitoring, no fan or power writes) until "use at your own risk" is accepted, once.
+        Disclaimer.Create(accepted =>
+        {
+            Diag.Info(DiagCategory.App, accepted ? "disclaimer accepted" : "disclaimer declined: exiting", new { version = Disclaimer.Version });
+            if (!accepted) { Diag.Shutdown(); desktop.Shutdown(); return; }
+            settings = settings with { DisclaimerVersion = Disclaimer.Version };
+            try { settings.Save(); } catch (Exception ex) { Diag.Warn(DiagCategory.Settings, "couldn't save the accepted disclaimer", new { ex.Message }); }
+            Start(desktop, settings, minimized: false); // before the disclaimer closes: the app ends with its last window
+        }).Show();
+    }
+
+    private void Start(IClassicDesktopStyleApplicationLifetime desktop, AppSettings settings, bool minimized)
+    {
         GpuMonitor? monitor = null;
         try
         {
