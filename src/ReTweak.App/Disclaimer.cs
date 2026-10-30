@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using ReTweak.Core;
 
 namespace ReTweak.App;
 
@@ -42,6 +43,26 @@ internal static class Disclaimer
          "its terms. If you do not agree, select \"Decline\": ReTweak will close without reading from or making any " +
          "change to your hardware."),
     ];
+
+    /// <summary>The record of every answer: always written, whatever the diagnostic log is set to (even Off).</summary>
+    public static string RecordPath => Path.Combine(AppSettings.Folder, "disclaimer.log");
+
+    /// <summary>
+    /// Adds one line to <see cref="RecordPath"/>: when (UTC), the answer, the terms version, the ReTweak build, and the
+    /// user and PC. Rewritten whole through WriteFileSafely, not appended: the app often runs elevated, and an append
+    /// would follow a link planted in the user's folder.
+    /// </summary>
+    public static void Record(bool accepted)
+    {
+        try
+        {
+            string old = File.Exists(RecordPath) ? File.ReadAllText(RecordPath) : "";
+            string line = $"{DateTime.UtcNow:yyyy-MM-ddTHH:mm:ssZ}  {(accepted ? "accepted" : "declined")}  version {Version}  " +
+                          $"ReTweak {BuildInfo.Display}  user {Environment.UserName} on {Environment.MachineName}";
+            TrustedPaths.WriteFileSafely(RecordPath, old + line + Environment.NewLine);
+        }
+        catch (Exception ex) { Diag.Warn(DiagCategory.App, "couldn't record the disclaimer answer", new { ex.Message }); }
+    }
 
     /// <param name="answered">True when accepted; called once, before the window closes.</param>
     public static Window Create(Action<bool> answered)

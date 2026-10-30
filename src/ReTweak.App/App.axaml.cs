@@ -58,6 +58,7 @@ public partial class App : Application
         // Nothing starts (no monitoring, no fan or power writes) until "use at your own risk" is accepted, once.
         Disclaimer.Create(accepted =>
         {
+            Disclaimer.Record(accepted);
             Diag.Info(DiagCategory.App, accepted ? "disclaimer accepted" : "disclaimer declined: exiting", new { version = Disclaimer.Version });
             if (!accepted) { Diag.Shutdown(); desktop.Shutdown(); return; }
             settings = settings with { DisclaimerVersion = Disclaimer.Version };

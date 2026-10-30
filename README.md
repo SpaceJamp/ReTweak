@@ -40,6 +40,7 @@ has (the RTX 50 hotspot included), and runs **Auto**, its own fan controller.
 > **Use at your own risk.** ReTweak changes fan speeds, the power limit and clock offsets, and can cut the power on its
 > own. It comes with no warranty (GPL v3), and its author isn't responsible for any damage or other harm. The first time
 > the window opens (and again if these terms change), it asks you to accept this, and ReTweak doesn't start until you do.
+> Every answer is recorded in `disclaimer.log` next to `settings.json`, whatever the diagnostic log is set to.
 
 ### Windows
 
