@@ -24,6 +24,12 @@ public static class ServiceLink
     /// <summary>In the service's (root's) folder: the settings file it follows.</summary>
     public static string OwnerFile => Path.Combine(AppSettings.Folder, "service-owner");
 
+    /// <summary>
+    /// The service's alerts the window can't raise itself: not the temperatures (temp:*), which it reads as you and
+    /// checks with the same settings, or each would show twice.
+    /// </summary>
+    public static IEnumerable<Alert> OnlyFromService(IEnumerable<Alert> alerts) => alerts.Where(a => !a.Key.StartsWith("temp:", StringComparison.Ordinal));
+
     public static void WriteStatus(ServiceStatus status, string path = StatusPath)
     {
         try { TrustedPaths.WriteFileSafely(path, JsonSerializer.Serialize(status)); }
