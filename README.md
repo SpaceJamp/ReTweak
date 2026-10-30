@@ -231,7 +231,7 @@ again, in case the driver put its defaults back; during a power cut it writes th
   removed after the offset is back to 0 or below, and a positive offset isn't written at all if the cap couldn't be set.
   Like the offsets, the cap stays set after ReTweak exits, until you turn the undervolt off or reboot. Start with a cap a
   little under your usual game clock and the offset at 0, then raise the offset in small steps: too much crashes games
-  or the driver. The dashboard shows the cap from your settings (NVML can't read it back).
+  or the driver. The dashboard shows the cap ReTweak (or the Linux service) has actually set; NVML can't read it back.
 
 ReTweak never changes voltages.
 

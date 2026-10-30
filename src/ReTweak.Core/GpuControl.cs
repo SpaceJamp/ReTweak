@@ -46,6 +46,8 @@ public sealed class GpuControl : IDisposable
     /// <summary>The connector's alerts, for <see cref="AppSettings.ConnectorPowerCut"/>; null on cards without the pin sensor.</summary>
     public AlertEngine? Connector { get; set; }
     public bool ConnectorCutActive => _cuts.Connector.Active;
+    /// <summary>The undervolt's core clock cap this ReTweak has set (MHz), or null: NVML can't read the cap back.</summary>
+    public int? CoreClockCap => _capApplied is > 0 ? _capApplied : null;
     public double EmergencyWatts { get; private set; }
     public bool EmergencyFailed { get; private set; }
 
