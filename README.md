@@ -48,7 +48,8 @@ powershell -ExecutionPolicy Bypass -File tools/install.ps1
 
 This builds a self-contained Release (ReTweak carries its own .NET runtime) and, after one UAC prompt, installs it to
 `C:\Program Files\ReTweak` and adds it to the Start menu for all users. Opening it while ReTweak runs in the tray brings
-its window up; right-clicking the tray icon switches the fan mode and turns the connector power cut on or off. Run it
+its window up. Right-clicking the tray icon opens a small menu in the app's style: core and hotspot temperature, fans,
+board power, the fan mode and the connector power cut (animated unless Windows' animation effects are off). Run it
 again to update. Settings and learned data stay in `%LocalAppData%\ReTweak`.
 
 `-Uninstall` closes ReTweak (the fans go back to the driver) and removes the Program Files folder, the Start menu entry,

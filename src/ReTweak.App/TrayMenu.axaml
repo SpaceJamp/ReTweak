@@ -1,0 +1,87 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:ReTweak.App"
+        x:Class="ReTweak.App.TrayMenu"
+        x:DataType="local:MainViewModel"
+        Width="352" SizeToContent="Height" CanResize="False" ShowInTaskbar="False" Topmost="True"
+        WindowDecorations="None" Background="Transparent" TransparencyLevelHint="Transparent">
+
+    <!-- The tray icon's right-click menu, in the dashboard's style: a few live readings, the fan mode, the connector cut.
+         The margin is room for the card to slide in; the two lines are the open animation's light trails, in the
+         accent colour that marks the chosen fan mode. -->
+    <Grid x:Name="Stage" Margin="12">
+    <Border x:Name="Card" Background="{x:Static local:Palette.Window}" BorderBrush="{x:Static local:Palette.Track}" BorderThickness="1"
+            CornerRadius="8" Padding="14">
+        <StackPanel x:Name="Rows" Spacing="12">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="{Binding GpuName}" Classes="strong" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <Border Grid.Column="1" CornerRadius="12" Padding="10,3" Margin="8,0,0,0" Background="{x:Static local:Palette.Card}"
+                        BorderBrush="{Binding StatusBrush}" BorderThickness="1">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Ellipse Width="8" Height="8" Fill="{Binding StatusBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding Status}" FontSize="12" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="8">
+                <Border Classes="card" Padding="10,8">
+                    <StackPanel>
+                        <TextBlock Text="Core" Classes="label" />
+                        <TextBlock Text="{Binding Temperature}" Classes="strong" />
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="1" Classes="card" Padding="10,8">
+                    <StackPanel>
+                        <TextBlock Text="Hotspot" Classes="label" />
+                        <TextBlock Text="{Binding Hotspot}" Classes="strong" />
+                    </StackPanel>
+                </Border>
+                <Border Grid.Row="1" Classes="card" Padding="10,8">
+                    <StackPanel>
+                        <TextBlock Text="Fans" Classes="label" />
+                        <TextBlock Text="{Binding Fans}" Classes="strong" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Border>
+                <Border Grid.Row="1" Grid.Column="1" Classes="card" Padding="10,8">
+                    <StackPanel>
+                        <TextBlock Text="Board power" Classes="label" />
+                        <TextBlock Text="{Binding Power}" Classes="strong" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <StackPanel Spacing="6" IsVisible="{Binding HasFanControl}">
+                <TextBlock Text="Fan control" Classes="label" />
+                <ListBox SelectedIndex="{Binding FanModeIndex, Mode=TwoWay}" IsEnabled="{Binding FanControlsEnabled}"
+                         AutomationProperties.Name="Fan control" Classes="segmented">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBoxItem Content="Auto" Padding="12,5" />
+                    <ListBoxItem Content="Driver" Padding="12,5" />
+                    <ListBoxItem Content="Fixed" Padding="12,5" />
+                    <ListBoxItem Content="Curve" Padding="12,5" />
+                </ListBox>
+            </StackPanel>
+
+            <ToggleSwitch x:Name="PowerCut" Content="Cut power on connector trouble" IsVisible="{Binding HasConnector}"
+                          IsEnabled="{Binding FanControlsEnabled}" />
+
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                <Button Content="Open ReTweak" Click="Open_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                <Button Grid.Column="1" Content="Exit" Click="Exit_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                        ToolTip.Tip="Stop monitoring; the fans go back to the driver" />
+            </Grid>
+        </StackPanel>
+    </Border>
+    <Border x:Name="TopTrail" Height="2" Margin="8,0" VerticalAlignment="Top" CornerRadius="1" IsHitTestVisible="False" Opacity="0">
+        <Border.Background><SolidColorBrush Color="{DynamicResource SystemAccentColor}" /></Border.Background>
+    </Border>
+    <Border x:Name="BottomTrail" Height="2" Margin="8,0" VerticalAlignment="Bottom" CornerRadius="1" IsHitTestVisible="False" Opacity="0">
+        <Border.Background><SolidColorBrush Color="{DynamicResource SystemAccentColor}" /></Border.Background>
+    </Border>
+    </Grid>
+</Window>
