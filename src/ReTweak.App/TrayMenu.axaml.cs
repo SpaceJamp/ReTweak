@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Rendering.Composition;
 using Avalonia.Rendering.Composition.Animations;
+using ReTweak.Core;
 
 namespace ReTweak.App;
 
@@ -20,6 +21,10 @@ public partial class TrayMenu : Window
     private readonly Action _open, _exit;
     private readonly bool _animate = AnimationsOn();
     private bool _closing, _closed;
+    // When each step of opening happened (ms since the constructor), logged at Info once it's shown: the first open flashed.
+    private readonly System.Diagnostics.Stopwatch _since = System.Diagnostics.Stopwatch.StartNew();
+    private readonly List<string> _steps = [];
+    private void Step(string what) => _steps.Add($"{what} {_since.ElapsedMilliseconds}");
     // The dashboard fan dot's curve: quick, with a touch of overshoot.
     private static readonly IEasing Settle = new SplineEasing(0.05, 0.9, 0.1, 1.05), Out = new CubicEaseOut(), In = new CubicEaseIn();
 
@@ -35,7 +40,33 @@ public partial class TrayMenu : Window
         PowerCut.IsCheckedChanged += (_, _) => vm.SetConnectorPowerCut(PowerCut.IsChecked == true);
         Deactivated += (_, _) => Close();
         KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Escape) Close(); };
-        if (_animate) Opened += (_, _) => AnimateIn(); // laid out, and before the first frame: no flash of the end state
+        if (!_animate) return;
+        // Cloaked (DWM keeps it off screen while it renders) until the animation has begun: the first open is slow (code
+        // still loading), and the window painted the finished menu before the animation started, seen as a flash.
+        // (Starting the card at opacity 0 instead stopped the animation from showing at all.)
+        Cloak(true);
+        // The animation starts only once the first frame is drawn: that frame took ~100 ms on the first open (log,
+        // 2026-10-29), and an animation started before it had mostly played while still cloaked. Uncloaked a frame later,
+        // when its first step is on screen.
+        Opened += (_, _) =>
+        {
+            Step("opened");
+            RequestAnimationFrame(_ =>
+            {
+                Step("frame 1");
+                RequestAnimationFrame(_ =>
+                {
+                    Step("frame 2");
+                    AnimateIn();
+                    RequestAnimationFrame(_ =>
+                    {
+                        Step("frame 3");
+                        Cloak(false);
+                        Diag.Info(DiagCategory.App, "tray menu opened", new { steps = string.Join(", ", _steps) });
+                    });
+                });
+            });
+        };
     }
 
     /// <summary>Opens with a corner at the cursor (physical pixels), on the side that keeps it on screen: above a bottom taskbar.</summary>
@@ -50,7 +81,9 @@ public partial class TrayMenu : Window
         int left = Math.Clamp(x - size.Width + margin, work.X, Math.Max(work.X, work.Right - size.Width));
         int top = y - size.Height + margin >= work.Y ? y - size.Height + margin : y - margin; // above the cursor, or below it
         Position = new PixelPoint(left, Math.Clamp(top, work.Y, Math.Max(work.Y, work.Bottom - size.Height)));
+        Step("show");
         Show();
+        Step("shown");
         Activate();
     }
 
@@ -124,7 +157,7 @@ public partial class TrayMenu : Window
         if (_closing) return;
         _closing = true;
         var c = card.Compositor;
-        Fade(c, card, (float)card.Opacity, 0, 0, 120, In);
+        Fade(c, card, 1, 0, 0, 120, In);
         var to = card.Offset;
         var drop = c.CreateVector3DKeyFrameAnimation();
         drop.Target = "Offset";
@@ -139,6 +172,20 @@ public partial class TrayMenu : Window
     private static bool AnimationsOn() =>
         !OperatingSystem.IsWindows() || !SystemParametersInfo(SpiGetClientAreaAnimation, 0, out bool on, 0) || on;
 
+    /// <summary>DWM's cloak: the window renders but isn't shown. The native window exists from the constructor on.</summary>
+    private void Cloak(bool on)
+    {
+        if (OperatingSystem.IsWindows() && TryGetPlatformHandle()?.Handle is { } hwnd and not 0)
+        {
+            int value = on ? 1 : 0;
+            int hr = DwmSetWindowAttribute(hwnd, DwmwaCloak, ref value, sizeof(int));
+            Step($"{(on ? "cloak" : "uncloak")} hr=0x{hr:X}");
+        }
+        else Step($"{(on ? "cloak" : "uncloak")}: no window handle yet");
+    }
+
+    private const int DwmwaCloak = 13;
+    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
     private const uint SpiGetClientAreaAnimation = 0x1042;
     [DllImport("user32.dll")] private static extern bool SystemParametersInfo(uint action, uint param, out bool value, uint winIni);
 
