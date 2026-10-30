@@ -66,7 +66,8 @@ cd linux/arch && makepkg -si
 ```
 
 The first time you open the window it offers to turn on the service (the control loop as root, from boot), with your
-desktop's password prompt. Or turn it on yourself:
+desktop's password prompt. The service starts with a copy of the window's settings (root's own, if any, kept as
+`settings.json~`); after that it keeps its own, changed with `sudo retweak-cli --set`. Or turn it on yourself:
 
 ```bash
 sudo systemctl enable --now retweak

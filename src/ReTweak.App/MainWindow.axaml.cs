@@ -98,16 +98,18 @@ public sealed partial class MainWindow : Window
         if (!await SettingsWindow.Ask(this, "Turn on the ReTweak service?",
                 "This window runs as you, so it only monitors. The ReTweak service runs as root from boot and applies your fan " +
                 "control, power limit, clock offsets and connector power cut, even with this window closed. It hands the fans " +
-                $"back to the driver when it stops.\n\nTurning it on asks for your password. {later}.", "Turn on", "Not now"))
+                "back to the driver when it stops.\n\nIt starts with a copy of your settings from this window (any it had are kept " +
+                $"as settings.json~). Turning it on asks for your password. {later}.", "Turn on", "Not now"))
         {
             Diag.Info(DiagCategory.App, "service prompt: not now");
             return;
         }
-        string? error = await Task.Run(LinuxService.Enable);
+        string? error = await Task.Run(() => LinuxService.Enable(AppSettings.FilePath));
         Diag.Write(error is null ? DiagLevel.Info : DiagLevel.Warn, DiagCategory.App, error is null ? "service turned on" : "service not turned on", new { error });
         await SettingsWindow.Message(this, error is null ? "Service on" : "Service not turned on",
             error is null
-                ? "The ReTweak service is running and starts at boot. Its settings are root's: sudo retweak-cli --settings shows them and --set changes one."
+                ? "The ReTweak service is running with your settings and starts at boot. It keeps its own copy, so later changes " +
+                  "here don't reach it: sudo retweak-cli --settings shows its settings, --set changes one, then restart the service."
                 : $"{error}\n\n{later}.");
     }
 
