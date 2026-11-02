@@ -17,8 +17,9 @@ public sealed class GpuControl : IDisposable
     private long _nextLearnedSave = Environment.TickCount64 + (long)LearnedSaveEvery.TotalMilliseconds;
     private ulong? _sessionEnergyFirst; // the card's energy counter at this session's first reading (mJ)
     private ulong _sessionEnergyLast;
+    private ulong _sessionEnergyBefore; // used before the driver last restarted its counter (mJ)
     /// <summary>Energy the card used since ReTweak started (Wh), from its own counter; null when it has none.</summary>
-    public double? SessionEnergyWh => _sessionEnergyFirst is ulong first ? (_sessionEnergyLast - first) / 3.6e6 : null;
+    public double? SessionEnergyWh => _sessionEnergyFirst is ulong first ? (_sessionEnergyBefore + _sessionEnergyLast - first) / 3.6e6 : null;
     private long _sessionStartedAt;
     private readonly FanMinute _minute = new();
     /// <summary>The learned model against the real temperature, from the model minutes (shown on the dashboard).</summary>
@@ -134,7 +135,19 @@ public sealed class GpuControl : IDisposable
         // What you're doing can set its own power limit (Auto, per activity): written when it changes, never during a cut.
         if (!_cuts.Active) ApplyPowerLimit(WantedPowerLimit);
         // And its own undervolt cap: written when it changes (the cap stays set, so a positive offset stays capped).
-        if (_settings.UndervoltEnabled) ApplyCoreClockCap(EffectiveCap(_settings, Fan.SmartProfile, ScanRunning));
+        // At most every 10 s: a cap the card keeps refusing was written and logged every second (review, 2026-11-02).
+        if (_settings.UndervoltEnabled && Environment.TickCount64 >= _nextCapWrite)
+        {
+            int want = EffectiveCap(_settings, Fan.SmartProfile, ScanRunning);
+            bool offsetHeldBack = _settings.CoreClockOffsetMhz > 0 && _coreOffsetApplied != _settings.CoreClockOffsetMhz;
+            if (want != _capApplied || offsetHeldBack)
+            {
+                _nextCapWrite = Environment.TickCount64 + 10_000;
+                ApplyCoreClockCap(want);
+                // A positive offset held back while the cap was missing (after sleep, a driver reset) goes back on with it.
+                if (offsetHeldBack && _capApplied > 0) Apply(_settings);
+            }
+        }
         // Saved every 10 minutes as well as at exit: a reboot or shutdown ends ReTweak without that, and the thermal model
         // lost two sessions' learning so (6,159 readings back to 507, 2026-10-29).
         if (Environment.TickCount64 >= _nextLearnedSave)
@@ -144,7 +157,13 @@ public sealed class GpuControl : IDisposable
         }
         if (s.EnergyMillijoules is ulong mj)
         {
-            if (_sessionEnergyFirst is null || mj < _sessionEnergyLast) (_sessionEnergyFirst, _sessionStartedAt) = (mj, Environment.TickCount64); // first, or the driver restarted
+            if (_sessionEnergyFirst is null) (_sessionEnergyFirst, _sessionStartedAt) = (mj, Environment.TickCount64);
+            else if (mj < _sessionEnergyLast)
+            {
+                // The driver restarted its counter: keep what was used before it (a reset 2 h into 3 h showed 1 h, review 2026-11-02).
+                _sessionEnergyBefore += _sessionEnergyLast - _sessionEnergyFirst.Value;
+                _sessionEnergyFirst = mj;
+            }
             _sessionEnergyLast = mj;
         }
         var driverErrorAt = CheckDriverErrors(s);
@@ -162,7 +181,9 @@ public sealed class GpuControl : IDisposable
             bool driverError = driverErrorAt > _scanErrorsIgnoredUntil;
             // Changed elsewhere (Settings, the CLI): yours wins, and the scan stops rather than undo it at its next step. A
             // different cap would test the next steps under another clock than the ones before.
-            if (_settings.CoreClockOffsetMhz != scan.Offset || !_settings.UndervoltEnabled || _settings.CoreClockCapMhz != _scanCap)
+            // The card's cap too: if yours couldn't be set (an activity's stayed, or none after a reset), steps would be tested under another.
+            if (_settings.CoreClockOffsetMhz != scan.Offset || !_settings.UndervoltEnabled || _settings.CoreClockCapMhz != _scanCap
+                || _capApplied != _settings.CoreClockCapMhz)
             {
                 scan.Stop(_settings.CoreClockOffsetMhz, _settings.CoreClockOffsetMhz != scan.Offset
                     ? "the core offset was changed elsewhere" : "the undervolt's cap was changed");
@@ -255,6 +276,7 @@ public sealed class GpuControl : IDisposable
         !scanning && s.Fans.Mode == FanMode.Smart && s.Fans.AdaptToActivity && profile?.CoreClockCapMhz is int c ? c : s.CoreClockCapMhz;
 
     private bool ScanRunning => Scan is { Is: UndervoltScan.Phase.Running };
+    private long _nextCapWrite;
 
     /// <summary>Where a limit this ReTweak holds that isn't yours is recorded (per GPU), for the next start.</summary>
     private string HeldFile => Path.Combine(AppSettings.Folder, $"power-held-{_gpu}.txt");
@@ -410,6 +432,9 @@ public sealed class GpuControl : IDisposable
     {
         if (!InControl) return "ReTweak isn't controlling the card (run it as administrator, and close other ReTweaks)";
         if (!_settings.UndervoltEnabled || _capApplied is not > 0) return "turn on the undervolt (Settings → Clocks) first: the scan raises the offset under its clock cap";
+        // The scan always runs under your cap, not an activity's: set it now, or the first tick would stop the scan.
+        ApplyCoreClockCap(_settings.CoreClockCapMhz);
+        if (_capApplied != _settings.CoreClockCapMhz) return "your undervolt cap couldn't be set (see the diagnostic log)";
         if (Scan is { Is: UndervoltScan.Phase.Running }) return "a scan is already running";
         if (Fan is null) return "this card reports no fans, so ReTweak can't run the scan's checks on it";
         // Only errors from now on count: one from before the start ended a scan at once (review, 2026-11-01).
@@ -611,7 +636,7 @@ public sealed class GpuControl : IDisposable
         if (_sessionEnergyFirst is ulong first)
             Diag.Info(DiagCategory.App, "session energy", new
             {
-                wh = Math.Round((_sessionEnergyLast - first) / 3.6e6, 1),
+                wh = Math.Round((_sessionEnergyBefore + _sessionEnergyLast - first) / 3.6e6, 1),
                 minutes = Math.Round((Environment.TickCount64 - _sessionStartedAt) / 60000.0, 1),
             });
         if (CanWrite && !InControl) return; // the fans are the other ReTweak's: don't hand them back under it

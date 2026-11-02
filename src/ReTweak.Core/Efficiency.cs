@@ -3,34 +3,32 @@ namespace ReTweak.Core;
 /// <summary>
 /// Core clock per board watt over the last minute under load, for the dashboard: what an undervolt gains in use, not only
 /// in the scan (a higher clock at the same power, or the same clock at less). Seconds under <see cref="MinLoadPercent"/>
-/// load are left out: at idle a low clock over a few watts says nothing about the card.
+/// load are left out: at idle a low clock over a few watts says nothing about the card. A minute without load clears it.
 /// </summary>
 public sealed class Efficiency
 {
     public const uint MinLoadPercent = 50;
     public const int Seconds = 60;
-    private readonly Queue<(double Mhz, double Watts)> _last = new();
+    private readonly Queue<(TimeSpan At, double Mhz, double Watts)> _last = new();
     private double _mhz, _watts;
-    private int _sinceLoad = int.MaxValue;
 
-    /// <summary>One reading a second.</summary>
-    public void Add(uint? coreMhz, double? watts, uint? gpuLoad)
+    /// <summary>One reading (a second apart); <paramref name="now"/> is a monotonic clock (Environment.TickCount64).</summary>
+    public void Add(uint? coreMhz, double? watts, uint? gpuLoad, TimeSpan now)
     {
         if (gpuLoad >= MinLoadPercent && coreMhz is uint mhz && watts is double w && w > 0)
         {
-            _last.Enqueue((mhz, w));
+            _last.Enqueue((now, mhz, w));
             (_mhz, _watts) = (_mhz + mhz, _watts + w);
-            _sinceLoad = 0;
         }
-        else _sinceLoad++;
-        // A minute of readings under load, and a minute without load clears them (an old game's figure isn't now's).
-        while (_last.Count > Seconds || (_sinceLoad >= Seconds && _last.Count > 0))
+        // The last minute by the clock: 1 s of load every 30 s averaged half an hour by count, and a sleep kept old ones.
+        while (_last.Count > 0 && now - _last.Peek().At >= TimeSpan.FromSeconds(Seconds))
         {
-            var (m, p) = _last.Dequeue();
+            var (_, m, p) = _last.Dequeue();
             (_mhz, _watts) = (_mhz - m, _watts - p);
         }
+        if (_last.Count == 0) (_mhz, _watts) = (0, 0); // no drift left over
     }
 
-    /// <summary>MHz per W over the readings kept; null with fewer than 10 s of load.</summary>
+    /// <summary>MHz per W over the last minute's load readings; null with fewer than 10 of them.</summary>
     public double? MhzPerWatt => _last.Count >= 10 && _watts > 0 ? _mhz / _watts : null;
 }

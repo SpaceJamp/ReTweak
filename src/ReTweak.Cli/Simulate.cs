@@ -979,16 +979,21 @@ static class Simulate
 
         // Efficiency: MHz per W over the last minute under load; idle seconds don't count, a minute without load clears it.
         var eff = new Efficiency();
-        for (int t = 0; t < 5; t++) eff.Add(2400, 300, 98);
+        int effClock = 0;
+        TimeSpan Sec() => TimeSpan.FromSeconds(effClock++);
+        for (int t = 0; t < 5; t++) eff.Add(2400, 300, 98, Sec());
         bool effTooFew = eff.MhzPerWatt is null;
-        for (int t = 0; t < 120; t++) eff.Add(t % 2 == 0 ? 2400u : 2600u, 300, 98);
+        for (int t = 0; t < 120; t++) eff.Add(t % 2 == 0 ? 2400u : 2600u, 300, 98, Sec());
         double? effLoad = eff.MhzPerWatt;
-        for (int t = 0; t < 30; t++) eff.Add(300, 20, 2);                                     // idle: ignored
-        bool effIdleIgnored = eff.MhzPerWatt == effLoad;
-        for (int t = 0; t < 30; t++) eff.Add(300, 20, 2);
+        for (int t = 0; t < 30; t++) eff.Add(300, 20, 2, Sec());                              // idle: left out, older load ages out
+        bool effIdleIgnored = eff.MhzPerWatt is double ei && Math.Abs(ei - 2500.0 / 300) < 0.01;
+        for (int t = 0; t < 30; t++) eff.Add(300, 20, 2, Sec());
         bool effCleared = eff.MhzPerWatt is null;
+        eff.Add(2400, 300, 98, Sec());
+        eff.Add(2400, 300, 98, Sec() + TimeSpan.FromHours(1));                                  // a sleep: the old reading is gone
+        bool effSleep = eff.MhzPerWatt is null;
         Check("Efficiency: MHz per W over the last minute under load, idle left out, cleared after a minute idle",
-              effTooFew && effLoad is double el && Math.Abs(el - 2500.0 / 300) < 0.01 && effIdleIgnored && effCleared,
+              effTooFew && effLoad is double el && Math.Abs(el - 2500.0 / 300) < 0.01 && effIdleIgnored && effCleared && effSleep,
               $"5 s: {(effTooFew ? "none yet" : "SHOWN")}; load {effLoad * 100:N0} MHz per 100 W; 30 s idle kept: {effIdleIgnored}; 60 s idle cleared: {effCleared}");
 
         // Undervolt cap per activity: the same rule, and yours during the scan (every step under one cap).
