@@ -1028,6 +1028,41 @@ static class Simulate
             Check("A failsafe right after a failed write still goes to full speed", flakyHot.Speed == 100, $"{flakyHot.Speed?.ToString() ?? "driver"}% at 95 °C: {hot.Text}");
         }
 
+        // A window saves only what was changed in it, onto the settings as they are now: the tray turned the connector cut on
+        // and the fan mode to Fixed while Settings was open, and saving Settings' copy undid both (2026-11-01).
+        var opened = new AppSettings { PowerLimitPercent = 100, ConnectorPowerCut = false, Fans = new FanOptions { Mode = FanMode.Smart, FixedPercent = 60 } };
+        var meanwhile = opened with { ConnectorPowerCut = true, Fans = opened.Fans with { Mode = FanMode.Fixed } };
+        var inWindow = opened with { PowerLimitPercent = 90, Fans = opened.Fans with { FixedPercent = 70 } };
+        var merged = AppSettings.Merge(meanwhile, opened, inWindow);
+        Check("Settings: a window's save keeps changes made elsewhere while it was open",
+              merged is { PowerLimitPercent: 90, ConnectorPowerCut: true } && merged.Fans is { Mode: FanMode.Fixed, FixedPercent: 70 },
+              $"power {merged.PowerLimitPercent} %, cut {merged.ConnectorPowerCut}, fans {merged.Fans.Mode} {merged.Fans.FixedPercent} %");
+
+        // Update: an unreadable file never turns into defaults (they'd go to the card: power 100 %, offsets 0); a merge that
+        // breaks a rule is refused with the reason, where Checked used to reset the whole section quietly.
+        string updFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), $"retweak-update-{Guid.NewGuid():N}.json");
+        string updDetail;
+        bool updOk;
+        try
+        {
+            var inForce = new AppSettings { PowerLimitPercent = 85 };
+            File.WriteAllText(updFile, "{ broken");
+            var onBroken = AppSettings.Update(s => s with { ConnectorPowerCut = true }, inForce, out string? brokenWhy, updFile);
+            bool fileLeft = File.ReadAllText(updFile) == "{ broken";
+            new AppSettings { Fans = new FanOptions { FailsafeHotspotC = 95 } }.Save(updFile); // the CLI lowered the failsafe
+            var windowOpened = new AppSettings { Fans = new FanOptions { FailsafeHotspotC = 105 } };
+            var windowEdited = windowOpened with { Fans = windowOpened.Fans with { SmartTargetHotspotC = 98 } };
+            var refusedMerge = AppSettings.Update(l => AppSettings.Merge(l, windowOpened, windowEdited), windowOpened, out string? mergeWhy, updFile);
+            var fine = AppSettings.Update(s => s with { PowerLimitPercent = 90 }, windowOpened, out string? fineWhy, updFile);
+            updOk = onBroken is { PowerLimitPercent: 85, ConnectorPowerCut: true } && brokenWhy is not null && fileLeft
+                    && mergeWhy is not null && refusedMerge.Fans.FailsafeHotspotC == 95 && refusedMerge.Fans.SmartTargetHotspotC != 98
+                    && fineWhy is null && fine.PowerLimitPercent == 90 && AppSettings.Load(updFile).PowerLimitPercent == 90;
+            updDetail = $"broken file: power {onBroken.PowerLimitPercent} %, cut {onBroken.ConnectorPowerCut}, file left {fileLeft}; " +
+                        $"rule-breaking merge refused: {mergeWhy ?? "no"}; clean change saved: {fineWhy ?? "yes"}";
+        }
+        finally { File.Delete(updFile); File.Delete(updFile + ".bad"); }
+        Check("Settings: Update keeps the settings in force for an unreadable file and refuses a rule-breaking merge", updOk, updDetail);
+
         // A settings.json that won't parse is kept as settings.json.bad: the first save of the defaults used to erase it.
         string badFile = Path.Combine(Path.GetTempPath(), $"retweak-bad-{Guid.NewGuid():N}.json");
         File.WriteAllText(badFile, "{ \"PowerLimitPercent\": 90, oops }");

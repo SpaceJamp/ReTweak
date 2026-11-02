@@ -250,10 +250,68 @@ public sealed record AppSettings
     public string Describe() =>
         JsonSerializer.Serialize(this, new JsonSerializerOptions(Json) { Converters = { new JsonStringEnumConverter() } });
 
-    public void Save()
+    public void Save(string? path = null)
     {
         // Atomic replace (a crash mid-save can't corrupt settings), and safe when elevated: no following links.
-        TrustedPaths.WriteFileSafely(FilePath, JsonSerializer.Serialize(this, Json));
+        TrustedPaths.WriteFileSafely(path ?? FilePath, JsonSerializer.Serialize(this, Json));
+    }
+
+    /// <summary>
+    /// The one way the app saves: reloads this user's settings from disk, applies <paramref name="change"/> and saves, so
+    /// a change made elsewhere meanwhile (the tray, the CLI, the Settings window, another build) isn't undone by a stale
+    /// copy, which happened three ways on 2026-11-01. Returns the settings to use; <paramref name="error"/> says why
+    /// nothing was saved:
+    /// - the result breaks a rule (<see cref="Problem"/>): nothing changes, the settings as they were are returned;
+    /// - settings.json can't be read: the change goes onto <paramref name="current"/> (the settings in force), never onto
+    ///   the defaults Load falls back to, which would have put the power limit to 100 %, the offsets to 0 and the cap off;
+    ///   it's in force but not saved, and the file is left for you to fix;
+    /// - the save itself failed: the change is in force for this session.
+    /// </summary>
+    /// <param name="path">This user's settings.json by default; the simulation passes its own.</param>
+    public static AppSettings Update(Func<AppSettings, AppSettings> change, AppSettings current, out string? error, string? path = null)
+    {
+        var disk = Load(path);
+        bool unreadable = LoadProblems.Any(p => p.StartsWith("settings.json unreadable", StringComparison.Ordinal));
+        var basis = unreadable ? current : disk;
+        var updated = change(basis);
+        if (updated.Problem() is { } problem) { error = problem; return basis; }
+        if (unreadable)
+        {
+            error = $"settings.json can't be read, so this change isn't saved: {string.Join("; ", LoadProblems)}";
+            Diag.Warn(DiagCategory.Settings, "settings not saved: the file can't be read", new { problems = LoadProblems });
+            return updated;
+        }
+        error = null;
+        try { updated.Save(path); }
+        catch (Exception ex) { error = ex.Message; Diag.Warn(DiagCategory.Settings, "couldn't save settings", new { ex.Message }); }
+        return updated;
+    }
+
+    public static AppSettings Update(Func<AppSettings, AppSettings> change, AppSettings current) => Update(change, current, out _);
+
+    /// <summary>
+    /// The fields <paramref name="edited"/> changed from <paramref name="original"/>, put onto <paramref name="latest"/>:
+    /// a window open for a while saves only what was changed in it. Nested sections (Fans, Alerts, per-activity
+    /// targets) merge field by field; lists (the fan curve) are replaced whole. Not repaired: a merge that breaks a rule
+    /// (the CLI lowered a failsafe under a target set in the window) is for <see cref="Update"/> to refuse and say, where
+    /// Checked would have reset the whole section without a word.
+    /// </summary>
+    public static AppSettings Merge(AppSettings latest, AppSettings original, AppSettings edited)
+    {
+        var into = JsonSerializer.SerializeToNode(latest, Json)!.AsObject();
+        MergeInto(into, JsonSerializer.SerializeToNode(original, Json)!.AsObject(), JsonSerializer.SerializeToNode(edited, Json)!.AsObject());
+        return into.Deserialize<AppSettings>(Json) ?? new();
+    }
+
+    private static void MergeInto(JsonObject latest, JsonObject original, JsonObject edited)
+    {
+        foreach (var (name, value) in edited)
+        {
+            var was = original[name];
+            if (JsonNode.DeepEquals(was, value)) continue;
+            if (value is JsonObject e && was is JsonObject o && latest[name] is JsonObject l) MergeInto(l, o, e);
+            else latest[name] = value?.DeepClone();
+        }
     }
 
     /// <summary>Validation for user-entered thresholds; null when valid.</summary>

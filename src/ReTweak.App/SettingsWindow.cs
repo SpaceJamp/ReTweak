@@ -12,10 +12,7 @@ namespace ReTweak.App;
 internal sealed class SettingsWindow : Window
 {
     /// <param name="saveDiagnostics">Writes the diagnostics zip and returns its path.</param>
-    /// <param name="latest">The settings as they are when Save is pressed: the tray can change the fan mode and the connector cut
-    /// while this is open, and saving the copy from when it opened undid that (audit, 2026-11-01).</param>
-    public SettingsWindow(AppSettings current, string? activeLogPath, Func<string> saveDiagnostics, string? powerLimitInfo, string? clockOffsetInfo,
-                          Func<AppSettings>? latest = null)
+    public SettingsWindow(AppSettings current, string? activeLogPath, Func<string> saveDiagnostics, string? powerLimitInfo, string? clockOffsetInfo)
     {
         Title = "ReTweak settings";
         Width = 640;
@@ -454,8 +451,7 @@ internal sealed class SettingsWindow : Window
             if (problem is null && fanBoxes.Any(b => double.IsNaN(V(b)))) problem = "Every fan setting needs a number.";
             var fans = current.Fans with
             {
-                Mode = MainViewModel.FanModeOrder[Math.Max(0, fanMode.SelectedIndex)] is var chosen && chosen == current.Fans.Mode && latest is not null
-                    ? latest().Fans.Mode : chosen, // untouched here: keep what the tray set meanwhile
+                Mode = MainViewModel.FanModeOrder[Math.Max(0, fanMode.SelectedIndex)],
                 SmartTargetHotspotC = V(smartHot),
                 SmartTargetCoreC = V(smartCore),
                 SmartPriority = (SmartPriority)Math.Max(0, smartPriority.SelectedIndex),
@@ -504,7 +500,7 @@ internal sealed class SettingsWindow : Window
                 LogConnector = On(log),
                 LogFolder = (logFolder.Text ?? "").Trim(),
                 PowerLimitPercent = double.IsNaN(V(powerLimit)) ? 100 : (int)Math.Round(V(powerLimit)),
-                ConnectorPowerCut = On(connectorCut) == current.ConnectorPowerCut && latest is not null ? latest().ConnectorPowerCut : On(connectorCut),
+                ConnectorPowerCut = On(connectorCut),
                 CoreClockOffsetMhz = double.IsNaN(V(coreOffset)) ? 0 : (int)Math.Round(V(coreOffset)),
                 MemoryClockOffsetMhz = double.IsNaN(V(memoryOffset)) ? 0 : (int)Math.Round(V(memoryOffset)),
                 UndervoltEnabled = On(undervolt),
@@ -531,10 +527,14 @@ internal sealed class SettingsWindow : Window
                 if (!IsVisible) return; // closed (the window's X) while asking: nothing saved, as the main window applies nothing
             }
 
+            // Only what was changed here goes onto the settings as they are now: the tray, the dashboard or the CLI may
+            // have changed others while this was open, and saving the copy from when it opened undid them.
+            AppSettings? saved = null;
             if (problem is null)
             {
-                try { updated.Save(); }
-                catch (Exception ex) { problem = $"Couldn't save settings: {ex.Message}"; }
+                saved = AppSettings.Update(latest => AppSettings.Merge(latest, current, updated), current, out string? why);
+                // A rule the merge broke (something changed elsewhere meanwhile), an unreadable file or a failed save.
+                if (why is not null) problem = $"Not saved: {why}";
             }
             if (problem is not null)
             {
@@ -546,7 +546,7 @@ internal sealed class SettingsWindow : Window
                 error.Box.BringIntoView();
                 return; // stay open so the user can fix it
             }
-            Close(updated);
+            Close(saved);
         };
     }
 
