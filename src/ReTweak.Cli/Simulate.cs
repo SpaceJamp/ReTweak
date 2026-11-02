@@ -977,6 +977,31 @@ static class Simulate
         finally { Directory.Delete(exDir, recursive: true); }
         Check("Settings export/import: round trip keeps this PC's own, a bad section or junk refused whole", exportOk, exportDetail);
 
+        // Scan advice from the log: median uncapped heavy clock -> cap, an earlier scan under this cap -> start near it, the lowest
+        // crash offset keeps the start under it, hot loads warned; capped minutes and old lines don't count.
+        var advNow = new DateTime(2026, 11, 2, 12, 0, 0, DateTimeKind.Utc);
+        string Line(string msg, string data, int daysAgo = 1) =>
+            $"{{\"t\":\"{advNow.AddDays(-daysAgo):O}\",\"lvl\":\"Info\",\"cat\":\"Fan\",\"msg\":\"{msg}\",\"data\":{data}}}";
+        var advLines = new List<string>();
+        for (int i = 0; i < 12; i++) advLines.Add(Line("minute", $"{{\"HeavyTicks\":60,\"HeavyClockMhz\":{2700 + i * 10},\"HeavyHotspotMaxC\":{70 + i}}}"));
+        for (int i = 0; i < 20; i++) advLines.Add(Line("minute", "{\"HeavyTicks\":60,\"HeavyClockMhz\":2400,\"CapMhz\":2400}"));     // capped
+        advLines.Add(Line("minute", "{\"HeavyTicks\":60,\"HeavyClockMhz\":1000}", daysAgo: 40));                                 // too old
+        advLines.Add(Line("undervolt scan ended", "{\"phase\":\"Done\",\"Offset\":150,\"Cap\":2700}"));
+        advLines.Add(Line("driver error", "{\"coreOffsetMhz\":120}"));
+        advLines.Add("{ torn line");
+        var advSettings = new AppSettings { UndervoltEnabled = true, CoreClockCapMhz = 2700, ScanHotLimitC = 75 };
+        var adv = ScanAdvice.From(advLines, advSettings, advNow);
+        // 12 uncapped minutes 2700..2810: median 2755 -> 2745; scan kept +150, start 150-90 = +60 (under the +120 crash)
+        bool advCap = adv.CapMhz == 2745, advStart = adv.StartOffsetMhz == 60;
+        bool advHot = adv.Notes.Any(n => n.Contains("over the scan's 75 °C limit"));
+        var advCrashFirst = ScanAdvice.From([Line("undervolt scan ended", "{\"phase\":\"Done\",\"Offset\":150}"), Line("driver error", "{\"coreOffsetMhz\":45}")],
+                                            advSettings, advNow);                                                                   // start would pass the crash: +0 (none)
+        var advEmpty = ScanAdvice.From([], advSettings, advNow);
+        Check("Scan advice from the log: cap from the uncapped heavy clock, start under an earlier result and any crash, heat warned",
+              advCap && advStart && advHot && advCrashFirst.StartOffsetMhz is null && advEmpty is { CapMhz: null, StartOffsetMhz: null, Notes.Count: 1 },
+              $"cap {adv.CapMhz?.ToString() ?? "none"} MHz, start {adv.StartOffsetMhz?.ToString("+0;-0;0") ?? "none"}, heat warned {advHot}; " +
+              $"crash at +45 under a +150 result: start {advCrashFirst.StartOffsetMhz?.ToString() ?? "none"}; empty log: {advEmpty.Notes[0][..40]}...");
+
         // Efficiency: MHz per W over the last minute under load; idle seconds don't count, a minute without load clears it.
         var eff = new Efficiency();
         int effClock = 0;

@@ -137,6 +137,22 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public bool CanStartScan { get => _canStartScan; private set => Set(ref _canStartScan, value); }
 
     public string? StartScan() { var why = _control.StartScan(); UpdateScan(); return why; }
+
+    /// <summary>What the diagnostic log suggests for the scan (slow: reads the log files; call off the UI thread).</summary>
+    public ScanAdvice ScanAdvice() => Core.ScanAdvice.FromLogs(_settings, DateTime.UtcNow, Diag.Folder, Diag.DefaultFolder,
+                                                                OperatingSystem.IsLinux() ? "/var/log/retweak" : null);
+
+    /// <summary>Uses the suggested cap and starting offset; the error, or null.</summary>
+    public string? UseScanAdvice(ScanAdvice advice)
+    {
+        var updated = AppSettings.Update(x => x with
+        {
+            CoreClockCapMhz = advice.CapMhz ?? x.CoreClockCapMhz,
+            CoreClockOffsetMhz = advice.StartOffsetMhz ?? x.CoreClockOffsetMhz,
+        }, _settings, out string? error);
+        if (error is null) Apply(updated);
+        return error;
+    }
     public void ScanCrashed() { _control.ScanCrashed(); UpdateScan(); }
     public void CancelScan() { _control.CancelScan(); UpdateScan(); }
     /// <summary>A scan an earlier run didn't finish: backs off its offset (once, at start, after the tray exists).</summary>

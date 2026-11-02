@@ -212,7 +212,7 @@ public sealed class GpuControl : IDisposable
         {
             var o = Fan.Options;
             double? target = o.Mode != FanMode.Smart ? null : Fan.SmartProfile?.TargetHotspotC; // the one actually used (light-game rule included)
-            if (_minute.Add(TimeSpan.FromMilliseconds(Environment.TickCount64), s, st, Fan.FailsafeActive, target) is { } summary)
+            if (_minute.Add(TimeSpan.FromMilliseconds(Environment.TickCount64), s, st, Fan.FailsafeActive, target, CoreClockCap, _coreOffsetApplied) is { } summary)
             {
                 Diag.Info(DiagCategory.Fan, "minute", summary);
                 // The learned model against what happened, so it can be judged from the Info log (the Debug ticks rotate away).
@@ -543,7 +543,7 @@ public sealed class GpuControl : IDisposable
 
     private void ScanEnded(UndervoltScan scan)
     {
-        Diag.Info(DiagCategory.Settings, "undervolt scan ended", new { phase = scan.Is.ToString(), scan.Offset, scan.Why, scan.Gain });
+        Diag.Info(DiagCategory.Settings, "undervolt scan ended", new { phase = scan.Is.ToString(), scan.Offset, scan.Why, scan.Gain, Cap = _scanCap });
         Notice?.Invoke("ReTweak: undervolt scan " + (scan.Is == UndervoltScan.Phase.Done ? "done" : "stopped"), scan.Status);
     }
 

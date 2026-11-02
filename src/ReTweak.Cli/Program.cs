@@ -101,6 +101,17 @@ if (args.Contains("--settings"))
     return;
 }
 
+// What the diagnostic log suggests for the undervolt scan (the window asks before its scan; this is for Linux headless).
+if (args.Contains("--scan-advice"))
+{
+    var settings = AppSettings.Load((OperatingSystem.IsLinux() ? ServiceLink.FollowedSettings(out _) : null) ?? AppSettings.FilePath);
+    var advice = ScanAdvice.FromLogs(settings, DateTime.UtcNow, Diag.DefaultFolder, OperatingSystem.IsLinux() ? "/var/log/retweak" : null);
+    foreach (var note in advice.Notes) Console.WriteLine(note);
+    if (advice.CapMhz is int cap) Console.WriteLine($"To use the cap: --set CoreClockCapMhz {cap}");
+    if (advice.StartOffsetMhz is int start) Console.WriteLine($"To start from there: --set CoreClockOffsetMhz {start}");
+    return;
+}
+
 // Settings to and from a file (a backup, or another PC): Linux has no Settings window to do it from when headless.
 int exportIdx = Array.IndexOf(args, "--export-settings"), importIdx = Array.IndexOf(args, "--import-settings");
 if (exportIdx >= 0 || importIdx >= 0)

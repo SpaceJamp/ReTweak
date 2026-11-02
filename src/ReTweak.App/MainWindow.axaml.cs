@@ -180,6 +180,24 @@ public sealed partial class MainWindow : Window
 
     private async void ScanStart_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
+        // What the log says first: a cap from the clock your loads hold, a start near an earlier result, crashes, heat.
+        var advice = await Task.Run(ViewModel.ScanAdvice);
+        string notes = string.Join("\n\n", advice.Notes);
+        if (advice.CapMhz is not null || advice.StartOffsetMhz is not null)
+        {
+            string what = string.Join(" and ", new[]
+            {
+                advice.CapMhz is int c ? $"a cap of {c:N0} MHz" : "",
+                advice.StartOffsetMhz is int st ? $"a start at {st:+0;-0;0} MHz" : "",
+            }.Where(t => t.Length > 0));
+            if (await SettingsWindow.Ask(this, "From your logs", $"{notes}\n\nUse {what}?", "Use these", "Keep mine")
+                && ViewModel.UseScanAdvice(advice) is { } adviceWhy)
+            {
+                await SettingsWindow.Message(this, "Undervolt scan", $"The suggestions weren't saved: {adviceWhy}.");
+                return;
+            }
+        }
+        else await SettingsWindow.Message(this, "From your logs", notes);
         if (!await SettingsWindow.Ask(this, "Find your undervolt?",
                 "ReTweak raises the core offset under the undervolt's clock cap while the card is under heavy load: 45 MHz every 90 " +
                 "seconds until something crashes, then back to the last step that held and 15 MHz every 3 minutes until the next " +

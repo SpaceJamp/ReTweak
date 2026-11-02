@@ -14,7 +14,10 @@ public sealed record FanMinuteSummary(
     IReadOnlyList<int>? FanRpmAvg = null,                    // each fan's average RPM: one far below the others is failing or blocked
     uint? PcieReplays = null, uint PcieReplaysAdded = 0,     // the card's PCIe retry counter, and how much it rose this minute
     double? EnergyWh = null,                                 // energy the card used this minute (its own counter)
-    IReadOnlyList<ProgramShare>? TopPrograms = null);        // the programs using the GPU most this minute
+    IReadOnlyList<ProgramShare>? TopPrograms = null,         // the programs using the GPU most this minute
+    // Under heavy load (GPU 90 %+, the undervolt scan's rule): seconds, average core clock and hottest hotspot (the core
+    // without one), with the undervolt cap and core offset in force; what the scan's suggestions are made from.
+    int HeavyTicks = 0, double? HeavyClockMhz = null, double? HeavyHotspotMaxC = null, int? CapMhz = null, int? CoreOffsetMhz = null);
 
 /// <summary>A program's average GPU share (SM %) over a minute. Name null when the process has exited or can't be read.</summary>
 public sealed record ProgramShare(string? Name, int Pid, double SmAvg);
@@ -41,6 +44,10 @@ public sealed class FanMinute
     private ulong? _energy, _energyAtStart;  // the same for the energy counter
     private readonly Dictionary<int, double> _programs = [];
     private int _programTicks;
+    private readonly List<double> _heavyClock = [];
+    private double? _heavyHot;
+    private int _heavyTicks;
+    private int? _cap, _offset;
     /// <summary>Looks up a program's name by process id (null if gone). Replaceable for the simulation.</summary>
     public Func<int, string?> ProgramName { get; init; } = pid =>
     {
@@ -49,7 +56,9 @@ public sealed class FanMinute
     };
 
     /// <summary>Adds one tick; returns the summary when a minute has passed since the first tick of this one.</summary>
-    public FanMinuteSummary? Add(TimeSpan now, GpuSnapshot s, FanStatus st, bool failsafe, double? targetC)
+    /// <param name="capMhz">The undervolt cap on the card, null without one.</param>
+    /// <param name="coreOffsetMhz">The core offset ReTweak set, null when it set none.</param>
+    public FanMinuteSummary? Add(TimeSpan now, GpuSnapshot s, FanStatus st, bool failsafe, double? targetC, int? capMhz = null, int? coreOffsetMhz = null)
     {
         _start ??= now;
         _ticks++;
@@ -87,6 +96,13 @@ public sealed class FanMinute
             _programTicks++;
             foreach (var (pid, sm) in loads) _programs[pid] = _programs.GetValueOrDefault(pid) + sm;
         }
+        if (s.GpuUtilization >= UndervoltScan.HeavyLoadPercent)
+        {
+            _heavyTicks++;
+            if (s.CoreClockMhz is uint mhz) _heavyClock.Add(mhz);
+            if ((s.HotspotC ?? s.CoreTempC) is double hh) _heavyHot = Math.Max(_heavyHot ?? hh, hh);
+        }
+        (_cap, _offset) = (capMhz, coreOffsetMhz);
         if (now - _start < Length) return null;
 
         static double? Avg(List<double> v) => v.Count > 0 ? Math.Round(v.Average(), 1) : null;
@@ -105,7 +121,8 @@ public sealed class FanMinute
             _programTicks > 0
                 ? _programs.Select(kv => (Pid: kv.Key, Avg: kv.Value / _programTicks)).Where(x => x.Avg >= 1).OrderByDescending(x => x.Avg).Take(3)
                            .Select(x => new ProgramShare(ProgramName(x.Pid), x.Pid, Math.Round(x.Avg, 1))).ToList()
-                : null);
+                : null,
+            _heavyTicks, Avg(_heavyClock), _heavyHot is double hm ? Math.Round(hm, 1) : null, _cap, _offset);
         _start = null;
         _activities.Clear(); _fans.Clear(); _core.Clear(); _hotspot.Clear(); _average.Clear(); _power.Clear();
         _limits.Clear(); _rpmSums.Clear();
@@ -114,6 +131,8 @@ public sealed class FanMinute
         _energyAtStart = null;
         _programs.Clear();
         _programTicks = 0;
+        _heavyClock.Clear();
+        (_heavyHot, _heavyTicks) = (null, 0);
         _target = null;
         return summary;
     }
