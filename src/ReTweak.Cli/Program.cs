@@ -227,12 +227,12 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
     // --run: the saved settings, power limit included. --fan <mode>: a quick test with defaults (power left alone).
     AppSettings settings;
     // Linux service: the window's settings file when it was turned on from there (ServiceLink), else root's own.
-    string? refused = null;
-    string? follow = saved && OperatingSystem.IsLinux() ? ServiceLink.FollowedSettings(out refused) : null;
+    var follower = saved && OperatingSystem.IsLinux() ? new SettingsFollower() : null;
+    string? follow = follower?.FollowedPath;
     if (saved)
     {
-        if (refused is not null) Console.WriteLine($"Not following the window's settings: {refused}");
-        settings = follow is null ? AppSettings.Load() : FollowedLoad(follow) ?? AppSettings.Load(); // root's own if the window's won't read
+        if (follower?.Refused is { } refused) Console.WriteLine($"Not following the window's settings: {refused}");
+        settings = follower?.Initial() ?? AppSettings.Load(); // root's own if the window's won't read
         // Under sudo this is root's home (/root/.local/share/...), not yours: say which file, so defaults aren't a surprise.
         string file = follow ?? AppSettings.FilePath;
         Console.WriteLine(follow is not null ? $"Settings: following {file} (the window's; changes there apply within 5 s)"
@@ -281,36 +281,29 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
     var started = System.Diagnostics.Stopwatch.StartNew();
     int result = 0;
     string? lastText = null;
-    DateTime? followStamp = follow is not null && File.Exists(follow) ? File.GetLastWriteTimeUtc(follow) : null;
-    var nextFollowCheck = TimeSpan.FromSeconds(5);
+    var nextFollowCheck = SettingsFollower.Every;
     do
     {
-        // The window saved its settings: apply them (checked again each time, in case the path became a link).
-        if (follow is not null && started.Elapsed >= nextFollowCheck)
+        // The window saved its settings: apply them (SettingsFollower: changed and readable only).
+        if (follower is not null && started.Elapsed >= nextFollowCheck)
         {
-            nextFollowCheck = started.Elapsed + TimeSpan.FromSeconds(5);
-            string? now = ServiceLink.FollowedSettings(out string? why);
-            DateTime? stamp = now is not null && File.Exists(now) ? File.GetLastWriteTimeUtc(now) : null;
-            if (now is null) Console.WriteLine($"Stopped following the window's settings: {why ?? "service-owner removed"}");
-            else if (stamp != followStamp)
+            nextFollowCheck = started.Elapsed + SettingsFollower.Every;
+            var (what, fresh, why) = follower.Check();
+            follow = follower.FollowedPath;
+            if (what == SettingsFollower.Outcome.Stopped) Console.WriteLine($"Stopped following the window's settings: {why}");
+            else if (what == SettingsFollower.Outcome.Kept)
             {
-                if ((stamp is null ? null : FollowedLoad(now)) is not { } loaded)
-                {
-                    // Missing or not readable (half-written or broken by hand): Load gives defaults, which would set the
-                    // power limit to 100 %, the offsets to 0 and the cap off. Keep what's running until it's readable again.
-                    Console.WriteLine($"{DateTime.Now:HH:mm:ss}  the window's settings are missing or unreadable: keeping the current ones");
-                    Diag.Warn(DiagCategory.Settings, "followed settings missing or unreadable: kept the current ones", new { file = now, problems = AppSettings.LoadProblems });
-                }
-                else
-                {
-                    settings = loaded;
-                    control.Apply(settings);
-                    alerts.Options = settings.Alerts;
-                    Console.WriteLine($"{DateTime.Now:HH:mm:ss}  settings changed in the window: applied ({settings.Fans.Mode}, power limit {settings.PowerLimitPercent} %)");
-                    Diag.Info(DiagCategory.Settings, "settings followed from the window", new { file = now, problems = AppSettings.LoadProblems });
-                }
+                Console.WriteLine($"{DateTime.Now:HH:mm:ss}  the window's settings changed but can't be used ({why}): keeping the current ones");
+                Diag.Warn(DiagCategory.Settings, "followed settings not used: kept the current ones", new { file = follow, why });
             }
-            (follow, followStamp) = (now, stamp);
+            else if (what == SettingsFollower.Outcome.Applied && fresh is not null)
+            {
+                settings = fresh;
+                control.Apply(settings);
+                alerts.Options = settings.Alerts;
+                Console.WriteLine($"{DateTime.Now:HH:mm:ss}  settings changed in the window: applied ({settings.Fans.Mode}, power limit {settings.PowerLimitPercent} %)");
+                Diag.Info(DiagCategory.Settings, "settings followed from the window", new { file = follow });
+            }
         }
         var s = monitor.Sample(gpu.Index, includeConnector: false);
         var st = control.Tick(s)!; // a GPU with fans: picked above
@@ -410,16 +403,4 @@ static TimeSpan? Duration(string[] args)
     if (i + 1 < args.Length && int.TryParse(args[i + 1], out int secs) && secs > 0) return TimeSpan.FromSeconds(secs);
     Console.WriteLine("Usage: --duration <seconds>, a whole number above 0");
     return null;
-}
-
-// The followed settings file can't be parsed (Load then falls back to defaults).
-// The window's settings as the service follows them, or null when they can't be read: damaged (Load would give defaults,
-// setting the power limit to 100 %, the offsets to 0 and the cap off), or not read within 2 s. A FIFO in place of the
-// file blocks the read until someone writes to it, which stopped the whole loop: fans, cuts, status (audit, 2026-11-01).
-// shortcut: a read that never returns keeps its thread; one every 5 s while the FIFO stays, fine until a service restart.
-static AppSettings? FollowedLoad(string path)
-{
-    var read = Task.Run(() => (Settings: AppSettings.Load(path), Problems: AppSettings.LoadProblems));
-    if (!read.Wait(TimeSpan.FromSeconds(2))) return null;
-    return read.Result.Problems.Any(p => p.StartsWith("settings.json unreadable", StringComparison.Ordinal)) ? null : read.Result.Settings;
 }

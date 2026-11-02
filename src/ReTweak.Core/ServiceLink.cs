@@ -67,3 +67,80 @@ public static class ServiceLink
         catch (Exception ex) { refused = ex.Message; return null; }
     }
 }
+
+/// <summary>
+/// The Linux service following the window's settings file (<see cref="ServiceLink.FollowedSettings"/>), checked every
+/// <see cref="Every"/>: new settings only when the file changed and reads cleanly. Moved out of the CLI's --run loop so the
+/// simulation can test it: that loop hung on a FIFO, applied defaults from a broken file and lost track of a removed
+/// owner (audit, 2026-11-01).
+/// </summary>
+public sealed class SettingsFollower
+{
+    public static readonly TimeSpan Every = TimeSpan.FromSeconds(5);
+    public enum Outcome { Unchanged, Applied, Kept, Stopped }
+
+    private readonly string? _ownerFile;
+    private readonly Func<string, AppSettings?> _load;
+    private readonly TimeSpan _timeout;
+    private DateTime? _stamp;
+
+    /// <summary>The settings file followed now, or null: none set, refused, or stopped.</summary>
+    public string? FollowedPath { get; private set; }
+    /// <summary>Why a set owner file wasn't followed (not a plain absolute path), or null.</summary>
+    public string? Refused { get; }
+
+    /// <param name="ownerFile">root's service-owner by default; a test passes its own.</param>
+    /// <param name="load">Reads a settings file, null when it won't read cleanly; a test passes a slow one.</param>
+    /// <param name="timeout">How long a read may take: a FIFO in place of the file blocks it until someone writes.</param>
+    public SettingsFollower(string? ownerFile = null, Func<string, AppSettings?>? load = null, TimeSpan? timeout = null)
+    {
+        _ownerFile = ownerFile;
+        _load = load ?? LoadClean;
+        _timeout = timeout ?? TimeSpan.FromSeconds(2);
+        FollowedPath = ServiceLink.FollowedSettings(out string? refused, ownerFile);
+        Refused = refused;
+        _stamp = Stamp(FollowedPath);
+    }
+
+    /// <summary>The followed settings for the start, or null when nothing is followed or the file won't read.</summary>
+    public AppSettings? Initial() => FollowedPath is null ? null : Read(FollowedPath);
+
+    /// <summary>
+    /// One check. Applied: the file changed and read cleanly (Settings). Kept: it changed but is missing, unreadable or
+    /// too slow, so the running settings stay (Load would give defaults: power 100 %, offsets 0, cap off). Stopped: the
+    /// owner file is gone or no longer points at a plain path (Why). Unchanged otherwise.
+    /// </summary>
+    public (Outcome What, AppSettings? Settings, string? Why) Check()
+    {
+        if (FollowedPath is null) return (Outcome.Unchanged, null, null);
+        string? now = ServiceLink.FollowedSettings(out string? why, _ownerFile);
+        if (now is null)
+        {
+            FollowedPath = null;
+            return (Outcome.Stopped, null, why ?? "service-owner removed");
+        }
+        var stamp = Stamp(now);
+        bool changed = stamp != _stamp || now != FollowedPath;
+        (FollowedPath, _stamp) = (now, stamp);
+        if (!changed) return (Outcome.Unchanged, null, null);
+        if (stamp is null) return (Outcome.Kept, null, "the file is missing");
+        return Read(now) is { } fresh ? (Outcome.Applied, fresh, null)
+             : (Outcome.Kept, null, $"unreadable, or not read within {_timeout.TotalSeconds:0.#} s");
+    }
+
+    // shortcut: a read that never returns (a FIFO nobody writes) keeps its thread; one per change while it stays, fine
+    // until the service restarts.
+    private AppSettings? Read(string path)
+    {
+        var read = Task.Run(() => _load(path));
+        return read.Wait(_timeout) ? read.Result : null;
+    }
+
+    private static AppSettings? LoadClean(string path)
+    {
+        var settings = AppSettings.Load(path);
+        return AppSettings.LoadProblems.Any(p => p.StartsWith("settings.json unreadable", StringComparison.Ordinal)) ? null : settings;
+    }
+
+    private static DateTime? Stamp(string? path) => path is not null && File.Exists(path) ? File.GetLastWriteTimeUtc(path) : null;
+}
