@@ -130,7 +130,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
     /// <summary>The undervolt scan's progress or result; empty when none ran this session.</summary>
     public string ScanText { get => _scanText; private set => Set(ref _scanText, value); }
     public bool ScanRunning { get => _scanRunning; private set => Set(ref _scanRunning, value); }
-    /// <summary>The scan can start: the undervolt is on and this window controls the card.</summary>
+    /// <summary>The scan button shows: this window controls the card and no scan runs (it checks the undervolt on start).</summary>
     public bool CanStartScan { get => _canStartScan; private set => Set(ref _canStartScan, value); }
 
     public string? StartScan() { var why = _control.StartScan(); UpdateScan(); return why; }
@@ -144,7 +144,9 @@ public sealed partial class MainViewModel : Observable, IDisposable
         var scan = _control.Scan;
         ScanText = scan?.Status ?? "";
         ScanRunning = scan?.Is == UndervoltScan.Phase.Running;
-        CanStartScan = !ScanRunning && _control.InControl && _control.CoreClockCap is not null;
+        // Shown whenever this window controls the card: hidden until the undervolt was on, nobody found it (2026-11-01).
+        // Starting without the undervolt says what to turn on first.
+        CanStartScan = !ScanRunning && _control.InControl;
     }
     /// <summary>"boost 2760 · base 2295 MHz": the card's rated clocks, as GPU Tweak III shows them; empty where unknown (Linux).</summary>
     public string RatedClocks => _monitor.RatedCoreClocks(_gpu) is var (b, boost) ? $"boost {boost} · base {b} MHz" : "";
