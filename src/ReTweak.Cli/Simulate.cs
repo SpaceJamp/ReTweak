@@ -948,6 +948,49 @@ static class Simulate
               $"Desktop in Auto {inAuto} %, Gaming (none set) {noneSet} %, Fixed mode {fixedMode} %, adapt off {noAdapt} %; 20 %: {tooLow ?? "accepted"}; " +
               $"40 % in a file: {(onlyDropped ? "dropped alone" : "reset more")}");
 
+        // The guided undervolt scan: steps only under heavy load, pauses at a failsafe, backs off two steps at a driver
+        // error or a crash you report, cancel restores, stops at +1000, and a scan the PC didn't survive backs off next start.
+        string scanFile = Path.Combine(Path.GetTempPath(), $"retweak-scan-{Guid.NewGuid():N}.json");
+        string scanDetail;
+        bool scanOk;
+        try
+        {
+            var sec = TimeSpan.FromSeconds(1);
+            var scan = new UndervoltScan(0, scanFile);
+            int? step = null;
+            for (int t = 0; t < 600; t++) step ??= scan.Tick(sec, 40, false, false);          // 10 min light: no step
+            bool idleNoStep = step is null && scan.Offset == 0;
+            for (int t = 0; t < 180; t++) step = scan.Tick(sec, 98, false, false) ?? step;     // 3 min heavy: +15
+            int firstStep = scan.Offset;
+            for (int t = 0; t < 100; t++) scan.Tick(sec, 98, true, false);                      // failsafe: paused
+            bool paused = scan.Paused && scan.Offset == 15;
+            for (int t = 0; t < 360; t++) scan.Tick(sec, 98, false, false);                     // +30, +45
+            bool savedMidway = UndervoltScan.Unfinished(scanFile) is { Reached: 45, Keep: 15 }; // as if the PC crashed at +45
+            int kept = scan.Tick(sec, 98, false, driverError: true) ?? -1;
+            var crash = new UndervoltScan(60, scanFile);
+            int afterCrash = crash.Crashed();
+            var cancel = new UndervoltScan(30, scanFile);
+            for (int t = 0; t < 180; t++) cancel.Tick(sec, 98, false, false);
+            int restored = cancel.Cancel();
+            var top = new UndervoltScan(AppSettings.CoreOffsetMaxMhz - 10, scanFile);
+            for (int t = 0; t < 180; t++) top.Tick(sec, 98, false, false);
+            bool leftoverGone = UndervoltScan.Unfinished(scanFile) is null;
+            // The result shows what the kept offset gained under load (power-limited: a higher clock at the same limit).
+            var gain = new UndervoltScan(0, scanFile);
+            for (int stepNo = 0; stepNo < 3; stepNo++)
+                for (int t = 0; t < 180; t++) gain.Tick(sec, 98, false, false, (uint)(2366 + 40 * stepNo), 351 - 5 * stepNo);
+            gain.Crashed(); // at +45: keeps +15
+            bool gainShown = gain.Gain == $"under load {2366:N0} MHz at 351 W → {2406:N0} MHz at 346 W";
+            scanOk = idleNoStep && firstStep == 15 && paused && savedMidway && kept == 15 && scan.Is == UndervoltScan.Phase.Done
+                     && afterCrash == 30 && restored == 30 && top.Is == UndervoltScan.Phase.Done && top.Offset == AppSettings.CoreOffsetMaxMhz - 10
+                     && leftoverGone && gainShown;
+            scanDetail = $"light 10 min: {(idleNoStep ? "no step" : "STEPPED")}; heavy 3 min: +{firstStep}; paused at failsafe: {paused}; " +
+                         $"PC crash at +45 keeps +15: {savedMidway}; driver error at +45 kept +{kept}; crash at +60 kept +{afterCrash}; " +
+                         $"cancel back to +{restored}; at the top: {top.Why}; gain: {gain.Gain ?? "none"}";
+        }
+        finally { File.Delete(scanFile); }
+        Check("Undervolt scan: steps under load only, backs off two steps at a driver error or crash, cancel restores", scanOk, scanDetail);
+
         // Clock offsets, no overclocking: 0 or below, except the core offset under the undervolt's cap. Out of range refused
         // (the same check resets a hand-edited settings.json on load).
         var undervolt = new AppSettings().With("UndervoltEnabled", "true");

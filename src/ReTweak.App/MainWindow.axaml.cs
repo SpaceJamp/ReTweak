@@ -71,6 +71,7 @@ public sealed partial class MainWindow : Window
             Opened += async (_, _) => await OfferService();
             _ = AddLinuxTrayAsync();
         }
+        ViewModel.ResumeUnfinishedScan(); // after the tray exists, so its notice shows
         Closed += (_, _) =>
         {
             Notifications.Tray = null;
@@ -176,6 +177,21 @@ public sealed partial class MainWindow : Window
         Closing += OnClosing;
         Closed += (_, _) => _linuxTray.Dispose();
     }
+
+    private async void ScanStart_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (!await SettingsWindow.Ask(this, "Find your undervolt?",
+                "ReTweak raises the core offset 15 MHz at a time under the undervolt's clock cap, after every 3 minutes of heavy load, " +
+                "and keeps the last step before trouble. Run a heavy load now and keep it running: a demanding game or a stress test " +
+                "such as FurMark. Time without load doesn't count.\n\nFinding the limit means meeting it once: the game, the test or the " +
+                "NVIDIA driver may crash (the screen can go black for a few seconds). Save your work first. The cap holds the clock and " +
+                "ReTweak never sets a voltage, so the card itself is safe. It stops by itself at an NVIDIA driver error; if something " +
+                "crashes without one, press \"It crashed\". Cancel puts your offset back.", "Start", "Not now")) return;
+        if (ViewModel.StartScan() is { } why) await SettingsWindow.Message(this, "Undervolt scan", $"The scan didn't start: {why}.");
+    }
+
+    private void ScanCrashed_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => ViewModel.ScanCrashed();
+    private void ScanCancel_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => ViewModel.CancelScan();
 
     public void ShowFromTray()
     {

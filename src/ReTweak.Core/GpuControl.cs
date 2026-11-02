@@ -57,6 +57,11 @@ public sealed class GpuControl : IDisposable
     public event Action<string, string>? Notice;
     /// <summary>The emergency cut started or ended.</summary>
     public event Action? EmergencyChanged;
+    /// <summary>The undervolt scan changed the core offset (the new settings, saved): the window applies them too.</summary>
+    public event Action<AppSettings>? SettingsChanged;
+
+    /// <summary>The guided undervolt scan (<see cref="UndervoltScan"/>), while one runs or until the next starts.</summary>
+    public UndervoltScan? Scan { get; private set; }
 
     public GpuControl(GpuMonitor monitor, int gpu)
     {
@@ -132,7 +137,14 @@ public sealed class GpuControl : IDisposable
             if (_sessionEnergyFirst is null || mj < _sessionEnergyLast) (_sessionEnergyFirst, _sessionStartedAt) = (mj, Environment.TickCount64); // first, or the driver restarted
             _sessionEnergyLast = mj;
         }
-        CheckDriverErrors(s);
+        bool driverError = CheckDriverErrors(s);
+        if (Scan is { Is: UndervoltScan.Phase.Running } scan && InControl)
+        {
+            var dt = _lastScanTick is DateTime last ? TimeSpan.FromSeconds(Math.Clamp((nowUtc - last).TotalSeconds, 0, 2)) : TimeSpan.Zero;
+            _lastScanTick = nowUtc;
+            if (scan.Tick(dt, s.GpuUtilization, Fan.FailsafeActive, driverError, s.CoreClockMhz, s.PowerWatts) is int offset)
+                ScanSetOffset(offset);
+        }
         // Info and up: one summary line a minute, enough to check a tuning without the per-tick Debug log.
         if (Diag.IsOn(DiagLevel.Info))
         {
@@ -295,7 +307,8 @@ public sealed class GpuControl : IDisposable
     /// NVIDIA driver errors and resets, logged with the clock offsets and readings at the time: an offset set too high
     /// shows up here first. Linux: NVML's Xid events, every tick. Windows: the System event log, once a minute.
     /// </summary>
-    private void CheckDriverErrors(GpuSnapshot s)
+    /// <returns>True when a new driver error arrived (not one from before this start).</returns>
+    private bool CheckDriverErrors(GpuSnapshot s)
     {
         var errors = new List<DriverError>();
         if (OperatingSystem.IsLinux())
@@ -309,7 +322,7 @@ public sealed class GpuControl : IDisposable
         // Windows' first check looks back a day: those are from before this start, logged but not notified.
         bool earlier = OperatingSystem.IsWindows() && !_driverChecked;
         _driverChecked = true;
-        if (errors.Count == 0) return;
+        if (errors.Count == 0) return false;
         int core = _monitor.ClockOffset(_gpu, false)?.Offset ?? 0, memory = _monitor.ClockOffset(_gpu, true)?.Offset ?? 0;
         foreach (var e in errors)
             Diag.Write(earlier ? DiagLevel.Info : DiagLevel.Error, DiagCategory.Driver, earlier ? "earlier driver error" : "driver error", new
@@ -325,6 +338,56 @@ public sealed class GpuControl : IDisposable
                 $"The driver reported an error ({errors[^1].Source}) with clock offsets set (core {core:+0;-0}, memory {memory:+0;-0} MHz). " +
                 "If games crash or the screen flickers, lower them in Settings → Clocks.");
         }
+        return !earlier;
+    }
+
+    private DateTime? _lastScanTick;
+
+    /// <summary>
+    /// Starts the guided undervolt scan from the core offset now, or says why it can't: it needs control of the card and
+    /// the undervolt's clock cap actually set (a positive offset is refused without it).
+    /// </summary>
+    public string? StartScan()
+    {
+        if (!InControl) return "ReTweak isn't controlling the card (run it as administrator, and close other ReTweaks)";
+        if (!_settings.UndervoltEnabled || _capApplied is not > 0) return "turn on the undervolt (Settings → Clocks) first: the scan raises the offset under its clock cap";
+        if (Scan is { Is: UndervoltScan.Phase.Running }) return "a scan is already running";
+        Scan = new UndervoltScan(_settings.CoreClockOffsetMhz);
+        _lastScanTick = null;
+        Diag.Info(DiagCategory.Settings, "undervolt scan started", new { offset = Scan.StartOffset, cap = _capSet });
+        return null;
+    }
+
+    /// <summary>You saw a crash the driver didn't report: back off two steps and keep that.</summary>
+    public void ScanCrashed() { if (Scan is { Is: UndervoltScan.Phase.Running } scan) ScanSetOffset(scan.Crashed()); }
+
+    /// <summary>Stops the scan and puts the offset back to where it started.</summary>
+    public void CancelScan() { if (Scan is { Is: UndervoltScan.Phase.Running } scan) ScanSetOffset(scan.Cancel()); }
+
+    /// <summary>
+    /// A scan an earlier run didn't finish (the PC crashed or ReTweak was ended at that step): sets the backed-off offset
+    /// and returns the saved settings, or null when there was none. Call once at start, in control.
+    /// </summary>
+    public AppSettings? ResumeUnfinishedScan()
+    {
+        if (!InControl || UndervoltScan.Unfinished() is not var (reached, keep)) return null;
+        var updated = AppSettings.Update(x => x with { CoreClockOffsetMhz = keep }, _settings);
+        Apply(updated);
+        Diag.Warn(DiagCategory.Settings, "undervolt scan didn't finish: backed off", new { reached, keep });
+        Notice?.Invoke("ReTweak: undervolt scan didn't finish",
+            $"The PC or ReTweak stopped during the scan at +{reached} MHz, so that may not be stable: the core offset is now +{keep} MHz.");
+        return updated;
+    }
+
+    private void ScanSetOffset(int offset)
+    {
+        var updated = AppSettings.Update(x => x with { CoreClockOffsetMhz = offset }, _settings, out string? error);
+        Apply(updated);
+        SettingsChanged?.Invoke(updated);
+        var scan = Scan!;
+        Diag.Info(DiagCategory.Settings, "undervolt scan", new { phase = scan.Is.ToString(), offset, scan.Why, scan.Gain, error });
+        if (scan.Is != UndervoltScan.Phase.Running)
+            Notice?.Invoke("ReTweak: undervolt scan " + (scan.Is == UndervoltScan.Phase.Done ? "done" : "cancelled"), scan.Status);
     }
 
     /// <summary>Connector alerts that mean too much current, or current going where it shouldn't: a cut helps.</summary>

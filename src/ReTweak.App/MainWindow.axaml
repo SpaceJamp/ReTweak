@@ -78,6 +78,16 @@
                         <TextBlock Text="{Binding CoreOffset}" Classes="caption" IsVisible="{Binding CoreOffset, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                         <TextBlock Text="{Binding ClockLimit}" Classes="caption" TextWrapping="Wrap"
                                    IsVisible="{Binding ClockLimit, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                        <TextBlock Text="{Binding ScanText}" Classes="caption" TextWrapping="Wrap"
+                                   IsVisible="{Binding ScanText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                        <WrapPanel Margin="0,6,0,0">
+                            <Button Content="Find undervolt" Click="ScanStart_Click" IsVisible="{Binding CanStartScan}" Padding="8,2" FontSize="12" Margin="0,0,6,0"
+                                    ToolTip.Tip="Raises the core offset under the undervolt's cap while you run a heavy load, and keeps the last stable one" />
+                            <Button Content="It crashed" Click="ScanCrashed_Click" IsVisible="{Binding ScanRunning}" Padding="8,2" FontSize="12" Margin="0,0,6,0"
+                                    ToolTip.Tip="The game or test crashed: back off two steps and keep that" />
+                            <Button Content="Cancel" Click="ScanCancel_Click" IsVisible="{Binding ScanRunning}" Padding="8,2" FontSize="12"
+                                    ToolTip.Tip="Stop the scan and put the offset back where it started" />
+                        </WrapPanel>
                     </StackPanel>
                 </Border>
                 <Border Grid.Row="1" Grid.Column="3" Classes="card">

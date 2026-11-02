@@ -124,6 +124,28 @@ public sealed partial class MainViewModel : Observable, IDisposable
     private string _coreOffset = "", _memoryOffset = "";
     /// <summary>"offset +150 MHz" under the clock while the card has one set, else empty (hidden).</summary>
     public string CoreOffset { get => _coreOffset; private set => Set(ref _coreOffset, value); }
+
+    private string _scanText = "";
+    private bool _scanRunning, _canStartScan;
+    /// <summary>The undervolt scan's progress or result; empty when none ran this session.</summary>
+    public string ScanText { get => _scanText; private set => Set(ref _scanText, value); }
+    public bool ScanRunning { get => _scanRunning; private set => Set(ref _scanRunning, value); }
+    /// <summary>The scan can start: the undervolt is on and this window controls the card.</summary>
+    public bool CanStartScan { get => _canStartScan; private set => Set(ref _canStartScan, value); }
+
+    public string? StartScan() { var why = _control.StartScan(); UpdateScan(); return why; }
+    public void ScanCrashed() { _control.ScanCrashed(); UpdateScan(); }
+    public void CancelScan() { _control.CancelScan(); UpdateScan(); }
+    /// <summary>A scan an earlier run didn't finish: backs off its offset (once, at start, after the tray exists).</summary>
+    public void ResumeUnfinishedScan() { if (_control.ResumeUnfinishedScan() is { } s) Apply(s); }
+
+    private void UpdateScan()
+    {
+        var scan = _control.Scan;
+        ScanText = scan?.Status ?? "";
+        ScanRunning = scan?.Is == UndervoltScan.Phase.Running;
+        CanStartScan = !ScanRunning && _control.InControl && _control.CoreClockCap is not null;
+    }
     /// <summary>"boost 2760 · base 2295 MHz": the card's rated clocks, as GPU Tweak III shows them; empty where unknown (Linux).</summary>
     public string RatedClocks => _monitor.RatedCoreClocks(_gpu) is var (b, boost) ? $"boost {boost} · base {b} MHz" : "";
     public string MemoryOffset { get => _memoryOffset; private set => Set(ref _memoryOffset, value); }
@@ -261,6 +283,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         _control = new GpuControl(monitor, _gpu) { Connector = _sampler is null ? null : _alerts };
         _control.Notice += Notifications.ShowInfo;
         _control.EmergencyChanged += RefreshStatus;
+        _control.SettingsChanged += Apply; // the undervolt scan saved a new core offset
         if (_fan is not null)
         {
             FanSpeedRange = $" · driver allows {_fan.Range.Min}-{_fan.Range.Max} %";
@@ -368,6 +391,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         // From the card, not the settings: also shows offsets another tool (or an earlier run) left set.
         // NVML can't read the cap back: the one this window set (as administrator), or the Linux service's, never just the
         // setting (unelevated or not in control, nothing is set, and the tile said it was).
+        UpdateScan();
         CoreOffset = string.Join(" · ", new[] { OffsetText(false), (_control.CoreClockCap ?? _serviceCap) is int cap ? $"undervolt cap {cap} MHz" : "" }
                                          .Where(t => t.Length > 0));
         MemoryOffset = OffsetText(true);
