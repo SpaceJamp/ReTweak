@@ -165,6 +165,10 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public string Load { get => _load; private set => Set(ref _load, value); }
     public string Power { get => _power; private set => Set(ref _power, value); }
     public string PowerLimit { get => _powerLimit; private set => Set(ref _powerLimit, value); }
+    private string _efficiencyText = "";
+    private readonly Efficiency _efficiency = new();
+    /// <summary>"2,410 MHz per 100 W over the last minute · 0.42 kWh this session"; empty when there's neither.</summary>
+    public string EfficiencyText { get => _efficiencyText; private set => Set(ref _efficiencyText, value); }
     public double PowerPercent { get => _powerPercent; private set => Set(ref _powerPercent, value); }
     public string Fans { get => _fans; private set => Set(ref _fans, value); }
     public string Vram { get => _vram; private set => Set(ref _vram, value); }
@@ -410,6 +414,12 @@ public sealed partial class MainViewModel : Observable, IDisposable
                 ? (FanActivity == ActivityKind.Unknown ? " · activity limit" : $" · {FanActivity}") : "")
             : "";
         PowerPercent = s.PowerWatts is double pw && s.PowerLimitWatts is double pl && pl > 0 ? Math.Clamp(pw / pl * 100, 0, 100) : 0;
+        _efficiency.Add(s.CoreClockMhz, s.PowerWatts, s.GpuUtilization);
+        EfficiencyText = string.Join(" · ", new[]
+        {
+            _efficiency.MhzPerWatt is double e ? $"{e * 100:N0} MHz per 100 W under load (last minute)" : "",
+            _control.SessionEnergyWh is double wh ? (wh >= 1000 ? $"{wh / 1000:F2} kWh" : $"{wh:F0} Wh") + " this session" : "",
+        }.Where(t => t.Length > 0));
         // Each fan's target: ReTweak drives them all to the same %; their measured speeds wander a % apart.
         // At 0 RPM the driver's target stays at its minimum (30 %) while the fans stand still: showed 30 % (2026-11-01).
         Fans = s.FanPercents.Count == 0 ? "-"

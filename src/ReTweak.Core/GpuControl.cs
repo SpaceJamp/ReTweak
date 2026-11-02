@@ -17,6 +17,8 @@ public sealed class GpuControl : IDisposable
     private long _nextLearnedSave = Environment.TickCount64 + (long)LearnedSaveEvery.TotalMilliseconds;
     private ulong? _sessionEnergyFirst; // the card's energy counter at this session's first reading (mJ)
     private ulong _sessionEnergyLast;
+    /// <summary>Energy the card used since ReTweak started (Wh), from its own counter; null when it has none.</summary>
+    public double? SessionEnergyWh => _sessionEnergyFirst is ulong first ? (_sessionEnergyLast - first) / 3.6e6 : null;
     private long _sessionStartedAt;
     private readonly FanMinute _minute = new();
     /// <summary>The learned model against the real temperature, from the model minutes (shown on the dashboard).</summary>

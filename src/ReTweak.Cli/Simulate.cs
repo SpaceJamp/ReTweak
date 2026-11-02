@@ -948,6 +948,20 @@ static class Simulate
               $"Desktop in Auto {inAuto} %, Gaming (none set) {noneSet} %, Fixed mode {fixedMode} %, adapt off {noAdapt} %; 20 %: {tooLow ?? "accepted"}; " +
               $"40 % in a file: {(onlyDropped ? "dropped alone" : "reset more")}");
 
+        // Efficiency: MHz per W over the last minute under load; idle seconds don't count, a minute without load clears it.
+        var eff = new Efficiency();
+        for (int t = 0; t < 5; t++) eff.Add(2400, 300, 98);
+        bool effTooFew = eff.MhzPerWatt is null;
+        for (int t = 0; t < 120; t++) eff.Add(t % 2 == 0 ? 2400u : 2600u, 300, 98);
+        double? effLoad = eff.MhzPerWatt;
+        for (int t = 0; t < 30; t++) eff.Add(300, 20, 2);                                     // idle: ignored
+        bool effIdleIgnored = eff.MhzPerWatt == effLoad;
+        for (int t = 0; t < 30; t++) eff.Add(300, 20, 2);
+        bool effCleared = eff.MhzPerWatt is null;
+        Check("Efficiency: MHz per W over the last minute under load, idle left out, cleared after a minute idle",
+              effTooFew && effLoad is double el && Math.Abs(el - 2500.0 / 300) < 0.01 && effIdleIgnored && effCleared,
+              $"5 s: {(effTooFew ? "none yet" : "SHOWN")}; load {effLoad * 100:N0} MHz per 100 W; 30 s idle kept: {effIdleIgnored}; 60 s idle cleared: {effCleared}");
+
         // Undervolt cap per activity: the same rule, and yours during the scan (every step under one cap).
         var capMine = new AppSettings { CoreClockCapMhz = 2700 };
         var capDesktop = new ActivityProfile(45, SmartPriority.Quiet, 3, CoreClockCapMhz: 1800);
