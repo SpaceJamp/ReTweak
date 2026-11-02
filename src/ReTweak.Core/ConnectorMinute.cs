@@ -24,7 +24,7 @@ public sealed class ConnectorMinute
         _start ??= f.Uptime;
         _frames++;
         var hot = valid.MaxBy(p => p.Amps)!;
-        if (hot.Amps > _maxAmps) (_maxAmps, _maxAmpsPin) = (hot.Amps, hot.Pin);
+        if (hot.Amps > _maxAmps || _maxAmpsPin == 0) (_maxAmps, _maxAmpsPin) = (hot.Amps, hot.Pin); // all 0 A: still a real pin
         var low = valid.MinBy(p => p.Volts)!;
         if (low.Volts < _minVolts) (_minVolts, _minVoltsPin) = (low.Volts, low.Pin);
         if (f.Raw.TotalAmps >= minLoadAmps && valid.Count >= 2)

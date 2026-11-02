@@ -380,9 +380,10 @@ public sealed partial class MainViewModel : Observable, IDisposable
         PowerLimit = s.PowerLimitWatts is double l ? $"of {l:F0} W limit" : "";
         PowerPercent = s.PowerWatts is double pw && s.PowerLimitWatts is double pl && pl > 0 ? Math.Clamp(pw / pl * 100, 0, 100) : 0;
         // Each fan's target: ReTweak drives them all to the same %; their measured speeds wander a % apart.
-        Fans = s.FanPercents.Count > 0
-            ? string.Join(" / ", s.FanPercents.Select((f, i) => $"{_monitor.FanTarget(_gpu, i) ?? (int)f}%"))
-            : "-";
+        // At 0 RPM the driver's target stays at its minimum (30 %) while the fans stand still: showed 30 % (2026-11-01).
+        Fans = s.FanPercents.Count == 0 ? "-"
+             : FanTemps.Stopped(s) ? "0% (stopped)"
+             : string.Join(" / ", s.FanPercents.Select((f, i) => $"{_monitor.FanTarget(_gpu, i) ?? (int)f}%"));
         CurrentFanPercent = s.FanPercents.Count > 0 ? s.FanPercents.Average(f => (double)f) : null;
         if (s.VramTotalBytes is ulong total && s.VramUsedBytes is ulong used)
         {
@@ -394,7 +395,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
 
     private void UpdateFans(GpuSnapshot s)
     {
-        if (_fan is null) return;
+        if (_fan is null) { _control.Tick(s); return; } // no fans: still the connector cut
         var st = _control.Tick(s)!; // fans exist: checked above
         FanTempC = st.SourceTempC ?? s.CoreTempC;
         // Unelevated, Auto is simply the driver's curve; mention the safety net quietly instead of
@@ -523,6 +524,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
 
     // The service's alerts shown last, by key, with their severity: so each is raised once, again only if it gets worse.
     private Dictionary<string, AlertSeverity> _serviceAlerts = [];
+    private IReadOnlyList<Alert> _serviceActive = [];
 
     /// <summary>
     /// Linux: the service's alerts (connector pins, read as root) into the dashboard and notifications, as if raised here.
@@ -532,8 +534,9 @@ public sealed partial class MainViewModel : Observable, IDisposable
     {
         var now = active.ToDictionary(a => "service:" + a.Key, a => a.Severity);
         foreach (var a in active)
-            if (!_serviceAlerts.TryGetValue("service:" + a.Key, out var was) || was < a.Severity)
+            if (!_serviceAlerts.TryGetValue("service:" + a.Key, out var was) || was != a.Severity) // worse or better: the card's colour follows
                 OnAlert(a with { Key = "service:" + a.Key });
+        _serviceActive = active;
         foreach (var key in _serviceAlerts.Keys.Except(now.Keys)) OnCleared(key);
         _serviceAlerts = now;
     }
@@ -548,13 +551,20 @@ public sealed partial class MainViewModel : Observable, IDisposable
 
     private void RefreshStatus()
     {
-        var worst = _alerts.Active.FirstOrDefault();
+        // The Linux service's alerts count too: only it reads the connector pins (audit, 2026-11-01).
+        var worst = _alerts.Active.Concat(_serviceActive).OrderByDescending(a => a.Severity).FirstOrDefault();
         Status = worst is null ? "All clear" : $"{worst.Severity}: {worst.Title}";
         StatusBrush = Palette.For(worst?.Severity ?? AlertSeverity.None);
         _worst = worst?.Severity ?? AlertSeverity.None;
         if (_control.EmergencyActive) // outranks any alert: ReTweak itself is holding the card back right now
         {
             Status = _control.EmergencyFailed ? "Emergency: couldn't lower power" : $"Emergency power cut · {_control.EmergencyWatts:F0} W";
+            StatusBrush = Palette.Critical;
+            _worst = AlertSeverity.Critical;
+        }
+        else if (_control.ConnectorCutActive) // held 60 s after the pins are normal again, so it can outlast its alert
+        {
+            Status = "Connector power cut";
             StatusBrush = Palette.Critical;
             _worst = AlertSeverity.Critical;
         }

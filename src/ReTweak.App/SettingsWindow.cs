@@ -12,7 +12,10 @@ namespace ReTweak.App;
 internal sealed class SettingsWindow : Window
 {
     /// <param name="saveDiagnostics">Writes the diagnostics zip and returns its path.</param>
-    public SettingsWindow(AppSettings current, string? activeLogPath, Func<string> saveDiagnostics, string? powerLimitInfo, string? clockOffsetInfo)
+    /// <param name="latest">The settings as they are when Save is pressed: the tray can change the fan mode and the connector cut
+    /// while this is open, and saving the copy from when it opened undid that (audit, 2026-11-01).</param>
+    public SettingsWindow(AppSettings current, string? activeLogPath, Func<string> saveDiagnostics, string? powerLimitInfo, string? clockOffsetInfo,
+                          Func<AppSettings>? latest = null)
     {
         Title = "ReTweak settings";
         Width = 640;
@@ -451,7 +454,8 @@ internal sealed class SettingsWindow : Window
             if (problem is null && fanBoxes.Any(b => double.IsNaN(V(b)))) problem = "Every fan setting needs a number.";
             var fans = current.Fans with
             {
-                Mode = MainViewModel.FanModeOrder[Math.Max(0, fanMode.SelectedIndex)],
+                Mode = MainViewModel.FanModeOrder[Math.Max(0, fanMode.SelectedIndex)] is var chosen && chosen == current.Fans.Mode && latest is not null
+                    ? latest().Fans.Mode : chosen, // untouched here: keep what the tray set meanwhile
                 SmartTargetHotspotC = V(smartHot),
                 SmartTargetCoreC = V(smartCore),
                 SmartPriority = (SmartPriority)Math.Max(0, smartPriority.SelectedIndex),
@@ -500,7 +504,7 @@ internal sealed class SettingsWindow : Window
                 LogConnector = On(log),
                 LogFolder = (logFolder.Text ?? "").Trim(),
                 PowerLimitPercent = double.IsNaN(V(powerLimit)) ? 100 : (int)Math.Round(V(powerLimit)),
-                ConnectorPowerCut = On(connectorCut),
+                ConnectorPowerCut = On(connectorCut) == current.ConnectorPowerCut && latest is not null ? latest().ConnectorPowerCut : On(connectorCut),
                 CoreClockOffsetMhz = double.IsNaN(V(coreOffset)) ? 0 : (int)Math.Round(V(coreOffset)),
                 MemoryClockOffsetMhz = double.IsNaN(V(memoryOffset)) ? 0 : (int)Math.Round(V(memoryOffset)),
                 UndervoltEnabled = On(undervolt),
@@ -515,7 +519,7 @@ internal sealed class SettingsWindow : Window
             if (problem is null && (wantStart != (startState != AutostartState.Off) || (wantStart && startState != AutostartState.On)))
             {
                 // Registering the task can show a UAC prompt: wait for it off the UI thread.
-                save.IsEnabled = false;
+                save.IsEnabled = cancel.IsEnabled = false;
                 try
                 {
                     string? why = await Task.Run(() => Autostart.Set(wantStart, elevate: true));
@@ -523,7 +527,8 @@ internal sealed class SettingsWindow : Window
                     else startState = wantStart ? AutostartState.On : AutostartState.Off;
                 }
                 catch (Exception ex) { problem = $"{(windows ? "Start with Windows" : "Open at login")} wasn't changed: {ex.Message}"; }
-                finally { save.IsEnabled = true; }
+                finally { save.IsEnabled = cancel.IsEnabled = true; }
+                if (!IsVisible) return; // closed (the window's X) while asking: nothing saved, as the main window applies nothing
             }
 
             if (problem is null)

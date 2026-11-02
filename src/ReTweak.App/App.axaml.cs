@@ -70,11 +70,13 @@ public partial class App : Application
     private void Start(IClassicDesktopStyleApplicationLifetime desktop, AppSettings settings, bool minimized)
     {
         GpuMonitor? monitor = null;
+        MainViewModel? vm = null;
         try
         {
             monitor = new GpuMonitor();
             Diag.Info(DiagCategory.App, "started", DiagnosticsBundle.Describe(monitor, settings));
-            _window = new MainWindow(new MainViewModel(monitor, settings));
+            vm = new MainViewModel(monitor, settings);
+            _window = new MainWindow(vm);
             // Elevated, ReTweak may hold the fans at a manual speed: if it's killed, the watchdog hands them back.
             if (Elevation.IsAdmin && OperatingSystem.IsWindows() && monitor.Gpus.Any(g => monitor.FanCount(g.Index) > 0))
                 Diag.Info(DiagCategory.Fan, FanWatchdog.Start() ? "fan watchdog started" : "fan watchdog couldn't start");
@@ -82,6 +84,7 @@ public partial class App : Application
         catch (Exception ex)
         {
             Diag.Error(DiagCategory.App, "couldn't start monitoring", ex, DiagnosticsBundle.Describe(monitor, settings));
+            vm?.Dispose();      // its timer would keep polling the disposed monitor (audit, 2026-11-01)
             monitor?.Dispose(); // stop NVML and the hotspot sampler if the view model couldn't start
             _window = MainWindow.ForError(ex.Message);
             minimized = false; // an error with no visible window would be invisible

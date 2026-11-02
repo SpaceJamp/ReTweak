@@ -7,7 +7,7 @@ static class Bench
     public static void Run(GpuMonitor monitor, int samples = 300)
     {
         var gpu = monitor.Gpus.FirstOrDefault(g => monitor.HasConnectorSensor(g.Index));
-        if (gpu is null) { Console.WriteLine("No connector sensor found."); return; }
+        if (gpu is null) { Console.WriteLine("No connector sensor found."); Environment.ExitCode = 1; return; }
 
         var readings = new List<ConnectorReading>();
         var times = new List<double>();

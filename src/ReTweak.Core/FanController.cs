@@ -51,7 +51,11 @@ public readonly record struct FanTemps(double? CoreC, double? HotspotC = null, d
             new ActivitySample(s.GpuUtilization, s.MemoryUtilization, s.DecoderUtilization, s.EncoderUtilization,
                                s.LoadFraction, fg.Fullscreen, fg.ProcessName, fg.ProcessPath),
             // Both readings must agree: a fan whose tach wire is loose reads 0 RPM while it spins (audit, 2026-10-29).
-            FansStopped: s.FanRpms is { Count: > 0 } rpm && rpm.All(r => r == 0) && s.FanPercents.Count > 0 && s.FanPercents.All(p => p == 0));
+            FansStopped: Stopped(s));
+
+    /// <summary>Every fan reads 0 RPM and 0 %: stopped (0 RPM). The driver's target still says its minimum (30 %) then.</summary>
+    public static bool Stopped(GpuSnapshot s) =>
+        s.FanRpms is { Count: > 0 } rpm && rpm.All(r => r == 0) && s.FanPercents.Count > 0 && s.FanPercents.All(p => p == 0);
 }
 
 public sealed record FanOptions
@@ -494,7 +498,8 @@ public sealed class FanController : IDisposable
             Release();
             return Status = new(FanMode.Driver, null, "Automatic (driver)");
         }
-        if (_blocked is not null && !_blockedByPermission && now - _blockedAt >= BlockedRetry)
+        // A failsafe retries at once: waiting out the 30 s after a failed write kept the fans off full speed (audit, 2026-11-01).
+        if (_blocked is not null && !_blockedByPermission && (now - _blockedAt >= BlockedRetry || failsafe is not null))
         {
             Diag.Info(DiagCategory.Fan, "retrying fan control after a failed write", new { error = _blocked });
             _blocked = null;
@@ -520,6 +525,8 @@ public sealed class FanController : IDisposable
             // Whatever reading is left can still demand full speed.
             if (failsafe is not null)
                 return Drive(100, jump: true, o, dt) ?? (Status = new(o.Mode, _applied, $"Full speed: {failsafe}", AlertSeverity.Warning));
+            // Driver mode's safety net needs no core reading: it works from the hotspot and memory too.
+            if (o.Mode == FanMode.Driver && (temps.HotspotC ?? temps.MemoryC) is not null) return AutoTick(o, temps, failsafe, now, dt);
             if (++_missedTemps < MissedTempsBeforeRelease || _applied is null) return Status;
             _assisting = false; // don't resume an old assist when readings return
             _coolSince = null;

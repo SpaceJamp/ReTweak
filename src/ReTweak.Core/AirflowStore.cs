@@ -42,7 +42,15 @@ public static class AirflowStore
         try
         {
             Dictionary<string, T> all = [];
-            if (File.Exists(path)) all = JsonSerializer.Deserialize<Dictionary<string, T>>(File.ReadAllText(path)) ?? [];
+            if (File.Exists(path))
+            {
+                try { all = JsonSerializer.Deserialize<Dictionary<string, T>>(File.ReadAllText(path)) ?? []; }
+                catch (JsonException ex)
+                {
+                    // Damaged: every save failed on it until deleted by hand (audit, 2026-11-01). Start a new file.
+                    Diag.Warn(DiagCategory.Fan, $"{what}: the saved file was damaged; starting a new one", new { ex.Message });
+                }
+            }
             all[gpu] = value;
             TrustedPaths.WriteFileSafely(path, JsonSerializer.Serialize(all));
             Diag.Write(level, DiagCategory.Fan, $"saved {what}", new { gpu, value });

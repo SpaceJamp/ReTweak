@@ -23,6 +23,8 @@ public sealed class GpuControl : IDisposable
     public ModelAccuracy ModelAccuracy { get; } = new();
     private int? _powerLimitApplied, _coreOffsetApplied, _memoryOffsetApplied;
     private int? _capApplied; // the undervolt's core clock cap as asked for (MHz); 0 removed, null untouched since start
+    private int? _capSet;     // the cap the driver got, after clamping to the card's range (MHz)
+    private bool _appliedOnce; // the first Apply is the start: values at their defaults leave the card alone then
     /// <summary>A gap this long between ticks (one a second) means the PC slept: the wall clock runs on through sleep, the ticks don't.</summary>
     public static readonly TimeSpan SleepGap = TimeSpan.FromSeconds(30);
     private DateTime? _lastTickUtc;
@@ -47,7 +49,7 @@ public sealed class GpuControl : IDisposable
     public AlertEngine? Connector { get; set; }
     public bool ConnectorCutActive => _cuts.Connector.Active;
     /// <summary>The undervolt's core clock cap this ReTweak has set (MHz), or null: NVML can't read the cap back.</summary>
-    public int? CoreClockCap => _capApplied is > 0 ? _capApplied : null;
+    public int? CoreClockCap => _capApplied is > 0 ? _capSet : null;
     public double EmergencyWatts { get; private set; }
     public bool EmergencyFailed { get; private set; }
 
@@ -72,24 +74,31 @@ public sealed class GpuControl : IDisposable
     /// <summary>Applies settings live: fan options and the power limit.</summary>
     public void Apply(AppSettings settings)
     {
+        // A value you change is written even when it goes back to the default: after a restart, setting an offset to 0
+        // used to do nothing (0 at start leaves the card alone), so offsets left by an earlier run couldn't be removed.
+        var before = _appliedOnce ? _settings : null;
+        _appliedOnce = true;
         _settings = settings;
         ApplyPowerLimit(settings.PowerLimitPercent);
         // No overclocking, not even for a moment: the cap goes on before a positive core offset and comes off after it,
         // and a positive offset is only written under a cap that's really set (otherwise it'd raise the top clock).
-        if (settings.UndervoltEnabled) ApplyCoreClockCap(settings.CoreClockCapMhz);
+        bool capChanged = before is not null && (before.UndervoltEnabled != settings.UndervoltEnabled || before.CoreClockCapMhz != settings.CoreClockCapMhz);
+        if (settings.UndervoltEnabled) ApplyCoreClockCap(settings.CoreClockCapMhz, capChanged);
         int core = settings.CoreClockOffsetMhz > 0 && _capApplied is not > 0 ? 0 : settings.CoreClockOffsetMhz;
         if (core != settings.CoreClockOffsetMhz && InControl)
             Diag.Warn(DiagCategory.Settings, "positive core offset not set: the undervolt's clock cap isn't on", new { mhz = settings.CoreClockOffsetMhz });
-        ApplyClockOffset(memory: false, core, ref _coreOffsetApplied);
-        ApplyClockOffset(memory: true, Math.Min(0, settings.MemoryClockOffsetMhz), ref _memoryOffsetApplied);
-        if (!settings.UndervoltEnabled) ApplyCoreClockCap(0);
+        ApplyClockOffset(memory: false, core, ref _coreOffsetApplied, before is not null && before.CoreClockOffsetMhz != settings.CoreClockOffsetMhz);
+        ApplyClockOffset(memory: true, Math.Min(0, settings.MemoryClockOffsetMhz), ref _memoryOffsetApplied,
+                         before is not null && before.MemoryClockOffsetMhz != settings.MemoryClockOffsetMhz);
+        if (!settings.UndervoltEnabled) ApplyCoreClockCap(0, capChanged);
         if (Fan is not null) Fan.Options = settings.Fans;
     }
 
     /// <summary>One control step. Null when the card has no fans.</summary>
     public FanStatus? Tick(GpuSnapshot s)
     {
-        if (Fan is null) return null;
+        // No fans (or the driver wouldn't say how many): no fan control, but the connector cut still guards the card.
+        if (Fan is null) { if (InControl) PowerGuard(null); return null; }
         var nowUtc = DateTime.UtcNow;
         if (_lastTickUtc is DateTime lastUtc && nowUtc - lastUtc > SleepGap) ReapplyAfterSleep(nowUtc - lastUtc);
         _lastTickUtc = nowUtc;
@@ -172,15 +181,19 @@ public sealed class GpuControl : IDisposable
     }
 
     /// <summary>Sets the power limit when it changes. 100 % at startup leaves the card alone (another tool may own it).</summary>
-    private void ApplyPowerLimit(int percent)
+    /// <returns>True when the limit is now as asked (or left alone at the start), false when it couldn't be set.</returns>
+    private bool ApplyPowerLimit(int percent)
     {
         // During a hail-mary or connector cut, a Settings save must not put the power back early: the cut ends by itself.
-        if (_cuts.Active || percent == (_powerLimitApplied ?? 100) || !InControl || _monitor.PowerLimits(_gpu) is null) return;
+        if (_cuts.Active || !InControl) return false;
+        if (percent == (_powerLimitApplied ?? 100)) return true;
+        if (_monitor.PowerLimits(_gpu) is null) return false;
         string? error = _monitor.SetPowerLimitPercent(_gpu, percent, out double watts);
         if (error is null) _powerLimitApplied = percent;
         // watts is what the driver got: a % outside its range is clamped (50 % became 250 W, 62.5 %, on an RTX 5080).
         Diag.Write(error is null ? DiagLevel.Info : DiagLevel.Warn, DiagCategory.Settings,
                    error is null ? "power limit set" : "power limit not set", new { percent, watts = Math.Round(watts), error });
+        return error is null;
     }
 
     /// <summary>Sets a clock offset when it changes, clamped to the driver's range. 0 at startup leaves the card alone, like the power limit.</summary>
@@ -189,9 +202,9 @@ public sealed class GpuControl : IDisposable
     /// clock), or removes it with 0. Off at startup leaves the card alone, like the offsets. The cap stays on while a
     /// positive core offset is still set: without it, the offset would overclock.
     /// </summary>
-    private void ApplyCoreClockCap(int mhz)
+    private void ApplyCoreClockCap(int mhz, bool changed = false)
     {
-        if (mhz == (_capApplied ?? 0) || !InControl) return;
+        if (!InControl || mhz == _capApplied || (_capApplied is null && mhz == 0 && !changed)) return;
         if (mhz == 0)
         {
             if (_coreOffsetApplied > 0)
@@ -211,14 +224,14 @@ public sealed class GpuControl : IDisposable
         }
         int cap = Math.Clamp(mhz, min, max);
         string? error = _monitor.SetCoreClockCap(_gpu, min, cap);
-        if (error is null) _capApplied = mhz;
+        if (error is null) (_capApplied, _capSet) = (mhz, cap);
         Diag.Write(error is null ? DiagLevel.Info : DiagLevel.Warn, DiagCategory.Settings,
                    error is null ? "undervolt cap set" : "undervolt cap not set", new { mhz, cap, range = $"{min}-{max}", error });
     }
 
-    private void ApplyClockOffset(bool memory, int mhz, ref int? applied)
+    private void ApplyClockOffset(bool memory, int mhz, ref int? applied, bool changed = false)
     {
-        if (mhz == (applied ?? 0) || !InControl) return;
+        if (!InControl || mhz == applied || (applied is null && mhz == 0 && !changed)) return;
         string clock = memory ? "memory" : "core";
         if (_monitor.ClockOffset(_gpu, memory) is not var (_, min, max))
         {
@@ -290,11 +303,14 @@ public sealed class GpuControl : IDisposable
     /// cut until the pins have been normal for 60 s; less current is the only thing that helps a pin that's overloaded or
     /// making poor contact. Either cuts; the user's limit comes back only when no cut is left.
     /// </summary>
-    private void PowerGuard(FanStatus st)
+    private void PowerGuard(FanStatus? st)
     {
         var alert = _settings.ConnectorPowerCut
             ? Connector?.Active.FirstOrDefault(a => a.Severity == AlertSeverity.Critical && IsConnectorDanger(a.Key)) : null;
-        var step = _cuts.Update(Fan!.FailsafeActive, st.Percent >= Fan.Range.Max, alert is not null, TimeSpan.FromMilliseconds(Environment.TickCount64));
+        var step = _cuts.Update(Fan?.FailsafeActive == true, Fan is not null && st?.Percent >= Fan.Range.Max, alert is not null,
+                                TimeSpan.FromMilliseconds(Environment.TickCount64));
+        // A restore that failed (the driver refused, or no limits for a tick) is tried again each tick, not just once.
+        if (!_cuts.Active && !step.Restore && _powerLimitApplied == 0) ApplyPowerLimit(_settings.PowerLimitPercent);
         if (step.Cut)
         {
             string? error = _monitor.SetPowerLimitPercent(_gpu, 0, out double watts); // 0 % clamps to the driver's minimum
@@ -303,7 +319,7 @@ public sealed class GpuControl : IDisposable
             _powerLimitApplied = 0; // so the restore always puts the user's limit back, even 100 %
             if (step.HailMary == PowerEmergency.Action.Cut)
             {
-                Diag.Warn(DiagCategory.Fan, "emergency power cut", new { watts = Math.Round(watts), error, status = st.Text });
+                Diag.Warn(DiagCategory.Fan, "emergency power cut", new { watts = Math.Round(watts), error, status = st?.Text });
                 Notice?.Invoke("ReTweak: emergency power cut",
                     error is null ? $"Fans are at full speed and still at a failsafe. Power is limited to {watts:F0} W until it cools."
                                   : $"Fans are at full speed and still at a failsafe, and the power limit couldn't be lowered: {error}.");
@@ -316,22 +332,24 @@ public sealed class GpuControl : IDisposable
                                   : $"{alert?.Title}, and the power limit couldn't be lowered: {error}. Stop the load and check the cable.");
             }
         }
-        if (step.Restore) ApplyPowerLimit(_settings.PowerLimitPercent);
-        // Each ending says whether the limit is back: with the other cut still on, it isn't (audit, 2026-10-29).
-        string after = step.Restore ? "your power limit is back."
+        bool restored = step.Restore && ApplyPowerLimit(_settings.PowerLimitPercent);
+        // Each ending says whether the limit is back: with the other cut still on, it isn't (audit, 2026-10-29); nor when
+        // the driver refused it (audit, 2026-11-01), which is tried again each tick.
+        string after = restored ? "your power limit is back."
+                     : step.Restore ? "your power limit couldn't be put back yet; ReTweak keeps trying."
                      : _cuts.HailMary.Active ? "the power stays cut until the card cools."
                      : "the power stays cut until the connector is normal.";
         if (step.HailMary == PowerEmergency.Action.Restore)
         {
-            Diag.Info(DiagCategory.Fan, "emergency power cut over", new { percent = _settings.PowerLimitPercent, restored = step.Restore });
+            Diag.Info(DiagCategory.Fan, "emergency power cut over", new { percent = _settings.PowerLimitPercent, restored });
             Notice?.Invoke("ReTweak: card cool again", $"Cool again for {PowerEmergency.ReleaseAfter.TotalSeconds:F0} s; {after}");
         }
         if (step.Connector == PowerEmergency.Action.Restore)
         {
-            Diag.Info(DiagCategory.Alert, "connector power cut over", new { percent = _settings.PowerLimitPercent, restored = step.Restore });
+            Diag.Info(DiagCategory.Alert, "connector power cut over", new { percent = _settings.PowerLimitPercent, restored });
             Notice?.Invoke("ReTweak: connector back to normal", $"The pins were normal for {PowerEmergency.ReleaseAfter.TotalSeconds:F0} s; {after}");
         }
-        if (step.HailMary != PowerEmergency.Action.None) EmergencyChanged?.Invoke();
+        if (step.HailMary != PowerEmergency.Action.None || step.Connector != PowerEmergency.Action.None) EmergencyChanged?.Invoke();
     }
 
     /// <summary>What Auto learned about this card (airflow table, thermal model), to airflow.json and thermal.json.</summary>
