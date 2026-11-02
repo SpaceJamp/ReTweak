@@ -140,10 +140,22 @@ public sealed class GpuControl : IDisposable
         bool driverError = CheckDriverErrors(s);
         if (Scan is { Is: UndervoltScan.Phase.Running } scan && InControl)
         {
+            // A driver reset may have dropped the cap (NVML can't read it back): send cap and offset again, cap first,
+            // before any positive offset (review, 2026-11-01).
+            if (driverError) (_capApplied, _coreOffsetApplied) = (null, null);
+            // Changed elsewhere (Settings, the CLI): yours wins, and the scan stops rather than undo it at its next step.
+            if (_settings.CoreClockOffsetMhz != scan.Offset)
+            {
+                scan.Stop(_settings.CoreClockOffsetMhz, "the core offset was changed elsewhere");
+                ScanEnded(scan);
+            }
+            else
+            {
             var dt = _lastScanTick is DateTime last ? TimeSpan.FromSeconds(Math.Clamp((nowUtc - last).TotalSeconds, 0, 2)) : TimeSpan.Zero;
             _lastScanTick = nowUtc;
             if (scan.Tick(dt, s.GpuUtilization, Fan.FailsafeActive, driverError, s.CoreClockMhz, s.PowerWatts) is int offset)
                 ScanSetOffset(offset);
+            }
         }
         // Info and up: one summary line a minute, enough to check a tuning without the per-tick Debug log.
         if (Diag.IsOn(DiagLevel.Info))
@@ -352,6 +364,10 @@ public sealed class GpuControl : IDisposable
         if (!InControl) return "ReTweak isn't controlling the card (run it as administrator, and close other ReTweaks)";
         if (!_settings.UndervoltEnabled || _capApplied is not > 0) return "turn on the undervolt (Settings → Clocks) first: the scan raises the offset under its clock cap";
         if (Scan is { Is: UndervoltScan.Phase.Running }) return "a scan is already running";
+        if (Fan is null) return "this card reports no fans, so ReTweak can't run the scan's checks on it";
+        // Only errors from now on count: one from before the start ended a scan at once (review, 2026-11-01).
+        _driverErrorsSince = DateTime.UtcNow;
+        if (OperatingSystem.IsLinux()) while (_monitor.NextXid(_gpu) is not null) { }
         Scan = new UndervoltScan(_settings.CoreClockOffsetMhz);
         _lastScanTick = null;
         Diag.Info(DiagCategory.Settings, "undervolt scan started", new { offset = Scan.StartOffset, cap = _capSet });
@@ -370,24 +386,56 @@ public sealed class GpuControl : IDisposable
     /// </summary>
     public AppSettings? ResumeUnfinishedScan()
     {
-        if (!InControl || UndervoltScan.Unfinished() is not var (reached, keep)) return null;
-        var updated = AppSettings.Update(x => x with { CoreClockOffsetMhz = keep }, _settings);
+        if (!InControl || UndervoltScan.Unfinished() is not var (reached, keep, stopped)) return null;
+        var updated = AppSettings.Update(x => x with { CoreClockOffsetMhz = keep }, _settings, out string? error);
         Apply(updated);
-        Diag.Warn(DiagCategory.Settings, "undervolt scan didn't finish: backed off", new { reached, keep });
-        Notice?.Invoke("ReTweak: undervolt scan didn't finish",
-            $"The PC or ReTweak stopped during the scan at +{reached} MHz, so that may not be stable: the core offset is now +{keep} MHz.");
+        // Said from what's set: the change can be refused (the undervolt was turned off since; a positive offset needs it).
+        string now = error is null ? $"the core offset is now {keep:+0;-0;0} MHz"
+                   : $"it couldn't be set ({error}), so the core offset is {updated.CoreClockOffsetMhz:+0;-0;0} MHz";
+        Diag.Warn(DiagCategory.Settings, "undervolt scan didn't finish", new { reached, keep, stopped, error });
+        Notice?.Invoke("ReTweak: undervolt scan didn't finish", stopped
+            ? $"ReTweak closed during the scan (at {reached:+0;-0;0} MHz): {now}."
+            : $"The PC or ReTweak stopped during the scan at {reached:+0;-0;0} MHz, so that may not be stable: {now}.");
         return updated;
     }
 
+    /// <summary>
+    /// Sets a scan step (or its end): on the card first, saved only once the card took it. Refused (the undervolt was
+    /// turned off: a positive offset needs its cap) or not taken (a driver reset): the scan stops where the card is, and
+    /// nothing untested is saved (review, 2026-11-01).
+    /// </summary>
     private void ScanSetOffset(int offset)
     {
-        var updated = AppSettings.Update(x => x with { CoreClockOffsetMhz = offset }, _settings, out string? error);
-        Apply(updated);
-        SettingsChanged?.Invoke(updated);
         var scan = Scan!;
-        Diag.Info(DiagCategory.Settings, "undervolt scan", new { phase = scan.Is.ToString(), offset, scan.Why, scan.Gain, error });
-        if (scan.Is != UndervoltScan.Phase.Running)
-            Notice?.Invoke("ReTweak: undervolt scan " + (scan.Is == UndervoltScan.Phase.Done ? "done" : "cancelled"), scan.Status);
+        var previous = _settings;
+        var candidate = previous with { CoreClockOffsetMhz = offset };
+        string? error = candidate.Problem();
+        if (error is null)
+        {
+            Apply(candidate);
+            if (_coreOffsetApplied != offset) error = "the card didn't take the offset";
+        }
+        if (error is not null)
+        {
+            Apply(previous);
+            int held = _coreOffsetApplied ?? previous.CoreClockOffsetMhz;
+            scan.Stop(held, error);
+            var kept = AppSettings.Update(x => x with { CoreClockOffsetMhz = held }, previous, out _);
+            Apply(kept);
+            SettingsChanged?.Invoke(kept);
+            ScanEnded(scan);
+            return;
+        }
+        var saved = AppSettings.Update(x => x with { CoreClockOffsetMhz = offset }, candidate, out string? saveError);
+        SettingsChanged?.Invoke(saved);
+        Diag.Info(DiagCategory.Settings, "undervolt scan", new { phase = scan.Is.ToString(), offset, scan.Why, scan.Gain, saveError });
+        if (scan.Is != UndervoltScan.Phase.Running) ScanEnded(scan);
+    }
+
+    private void ScanEnded(UndervoltScan scan)
+    {
+        Diag.Info(DiagCategory.Settings, "undervolt scan ended", new { phase = scan.Is.ToString(), scan.Offset, scan.Why, scan.Gain });
+        Notice?.Invoke("ReTweak: undervolt scan " + (scan.Is == UndervoltScan.Phase.Done ? "done" : "stopped"), scan.Status);
     }
 
     /// <summary>Connector alerts that mean too much current, or current going where it shouldn't: a cut helps.</summary>
@@ -461,6 +509,8 @@ public sealed class GpuControl : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        // Closing mid-scan isn't a crash: the next start puts the starting offset back instead of backing off.
+        if (Scan is { Is: UndervoltScan.Phase.Running } running) running.Suspend();
         // Exiting during a cut, or with an activity's own limit in force: give the user's limit back, or it stays until a
         // reboot (a 100 % setting is left alone at the next start).
         if (InControl && (_cuts.Active || _powerLimitApplied is int held && held != _settings.PowerLimitPercent)

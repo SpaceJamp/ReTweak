@@ -33,7 +33,7 @@ public sealed class UndervoltScan
     /// <param name="file">Where its progress is saved (<see cref="DefaultFile"/>); the simulation passes its own.</param>
     public UndervoltScan(int startOffset, string? file = null)
     {
-        StartOffset = Offset = Math.Max(0, startOffset);
+        StartOffset = Offset = startOffset; // may be negative: Cancel puts it back as it was
         _file = file ?? DefaultFile;
         Save();
     }
@@ -58,7 +58,7 @@ public sealed class UndervoltScan
         }
         if (LoadSoFar < StepAfter) return null;
         LoadSoFar = TimeSpan.Zero;
-        if (Offset + StepMhz > AppSettings.CoreOffsetMaxMhz) return Finish(backOff: false, $"it reached +{Offset} MHz, the most ReTweak sets");
+        if (Offset + StepMhz > AppSettings.CoreOffsetMaxMhz) return Finish(backOff: false, $"it reached {Offset:+0;-0;0} MHz, the most ReTweak sets");
         Offset += StepMhz;
         Save(); // before it's applied: a crash at this step is backed off at the next start
         return Offset;
@@ -66,6 +66,19 @@ public sealed class UndervoltScan
 
     /// <summary>You saw a crash the driver didn't report: back off and keep.</summary>
     public int Crashed() => Finish(backOff: true, "you said it crashed");
+
+    /// <summary>Ends it where things stand (<paramref name="offset"/> is what's set): the card refused a step, the offset was
+    /// changed elsewhere, or the undervolt was turned off.</summary>
+    public void Stop(int offset, string why)
+    {
+        Is = Phase.Cancelled;
+        Why = why;
+        Offset = offset;
+        Clear();
+    }
+
+    /// <summary>ReTweak is closing mid-scan (not a crash): the next start puts the starting offset back.</summary>
+    public void Suspend() => Save(stopped: true);
 
     /// <summary>Stop and put the offset back to where it started.</summary>
     public int Cancel()
@@ -86,13 +99,14 @@ public sealed class UndervoltScan
         return Offset;
     }
 
-    private static int BackedOff(int offset) => Math.Max(0, offset - BackOffSteps * StepMhz);
+    private static int BackedOff(int offset) => Math.Max(AppSettings.CoreOffsetMinMhz, offset - BackOffSteps * StepMhz);
 
     /// <summary>
-    /// A scan an earlier run didn't finish (the PC crashed, or ReTweak was ended mid-scan): the offset it had reached and
-    /// the one to keep instead (backed off). The record is removed. Null when there's none.
+    /// A scan an earlier run didn't finish: the offset it had reached and the one to keep instead, backed off when the PC
+    /// crashed or ReTweak was ended (that step may be unstable), the starting one when ReTweak closed normally
+    /// (<paramref name="file"/>'s Stopped). The record is removed. Null when there's none.
     /// </summary>
-    public static (int Reached, int Keep)? Unfinished(string? file = null)
+    public static (int Reached, int Keep, bool Stopped)? Unfinished(string? file = null)
     {
         file ??= DefaultFile;
         try
@@ -100,7 +114,7 @@ public sealed class UndervoltScan
             if (!File.Exists(file)) return null;
             var saved = JsonSerializer.Deserialize<Saved>(File.ReadAllText(file));
             File.Delete(file);
-            return saved is null ? null : (saved.Offset, BackedOff(saved.Offset));
+            return saved is null ? null : (saved.Offset, saved.Stopped ? saved.StartOffset : BackedOff(saved.Offset), saved.Stopped);
         }
         catch (Exception ex)
         {
@@ -109,11 +123,11 @@ public sealed class UndervoltScan
         }
     }
 
-    private sealed record Saved(int StartOffset, int Offset);
+    private sealed record Saved(int StartOffset, int Offset, bool Stopped = false);
 
-    private void Save()
+    private void Save(bool stopped = false)
     {
-        try { TrustedPaths.WriteFileSafely(_file!, JsonSerializer.Serialize(new Saved(StartOffset, Offset))); }
+        try { TrustedPaths.WriteFileSafely(_file!, JsonSerializer.Serialize(new Saved(StartOffset, Offset, stopped))); }
         catch (Exception ex) { Diag.Warn(DiagCategory.Settings, "couldn't save the undervolt scan's progress", new { ex.Message }); }
     }
 
@@ -132,9 +146,9 @@ public sealed class UndervoltScan
     /// <summary>For the dashboard: where it is, and what to do.</summary>
     public string Status => Is switch
     {
-        Phase.Running when Paused => $"Undervolt scan at +{Offset} MHz: paused, the card is at a failsafe temperature",
-        Phase.Running => $"Undervolt scan at +{Offset} MHz: {(StepAfter - LoadSoFar).TotalMinutes:0.0} min of heavy load to the next step",
-        Phase.Done => $"Undervolt scan done: kept +{Offset} MHz ({Why})" + (Gain is { } g ? $"; {g}" : ""),
-        _ => $"Undervolt scan cancelled: back at +{Offset} MHz",
+        Phase.Running when Paused => $"Undervolt scan at {Offset:+0;-0;0} MHz: paused, the card is at a failsafe temperature",
+        Phase.Running => $"Undervolt scan at {Offset:+0;-0;0} MHz: {(StepAfter - LoadSoFar).TotalMinutes:0.0} min of heavy load to the next step",
+        Phase.Done => $"Undervolt scan done: kept {Offset:+0;-0;0} MHz ({Why})" + (Gain is { } g ? $"; {g}" : ""),
+        _ => $"Undervolt scan stopped ({Why}): the core offset is {Offset:+0;-0;0} MHz",
     };
 }

@@ -981,12 +981,18 @@ static class Simulate
                 for (int t = 0; t < 180; t++) gain.Tick(sec, 98, false, false, (uint)(2366 + 40 * stepNo), 351 - 5 * stepNo);
             gain.Crashed(); // at +45: keeps +15
             bool gainShown = gain.Gain == $"under load {2366:N0} MHz at 351 W → {2406:N0} MHz at 346 W";
+            var negative = new UndervoltScan(-90, scanFile);                                    // a negative offset is kept
+            int negBack = negative.Cancel();
+            var closing = new UndervoltScan(30, scanFile);
+            for (int t = 0; t < 180; t++) closing.Tick(sec, 98, false, false);
+            closing.Suspend();                                                                  // ReTweak closed normally at +45
+            bool closedRestores = UndervoltScan.Unfinished(scanFile) is { Reached: 45, Keep: 30, Stopped: true };
             scanOk = idleNoStep && firstStep == 15 && paused && savedMidway && kept == 15 && scan.Is == UndervoltScan.Phase.Done
                      && afterCrash == 30 && restored == 30 && top.Is == UndervoltScan.Phase.Done && top.Offset == AppSettings.CoreOffsetMaxMhz - 10
-                     && leftoverGone && gainShown;
+                     && leftoverGone && gainShown && negBack == -90 && closedRestores;
             scanDetail = $"light 10 min: {(idleNoStep ? "no step" : "STEPPED")}; heavy 3 min: +{firstStep}; paused at failsafe: {paused}; " +
                          $"PC crash at +45 keeps +15: {savedMidway}; driver error at +45 kept +{kept}; crash at +60 kept +{afterCrash}; " +
-                         $"cancel back to +{restored}; at the top: {top.Why}; gain: {gain.Gain ?? "none"}";
+                         $"cancel back to +{restored}; at the top: {top.Why}; gain: {gain.Gain ?? "none"}; negative start back to {negBack}; normal close restores the start: {closedRestores}";
         }
         finally { File.Delete(scanFile); }
         Check("Undervolt scan: steps under load only, backs off two steps at a driver error or crash, cancel restores", scanOk, scanDetail);
