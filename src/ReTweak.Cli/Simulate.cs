@@ -948,6 +948,17 @@ static class Simulate
               $"Desktop in Auto {inAuto} %, Gaming (none set) {noneSet} %, Fixed mode {fixedMode} %, adapt off {noAdapt} %; 20 %: {tooLow ?? "accepted"}; " +
               $"40 % in a file: {(onlyDropped ? "dropped alone" : "reset more")}");
 
+        // Undervolt cap per activity: the same rule, and yours during the scan (every step under one cap).
+        var capMine = new AppSettings { CoreClockCapMhz = 2700 };
+        var capDesktop = new ActivityProfile(45, SmartPriority.Quiet, 3, CoreClockCapMhz: 1800);
+        int capAuto = GpuControl.EffectiveCap(capMine, capDesktop, scanning: false), capScan = GpuControl.EffectiveCap(capMine, capDesktop, scanning: true);
+        int capNone = GpuControl.EffectiveCap(capMine, plGaming, scanning: false);
+        int capFixed = GpuControl.EffectiveCap(capMine with { Fans = capMine.Fans with { Mode = FanMode.Fixed } }, capDesktop, scanning: false);
+        string? capBad = (capMine.Fans with { Activities = new Dictionary<ActivityKind, ActivityProfile>(capMine.Fans.Activities) { [ActivityKind.Desktop] = capDesktop with { CoreClockCapMhz = 100 } } }).Validate();
+        Check("Undervolt cap per activity: the activity's own in Auto, yours otherwise and during the scan; out of range refused",
+              capAuto == 1800 && capScan == 2700 && capNone == 2700 && capFixed == 2700 && capBad is not null,
+              $"Desktop in Auto {capAuto}, scanning {capScan}, none set {capNone}, Fixed mode {capFixed} MHz; 100 MHz: {capBad ?? "accepted"}");
+
         // The guided undervolt scan: steps only under heavy load, pauses at a failsafe, backs off two steps at a driver
         // error or a crash you report, cancel restores, stops at +1000, and a scan the PC didn't survive backs off next start.
         string scanFile = Path.Combine(Path.GetTempPath(), $"retweak-scan-{Guid.NewGuid():N}.json");

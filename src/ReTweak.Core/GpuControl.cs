@@ -95,7 +95,7 @@ public sealed class GpuControl : IDisposable
         // No overclocking, not even for a moment: the cap goes on before a positive core offset and comes off after it,
         // and a positive offset is only written under a cap that's really set (otherwise it'd raise the top clock).
         bool capChanged = before is not null && (before.UndervoltEnabled != settings.UndervoltEnabled || before.CoreClockCapMhz != settings.CoreClockCapMhz);
-        if (settings.UndervoltEnabled) ApplyCoreClockCap(settings.CoreClockCapMhz, capChanged);
+        if (settings.UndervoltEnabled) ApplyCoreClockCap(EffectiveCap(settings, Fan?.SmartProfile, ScanRunning), capChanged);
         int core = settings.CoreClockOffsetMhz > 0 && _capApplied is not > 0 ? 0 : settings.CoreClockOffsetMhz;
         if (core != settings.CoreClockOffsetMhz && InControl)
             Diag.Warn(DiagCategory.Settings, "positive core offset not set: the undervolt's clock cap isn't on", new { mhz = settings.CoreClockOffsetMhz });
@@ -131,6 +131,8 @@ public sealed class GpuControl : IDisposable
         PowerGuard(st);
         // What you're doing can set its own power limit (Auto, per activity): written when it changes, never during a cut.
         if (!_cuts.Active) ApplyPowerLimit(WantedPowerLimit);
+        // And its own undervolt cap: written when it changes (the cap stays set, so a positive offset stays capped).
+        if (_settings.UndervoltEnabled) ApplyCoreClockCap(EffectiveCap(_settings, Fan.SmartProfile, ScanRunning));
         // Saved every 10 minutes as well as at exit: a reboot or shutdown ends ReTweak without that, and the thermal model
         // lost two sessions' learning so (6,159 readings back to 507, 2026-10-29).
         if (Environment.TickCount64 >= _nextLearnedSave)
@@ -241,6 +243,15 @@ public sealed class GpuControl : IDisposable
         s.Fans.Mode == FanMode.Smart && s.Fans.AdaptToActivity && profile?.PowerLimitPercent is int p ? p : s.PowerLimitPercent;
 
     private int WantedPowerLimit => EffectivePowerLimit(_settings, Fan?.SmartProfile);
+
+    /// <summary>
+    /// The undervolt's clock cap to hold now (MHz): the activity's own, like <see cref="EffectivePowerLimit"/>; yours while
+    /// the scan runs, so every step is tested under the same cap.
+    /// </summary>
+    public static int EffectiveCap(AppSettings s, ActivityProfile? profile, bool scanning) =>
+        !scanning && s.Fans.Mode == FanMode.Smart && s.Fans.AdaptToActivity && profile?.CoreClockCapMhz is int c ? c : s.CoreClockCapMhz;
+
+    private bool ScanRunning => Scan is { Is: UndervoltScan.Phase.Running };
 
     /// <summary>Where a limit this ReTweak holds that isn't yours is recorded (per GPU), for the next start.</summary>
     private string HeldFile => Path.Combine(AppSettings.Folder, $"power-held-{_gpu}.txt");
