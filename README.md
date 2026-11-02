@@ -166,6 +166,9 @@ each with its own tuning: Quiet, Balanced or Tight) under an **80 °C hotspot ce
   while you're doing that, the card runs at that limit, so it draws less (and runs cooler) when it doesn't need the
   power. Empty means your own limit. Only Auto knows the activity, so only Auto applies them; power cuts still come
   first, and exiting ReTweak gives your own limit back. The dashboard's power tile names the activity whose limit is on.
+- **Settings export/import** (Settings → Settings file, or `--export-settings <file>` / `--import-settings <file>`):
+  a backup, or your settings on another PC, Windows or Linux. An import is checked first and refused whole if any
+  part is out of range; this PC's accepted disclaimer and log folder stay.
 - **Efficiency** on the board power tile: core clock per 100 W under load over the last minute (seconds under 50 % load
   left out), and the energy the card used this session. An undervolt raises the first: a higher clock at the same
   power, or the same clock at less.

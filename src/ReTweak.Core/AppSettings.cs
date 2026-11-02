@@ -313,6 +313,32 @@ public sealed record AppSettings
 
     public static AppSettings Update(Func<AppSettings, AppSettings> change, AppSettings current) => Update(change, current, out _);
 
+    /// <summary>Writes these settings to <paramref name="path"/> (a backup, or for another PC). The error, or null.</summary>
+    public string? Export(string path)
+    {
+        try { File.WriteAllText(path, JsonSerializer.Serialize(this, Json)); return null; }
+        catch (Exception ex) { return ex.Message; }
+    }
+
+    /// <summary>
+    /// Settings from an exported file, or null with why: refused whole unless every section passes (Load would repair
+    /// one quietly). This PC's own are kept: the accepted disclaimer, the Linux service prompt and the log folder.
+    /// </summary>
+    public static AppSettings? Import(string path, AppSettings current, out string? error)
+    {
+        AppSettings read;
+        try
+        {
+            read = Checked(JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), Json)
+                           ?? throw new JsonException("the file is empty"));
+        }
+        catch (Exception ex) { error = $"can't read it: {ex.Message}"; return null; }
+        if (LoadProblems.Count > 0) { error = string.Join("; ", LoadProblems); return null; }
+        var imported = read with { DisclaimerVersion = current.DisclaimerVersion, ServicePromptShown = current.ServicePromptShown, LogFolder = current.LogFolder };
+        error = imported.Problem();
+        return error is null ? imported : null;
+    }
+
     /// <summary>
     /// The fields <paramref name="edited"/> changed from <paramref name="original"/>, put onto <paramref name="latest"/>:
     /// a window open for a while saves only what was changed in it. Nested sections (Fans, Alerts, per-activity

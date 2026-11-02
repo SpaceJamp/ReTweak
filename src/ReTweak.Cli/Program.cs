@@ -101,6 +101,23 @@ if (args.Contains("--settings"))
     return;
 }
 
+// Settings to and from a file (a backup, or another PC): Linux has no Settings window to do it from when headless.
+int exportIdx = Array.IndexOf(args, "--export-settings"), importIdx = Array.IndexOf(args, "--import-settings");
+if (exportIdx >= 0 || importIdx >= 0)
+{
+    int idx = Math.Max(exportIdx, importIdx);
+    if (idx + 1 >= args.Length) { Console.WriteLine("Usage: --export-settings <file> or --import-settings <file>"); Environment.ExitCode = 1; return; }
+    string file = args[idx + 1];
+    var current = AppSettings.Load();
+    string? why;
+    if (exportIdx >= 0) why = current.Export(file);
+    else if (AppSettings.Import(file, current, out why) is { } imported) AppSettings.Update(_ => imported, current, out why);
+    Console.WriteLine(why is null ? $"{(exportIdx >= 0 ? "Exported to" : "Imported from")} {file}." + (exportIdx >= 0 ? "" : " A running --run or app picks it up when restarted.")
+                                  : $"Not {(exportIdx >= 0 ? "exported" : "imported")}: {why}");
+    if (why is not null) Environment.ExitCode = 1;
+    return;
+}
+
 int setIdx = Array.IndexOf(args, "--set");
 if (setIdx >= 0)
 {
