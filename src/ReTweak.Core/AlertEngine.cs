@@ -212,7 +212,49 @@ public sealed class AlertEngine
                 Update("temp:spread", Level(spread, o.WarnDieSpreadC, o.CriticalDieSpreadC), "GPU die spread high",
                        $"Hotspot {spread:F1} °C above the coolest die sensor (warning {o.WarnDieSpreadC:F0} °C, critical {o.CriticalDieSpreadC:F0} °C). " +
                        "Part of the die isn't being cooled: check cooler contact and thermal paste.");
+            // Only with every fan's setting and RPM: one failed setting read shifts the list, pairing fan 1's RPM with fan
+            // 2's setting (review, 2026-11-01). Without them the counts restart, so a gap can't finish an old one.
+            if (s.FanRpms is { Count: > 0 } rpm && s.FanPercents.Count == rpm.Count) CheckFans(rpm, s.FanPercents);
+            else _fanSeconds.Clear();
         }
+    }
+
+    // Fans. From an RTX 5080's logs (18,241 readings, 2026-11-01): set to the same speed, the slower fan ran at 0.91x the
+    // faster or more in 99 % of them, 0.60 at the lowest; no fan read 0 RPM while set to 30 % or more. Fans set to
+    // different speeds (the driver's own curves at 0 RPM) differ by design, so they aren't compared.
+    public const int FanSpinPercent = 40;      // set at least this fast, a fan must turn
+    public const int FanStallSeconds = 10;     // reading 0 RPM that long: stopped (spin-ups took under a second in those logs)
+    public const int FanSlowSeconds = 30;      // under half its sibling that long: much slower
+    public const double FanSlowRatio = 0.5;
+    private readonly Dictionary<string, int> _fanSeconds = [];
+
+    private void CheckFans(IReadOnlyList<uint> rpm, IReadOnlyList<uint> percent)
+    {
+        int n = Math.Min(rpm.Count, percent.Count);
+        for (int i = 0; i < n; i++)
+        {
+            string key = $"fan:stopped:{i + 1}";
+            bool stopped = rpm[i] == 0 && percent[i] >= FanSpinPercent;
+            // A warning, not critical: a loose RPM-sensor wire also reads 0 while the fan turns (FanTemps.FansStopped).
+            Update(key, Sustained(key, stopped, FanStallSeconds) ? AlertSeverity.Warning : AlertSeverity.None, $"Fan {i + 1} reads 0 RPM",
+                   $"Set to {percent[i]} % but reading 0 RPM: stopped (blocked, unplugged or failing) or its RPM sensor wire is loose. " +
+                   "Check it, and watch the temperatures.");
+        }
+        if (n < 2) { _fanSeconds.Remove("fan:slow"); return; }
+        int slow = Enumerable.Range(0, n).MinBy(i => rpm[i]), fast = Enumerable.Range(0, n).MaxBy(i => rpm[i]);
+        bool alike = Math.Abs((int)percent[slow] - (int)percent[fast]) <= 3 && Math.Min(percent[slow], percent[fast]) >= FanSpinPercent;
+        bool lagging = alike && rpm[slow] > 0 && rpm[slow] < rpm[fast] * FanSlowRatio; // 0 RPM is the stopped alert's
+        Update("fan:slow", Sustained("fan:slow", lagging, FanSlowSeconds) ? AlertSeverity.Warning : AlertSeverity.None,
+               $"Fan {slow + 1} much slower than fan {fast + 1}",
+               $"{rpm[slow]} RPM against {rpm[fast]} RPM, both set to about {percent[slow]} %: dust, a worn bearing or something in the way.");
+    }
+
+    /// <summary>Counts the seconds (calls) <paramref name="now"/> has held for this key; true once it held <paramref name="seconds"/>.</summary>
+    private bool Sustained(string key, bool now, int seconds)
+    {
+        int held = now ? _fanSeconds.GetValueOrDefault(key) + 1 : 0;
+        _fanSeconds[key] = held;
+        return held >= seconds;
     }
 
     private void EvaluateTrend(TimeSpan now, List<PinReading> valid)

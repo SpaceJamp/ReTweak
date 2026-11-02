@@ -425,7 +425,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         // Linux, as you: the service (root) controls the fans, so show what it's doing instead of this window's "needs root".
         var svc = OperatingSystem.IsLinux() && !Elevation.IsAdmin ? ServiceLink.ReadStatus(DateTime.UtcNow) : null;
         _serviceCap = svc?.ClockCapMhz;
-        if (OperatingSystem.IsLinux()) ShowServiceAlerts([.. ServiceLink.OnlyFromService(svc?.Alerts ?? [])]); // a stopped service's alerts go too
+        if (OperatingSystem.IsLinux()) ShowServiceAlerts([.. ServiceLink.OnlyFromService(svc?.Alerts ?? [], windowReadsFans: s.FanRpms is not null)]); // a stopped service's alerts go too
         if (svc is not null)
         {
             FanStatus = $"The ReTweak service controls the fans: {svc.Text}" + (svc.PowerCut ? " Power is cut." : "")

@@ -24,7 +24,8 @@ has (the RTX 50 hotspot included), and runs **Auto**, its own fan controller.
   spread (hotspot minus the coolest of the four die sensors, a cooler-contact check) and NVIDIA's die average. A read
   whose maximum is below its coolest sensor is thrown away.
 - **Early-warning alerts:** pin over-current, low or high voltage, pin-to-pin voltage spread, current imbalance, fast
-  voltage drops or current ramps, a frozen sensor, high core, memory or hotspot temperature, high die spread.
+  voltage drops or current ramps, a frozen sensor, high core, memory or hotspot temperature, high die spread, a fan that
+  stopped or runs much slower than its sibling.
   See [alert defaults](#alert-defaults).
 - **Fan control:** [Auto](#auto), the card's own curve with a safety net, a fixed speed, or a 5-point curve.
 - **Power limit** in Settings, and an emergency power cut when the fans can't hold a failsafe, or (optional) on a
@@ -360,6 +361,8 @@ Tuned against a 400 W load test on an RTX 5080 Astral (see the docs). The sensor
 | Memory temperature | 90 °C | 100 °C | ~3 s / ~2 s |
 | GPU hotspot (RTX 50) | 95 °C | 105 °C | ~3 s / ~2 s |
 | Die spread (hotspot above the coolest sensor) | 40 °C | 50 °C | |
+| Fan reads 0 RPM while set to 40 % or more (stopped, or a loose RPM-sensor wire) | yes | | ~12 s |
+| Fan much slower: under half its sibling's RPM, both set alike at 40 % or more | yes | | ~32 s |
 
 A healthy RTX 5080 shows a die spread of about 4 °C at idle and up to about 32 °C at full load. The hotspot thresholds
 are placeholders until load-tested on this card.

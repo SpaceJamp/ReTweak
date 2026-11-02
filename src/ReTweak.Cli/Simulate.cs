@@ -304,6 +304,34 @@ static class Simulate
         var gpu = new GpuInfo(0, "Simulated", 1, 0x2C02, 0x1043, 0x89DE);
         GpuSnapshot Snap(double? spread) => new(DateTime.Now, gpu, 70, null, null, null, null, null, null,
                                                 [], null, null, null, CoreTempPreciseC: 70, HotspotC: 70, HotspotSpreadC: spread);
+        // Fans: stopped while set to spin (critical after 10 s), much slower than its sibling at the same setting (warning
+        // after 30 s); a spin-up, fans set differently (the driver's curves) and healthy spread raise nothing.
+        GpuSnapshot Fans(uint[] percent, uint[] rpm) => new(DateTime.Now, gpu, 50, null, null, null, null, null, null,
+                                                             percent, null, null, null, CoreTempPreciseC: 50, FanRpms: rpm);
+        var fanAlerts = new AlertEngine();
+        for (int t = 0; t < 5; t++) fanAlerts.ProcessGpu(Fans([45, 45], [0, 1400]));   // 5 s at 0 RPM: a spin-up, not yet
+        for (int t = 0; t < 60; t++) fanAlerts.ProcessGpu(Fans([30, 51], [500, 1282])); // set differently: by design
+        for (int t = 0; t < 60; t++) fanAlerts.ProcessGpu(Fans([60, 60], [1500, 1380])); // 0.92x: healthy
+        bool fansQuiet = !fanAlerts.Active.Any(a => a.Key.StartsWith("fan:"));
+        for (int t = 0; t < 12; t++) fanAlerts.ProcessGpu(Fans([60, 60], [0, 1500]));
+        var fanStopped = fanAlerts.Active.FirstOrDefault(a => a.Key == "fan:stopped:1");
+        var slowAlerts = new AlertEngine();
+        for (int t = 0; t < 32; t++) slowAlerts.ProcessGpu(Fans([60, 60], [600, 1500]));
+        var fanSlow = slowAlerts.Active.FirstOrDefault(a => a.Key == "fan:slow");
+        // ...and a gap in the readings restarts the count; a short good spell doesn't clear a raised alert at once.
+        var gapAlerts = new AlertEngine();
+        for (int t = 0; t < 9; t++) gapAlerts.ProcessGpu(Fans([60, 60], [0, 1500]));
+        gapAlerts.ProcessGpu(Fans([60], [0, 1500]));                                       // one setting unread: skipped
+        for (int t = 0; t < 3; t++) gapAlerts.ProcessGpu(Fans([60, 60], [0, 1500]));
+        bool gapRestarted = !gapAlerts.Active.Any(a => a.Key.StartsWith("fan:"));
+        slowAlerts.ProcessGpu(Fans([60, 60], [1400, 1500]));
+        bool heldThroughBlip = slowAlerts.Active.Any(a => a.Key == "fan:slow");
+        Check("Fans: 0 RPM while set to spin and much slower than its sibling are warnings; spin-ups, gaps and different settings aren't",
+              fansQuiet && fanStopped?.Severity == AlertSeverity.Warning && fanSlow?.Severity == AlertSeverity.Warning
+              && gapRestarted && heldThroughBlip,
+              $"quiet before: {fansQuiet}; stopped: {fanStopped?.Severity.ToString() ?? "none"}; slow: {fanSlow?.Severity.ToString() ?? "none"} ({fanSlow?.Title}); " +
+              $"gap restarts the count: {gapRestarted}; held through one good reading: {heldThroughBlip}");
+
         var o = new AlertOptions();
         var alerts = new AlertEngine();
         for (int t = 0; t < 30; t++) alerts.ProcessGpu(Snap(31.6)); // the most a healthy card showed, at 380 W
