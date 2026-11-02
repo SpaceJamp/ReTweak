@@ -361,8 +361,8 @@ Tuned against a 400 W load test on an RTX 5080 Astral (see the docs). The sensor
 | Memory temperature | 90 °C | 100 °C | ~3 s / ~2 s |
 | GPU hotspot (RTX 50) | 95 °C | 105 °C | ~3 s / ~2 s |
 | Die spread (hotspot above the coolest sensor) | 40 °C | 50 °C | |
-| Fan stopped: 0 RPM while set to 40 % or more | | yes | 10 s |
-| Fan much slower: under half its sibling's RPM, both set alike at 40 % or more | yes | | 30 s |
+| Fan reads 0 RPM while set to 40 % or more (stopped, or a loose RPM-sensor wire) | yes | | ~12 s |
+| Fan much slower: under half its sibling's RPM, both set alike at 40 % or more | yes | | ~32 s |
 
 A healthy RTX 5080 shows a die spread of about 4 °C at idle and up to about 32 °C at full load. The hotspot thresholds
 are placeholders until load-tested on this card.

@@ -318,9 +318,19 @@ static class Simulate
         var slowAlerts = new AlertEngine();
         for (int t = 0; t < 32; t++) slowAlerts.ProcessGpu(Fans([60, 60], [600, 1500]));
         var fanSlow = slowAlerts.Active.FirstOrDefault(a => a.Key == "fan:slow");
-        Check("Fans: stopped while set to spin is critical, much slower than its sibling a warning; spin-ups and different settings aren't",
-              fansQuiet && fanStopped?.Severity == AlertSeverity.Critical && fanSlow?.Severity == AlertSeverity.Warning,
-              $"quiet before: {fansQuiet}; stopped: {fanStopped?.Severity.ToString() ?? "none"}; slow: {fanSlow?.Severity.ToString() ?? "none"} ({fanSlow?.Title})");
+        // ...and a gap in the readings restarts the count; a short good spell doesn't clear a raised alert at once.
+        var gapAlerts = new AlertEngine();
+        for (int t = 0; t < 9; t++) gapAlerts.ProcessGpu(Fans([60, 60], [0, 1500]));
+        gapAlerts.ProcessGpu(Fans([60], [0, 1500]));                                       // one setting unread: skipped
+        for (int t = 0; t < 3; t++) gapAlerts.ProcessGpu(Fans([60, 60], [0, 1500]));
+        bool gapRestarted = !gapAlerts.Active.Any(a => a.Key.StartsWith("fan:"));
+        slowAlerts.ProcessGpu(Fans([60, 60], [1400, 1500]));
+        bool heldThroughBlip = slowAlerts.Active.Any(a => a.Key == "fan:slow");
+        Check("Fans: 0 RPM while set to spin and much slower than its sibling are warnings; spin-ups, gaps and different settings aren't",
+              fansQuiet && fanStopped?.Severity == AlertSeverity.Warning && fanSlow?.Severity == AlertSeverity.Warning
+              && gapRestarted && heldThroughBlip,
+              $"quiet before: {fansQuiet}; stopped: {fanStopped?.Severity.ToString() ?? "none"}; slow: {fanSlow?.Severity.ToString() ?? "none"} ({fanSlow?.Title}); " +
+              $"gap restarts the count: {gapRestarted}; held through one good reading: {heldThroughBlip}");
 
         var o = new AlertOptions();
         var alerts = new AlertEngine();
