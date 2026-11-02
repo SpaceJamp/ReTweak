@@ -413,7 +413,7 @@ public sealed class GpuControl : IDisposable
         if (error is null)
         {
             Apply(candidate);
-            if (_coreOffsetApplied != offset) error = "the card didn't take the offset";
+            if (!OffsetTaken(offset, _coreOffsetApplied)) error = "the card didn't take the offset";
         }
         if (error is not null)
         {
@@ -431,6 +431,13 @@ public sealed class GpuControl : IDisposable
         Diag.Info(DiagCategory.Settings, "undervolt scan", new { phase = scan.Is.ToString(), offset, scan.Why, scan.Gain, saveError });
         if (scan.Is != UndervoltScan.Phase.Running) ScanEnded(scan);
     }
+
+    /// <summary>
+    /// The card holds <paramref name="offset"/>: it was written, or it's 0 and none was ever written (0 at start leaves the
+    /// card alone, so nothing is sent). Cancel before the first step asks for +0 and used to read as refused (log,
+    /// 2026-11-01). Public for the simulation.
+    /// </summary>
+    public static bool OffsetTaken(int offset, int? applied) => (applied ?? 0) == offset;
 
     private void ScanEnded(UndervoltScan scan)
     {
