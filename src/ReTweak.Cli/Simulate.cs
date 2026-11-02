@@ -961,13 +961,18 @@ static class Simulate
             string good = Path.Combine(exDir, "good.json"), bad = Path.Combine(exDir, "bad.json"), junk = Path.Combine(exDir, "junk.json");
             string? exportErr = other.Export(good);
             var back = AppSettings.Import(good, mine, out string? goodWhy);
-            bool roundTrip = exportErr is null && goodWhy is null && back is { PowerLimitPercent: 80, UndervoltEnabled: true, CoreClockOffsetMhz: 60, DisclaimerVersion: 1, LogFolder: "/mine" };
+            bool roundTrip = exportErr is null && goodWhy is null && back is { PowerLimitPercent: 80, UndervoltEnabled: true, CoreClockOffsetMhz: 60, DisclaimerVersion: 1, LogFolder: "/mine" }
+                             && back.DiagnosticsLevel == mine.DiagnosticsLevel && back.Fans.GameFolders.SequenceEqual(mine.Fans.GameFolders);
+            // A settings file that can't be read isn't exported as defaults.
+            string broken = Path.Combine(exDir, "broken-settings.json");
+            File.WriteAllText(broken, "{ broken");
+            bool unreadableRefused = AppSettings.ExportSaved(Path.Combine(exDir, "out.json"), broken) is not null && !File.Exists(Path.Combine(exDir, "out.json"));
             File.WriteAllText(bad, File.ReadAllText(good).Replace("\"PowerLimitPercent\": 80", "\"PowerLimitPercent\": 5"));
             bool badRefused = AppSettings.Import(bad, mine, out string? badWhy) is null && badWhy is not null;
             File.WriteAllText(junk, "not json");
             bool junkRefused = AppSettings.Import(junk, mine, out string? junkWhy) is null && junkWhy is not null;
-            exportOk = roundTrip && badRefused && junkRefused;
-            exportDetail = $"round trip (kept disclaimer, log folder): {roundTrip}; 5 % power: {badWhy ?? "IMPORTED"}; junk: {junkWhy ?? "IMPORTED"}";
+            exportOk = roundTrip && badRefused && junkRefused && unreadableRefused;
+            exportDetail = $"round trip (kept disclaimer, log folder): {roundTrip}; 5 % power: {badWhy ?? "IMPORTED"}; junk: {junkWhy ?? "IMPORTED"}; unreadable settings not exported: {unreadableRefused}";
         }
         finally { Directory.Delete(exDir, recursive: true); }
         Check("Settings export/import: round trip keeps this PC's own, a bad section or junk refused whole", exportOk, exportDetail);

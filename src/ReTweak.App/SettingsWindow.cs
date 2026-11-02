@@ -387,7 +387,7 @@ internal sealed class SettingsWindow : Window
             });
             if (file?.TryGetLocalPath() is not { } path) return;
             // What's saved, not this window's unsaved edits.
-            if (AppSettings.Load().Export(path) is { } why) await Message(this, "Export settings", $"Not exported: {why}");
+            if (AppSettings.ExportSaved(path) is { } why) await Message(this, "Export settings", $"Not exported: {why}");
             else Diag.Info(DiagCategory.Settings, "settings exported", new { path });
         };
         importSettings.Click += async (_, _) =>
@@ -414,7 +414,7 @@ internal sealed class SettingsWindow : Window
             Section("Diagnostics"), diagLevel, diagNote, diagButtons,
             Section("Settings file"), settingsFileButtons,
             Caption("Export saves your saved settings to a file: a backup, or to bring them to another PC (Windows or Linux). " +
-                    "Import replaces them with a file's, checked first; this PC's disclaimer and log folder stay."),
+                    "Import replaces them with a file's, checked first; this PC's disclaimer, log folder, diagnostics level and game folders stay."),
             Section("About"), Caption($"ReTweak {BuildInfo.Display}"),
         ]);
         if (windows)
