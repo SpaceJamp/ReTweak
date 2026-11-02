@@ -1,0 +1,282 @@
+namespace ReTweak.Core;
+
+/// <summary>Auto (Smart mode): the closed-loop controller and its input.</summary>
+public sealed partial class FanController
+{
+    /// <summary>
+    /// Smart: fan % = load estimate + Kp·error + integral, ramped, clamped to the driver's range.
+    /// The load estimate (25% idle to 80% at the power limit) moves the fans as soon as power changes;
+    /// the PI term then trims the temperature onto the target. Starting takes over from wherever the
+    /// driver had the fans (bumpless), and the integral stops growing while the output is pinned
+    /// (anti-windup) so it doesn't overshoot when the load drops.
+    /// </summary>
+    private FanStatus SmartTick(FanOptions o, FanTemps t, string? failsafe, double temp, string input, double dt)
+    {
+        double smoothedC = temp; // before the hold below replaces it: the thermal model learns from the real reading
+        // 1. What is the user doing, and how should Auto behave for it?
+        (_activity.Games, _activity.GameFolders) = (o.Games, o.GameFolders);
+        var activity = o.AdaptToActivity && t.Activity is { } sample ? _activity.Update(sample) : ActivityKind.Unknown;
+        var profile = activity != ActivityKind.Unknown && o.Activities.TryGetValue(activity, out var p)
+            ? p : new ActivityProfile(o.SmartTargetHotspotC, o.SmartPriority, 3);
+        // A listed game in a lobby is Gaming, but runs like the desktop it's as light as: its target, tuning and no
+        // gaming hold. With only the target borrowed, a 2 °C bump at 60 W held the fans up to 72% (log, 2026-10-27).
+        bool lightGame = activity == ActivityKind.Gaming && _activity.LightListedGame
+                         && o.Activities.TryGetValue(ActivityKind.Desktop, out var desktop) && desktop.TargetHotspotC < profile.TargetHotspotC;
+        if (lightGame) profile = o.Activities[ActivityKind.Desktop];
+        // Within Gaming, light <-> busy swaps the whole profile but isn't an activity change: log it as its own event
+        // (the 55 -> 71 -> 30 % swing of 2026-10-27 was one, and only the Debug ticks showed it).
+        if (activity == ActivityKind.Gaming && SmartProfile is not null && _wasGaming && lightGame != _wasLightGame)
+            Diag.Info(DiagCategory.Fan, "game profile changed",
+                      new { to = lightGame ? "light (Desktop's profile)" : "busy (Gaming's profile)", reason = _activity.Reason, profile });
+        (_wasGaming, _wasLightGame) = (activity == ActivityKind.Gaming, lightGame);
+        SmartProfile = profile;
+        var tune = FanOptions.SmartTuning.For(profile.Priority);
+        // Games and renders dip for a few seconds (a menu, a lighter scene) and the hotspot follows the power
+        // within a second. Taken at face value each dip read as far below target and the fans swung 100% → 52%
+        // → 100% (log, 2026-10-20). Rises count at once; drops ease in over a few seconds, so a short dip barely
+        // registers while a real end of load still lets the fans down soon after. Not a hold: no added delay
+        // on the way up, so no limit cycle at a steady load.
+        // Attack/release: a new high counts at once and is held for HeavyHoldSeconds, then eases down. A loading
+        // screen shorter than the hold doesn't register at all.
+        bool heavy = activity is ActivityKind.Gaming or ActivityKind.Compute && !lightGame;
+        var nowT = _clock();
+        // A dip just ended (load back at its held level): the die cooled a little during it and needs a few seconds
+        // to warm back up. One more hold covers that, so the fans don't ease off just as the load returns.
+        bool loadLow = t.PowerFraction is double pfNow && double.IsFinite(pfNow) && pfNow < _leadHold - 0.05;
+        if (heavy && _loadWasLow && !loadLow) _envelopeHeldUntil = nowT + TimeSpan.FromSeconds(HeavyHoldSeconds);
+        _loadWasLow = heavy && loadLow;
+        // The hold restarts while the reading stays within its normal jitter of the high, so it counts from when a
+        // real drop began, not from the last noisy peak.
+        if (_envelope is not double env || !heavy || temp >= env - HoldBandC)
+        {
+            _envelope = _envelope is double e0 && heavy ? Math.Max(e0, temp) : temp;
+            _envelopeHeldUntil = nowT + TimeSpan.FromSeconds(HeavyHoldSeconds);
+        }
+        else if (nowT >= _envelopeHeldUntil)
+            _envelope = env + (temp - env) * dt / (HeavyEaseDownSeconds + dt);
+        temp = _envelope.Value;
+        bool targetScale = input is "hotspot" or "average"; // the activity targets are on the hotspot's scale
+        double primaryTarget = targetScale ? profile.TargetHotspotC
+                             : activity == ActivityKind.Unknown ? o.SmartTargetCoreC : profile.TargetHotspotC - 8;
+        // A new activity's target arrives over ~TargetEaseSeconds instead of at once: a jump from Desktop 43 °C to
+        // Gaming 57 °C dipped the fans 97% -> 80% as a game started, and Gaming -> Idle spiked them 42% -> 87%
+        // after quitting (logs, 2026-10-21). A rising one starts from the temperature when that's already above the old
+        // target: from the old target, the new, tighter tuning met a big error at once and swung the fans
+        // 55% -> 71% -> 30% in 12 s as Roblox got busy (log, 2026-10-27).
+        if (_easedTarget is double from && primaryTarget > from && primaryTarget != _easeTo) _easedTarget = Math.Min(primaryTarget, Math.Max(from, temp));
+        _easeTo = primaryTarget;
+        SmartTargetC = primaryTarget;
+        _easedTarget = _easedTarget is double et ? et + (primaryTarget - et) * dt / (TargetEaseSeconds + dt) : primaryTarget;
+        primaryTarget = _easedTarget.Value;
+        double primaryLimit = targetScale ? o.FailsafeHotspotC : o.FailsafeTempC;
+        double span = primaryLimit - primaryTarget;
+
+        // 2. Every sensor votes, scaled to its own headroom: 0 = at its target, span = at its limit.
+        //    The most urgent one steers. Secondary sensors' targets sit near their limits, so they only
+        //    take over when they're the real problem (hot VRAM or VRMs while the hotspot looks fine).
+        var votes = new List<(string Name, double Value, double Target, double Error)> { (input, temp, primaryTarget, temp - primaryTarget) };
+        void Vote(string name, double? value, double target, double limit)
+        {
+            if (value is double v && limit > target) votes.Add((name, v, target, (v - target) / (limit - target) * span));
+        }
+        if (input != "core") Vote("core", t.CoreC, o.FailsafeTempC - 8, o.FailsafeTempC);
+        Vote("memory", t.MemoryC, o.MemoryTargetC, o.FailsafeMemoryC);
+        Vote("memory chips", t.MemoryChipMaxC, o.MemoryChipTargetC, o.MemoryChipLimitC);
+        Vote("VRM", t.VrmMaxC, o.VrmTargetC, o.VrmLimitC);
+        // The ceiling: starts pushing 3 °C below it.
+        // Measured on the 1 s average, not the peak: the peak jumps ~±4 °C second to second, and steering on it
+        // made the fans hunt between ~67% and 96% in a real game (diagnostic log, 2026-10-20). Failsafes still
+        // use the peak.
+        // Always on the hotspot itself when there is one, whatever Auto steers on.
+        string ceilingName = t.HotspotC is not null ? "hotspot" : "core";
+        double? ceilingInput = t.HotspotC ?? t.CoreC;
+        double ceiling = t.HotspotC is not null ? o.CeilingC : o.CeilingC - 8;
+        // Held like the target's high: rises count at once, readings within the normal jitter keep the high, and only a
+        // real drop eases in. The raw reading jumps ~0.75 °C a second, which flipped steering between the ceiling and
+        // the target and swung the fans 44-100% (simulation).
+        // Twice as urgent per °C as the primary target, not scaled like the other votes: squeezing the whole
+        // target-to-failsafe span into this 3 °C band made ~47% fan per °C on Tight. The integral holds it at the
+        // start point; full fans come once it's well over.
+        if (ceilingInput is not double cv) _ceilingEnv = null;
+        else if (_ceilingEnv is not double ce || cv >= ce - HoldBandC)
+        {
+            _ceilingEnv = Math.Max(_ceilingEnv ?? cv, cv);
+            _ceilingHeldUntil = nowT + TimeSpan.FromSeconds(HeavyHoldSeconds);
+        }
+        else if (nowT >= _ceilingHeldUntil) _ceilingEnv = ce + (cv - ce) * dt / (HeavyEaseDownSeconds + dt);
+        if (o.CeilingC > 0 && _ceilingEnv is double cenv)
+            votes.Add(($"{ceilingName} ceiling", cenv, ceiling - 3, (cenv - (ceiling - 3)) * CeilingGain));
+        var steer = votes.MaxBy(v => v.Error);
+        double error = steer.Error;
+
+        // 3. Load now, and where a rising trend will be in a few seconds.
+        // Unknown power (no reading, or a 0 W limit giving NaN/∞) counts as moderate load. A NaN here would
+        // stick in the look-ahead and integral for good, and be saved into the learned airflow table.
+        bool powerKnown = t.PowerFraction is double pf && double.IsFinite(pf);
+        double power = powerKnown ? Math.Clamp(t.PowerFraction!.Value, 0, 1.2) : 0.35;
+        _powerTrend.Enqueue(power);
+        while (_powerTrend.Count > 5) _powerTrend.Dequeue();
+        double slope = _powerTrend.Count >= 2 ? (_powerTrend.Last() - _powerTrend.First()) / (_powerTrend.Count - 1) : 0;
+        // The projection fades out (2% of the limit per second) instead of snapping back when the ramp ends:
+        // the heat from the ramp is still arriving then, and dropping the fans at that moment raised the peak.
+        double projected = Math.Min(1.2, power + Math.Max(0, slope) * profile.LeadSeconds);
+        // Gaming/rendering: the remembered load is held through short dips too (a loading screen at ~50 W), the same
+        // way as the temperature above. The learned airflow table can be steep around gaming power, so letting it
+        // fall at the normal rate still dropped the fans ~4 %/s.
+        if (heavy && power >= _leadHold - 0.05) _powerHeldUntil = nowT + TimeSpan.FromSeconds(HeavyHoldSeconds);
+        double decay = heavy && nowT < _powerHeldUntil ? 0 : 0.02 * dt;
+        _leadHold = Math.Max(projected, Math.Max(power, _leadHold - decay));
+        // Light profiles (idle, desktop, video, a light game): the load estimate follows power averaged over
+        // LightPowerSeconds. Roblox at 10-20 % load drew 55 -> 100 W bursts of a few seconds; the estimate followed
+        // each one and swung the fans 32-71 % while the temperature moved 38.5-44 °C (log, 2026-10-27). A few seconds
+        // of power barely warm the card; the temperature correction covers a lasting change.
+        _slowPower = _slowPower is double sp ? sp + (power - sp) * dt / (LightPowerSeconds + dt) : power;
+        bool smoothLoad = !heavy && activity != ActivityKind.Unknown;
+        double predicted = smoothLoad ? _slowPower.Value : _leadHold;
+
+        // 0 RPM: an absolute threshold, like the curve's, rather than a distance below the target. The old rule
+        // (20 °C under target, under 15% power, idle only) never engaged on an RTX 5080 Astral: it idles at
+        // ~60 W (16% of its limit) with the hotspot ~40 °C, and the desktop counts as its own activity.
+        // Leaves 5 °C above the threshold, at 30% power, when another sensor nears its target, or on a game.
+        // The thermal model learns the temperature's rate of change at this power and fan speed, on the smoothed reading before
+        // the hold above (the card's real trajectory). Only from back-to-back Auto ticks: after a stretch in another mode or
+        // without a reading, the last reading is minutes old while dt is one tick, and a game's warm-up read as a 15 °C/s
+        // jump (audit, 2026-10-29). Fan unknown (null): no lesson this tick, but the reading counts for the next one.
+        void Learn(double? fanFraction)
+        {
+            if (_modelLastC is double lastC && _modelLastTick == _ticks - 1 && fanFraction is double f && powerKnown && failsafe is null)
+                Thermal.Update(power, smoothedC, f, (smoothedC - lastC) / dt);
+            (_modelLastC, _modelLastTick) = (smoothedC, _ticks);
+        }
+
+        bool lightActivity = activity is ActivityKind.Idle or ActivityKind.Desktop or ActivityKind.Video or ActivityKind.Unknown;
+        if (o.SmartIdleStop && failsafe is null && lightActivity)
+        {
+            double stopBelow = targetScale ? o.SmartIdleStopBelowC : o.SmartIdleStopBelowC - 8;
+            double others = votes.Skip(1).Select(v => v.Error).DefaultIfEmpty(double.MinValue).Max();
+            // Once the fans come back they run at least a minute, so a card that idles near the threshold
+            // cycles slowly instead of stopping and starting every few seconds.
+            var now = _clock();
+            bool wasIdle = _smartIdle;
+            _smartIdle = _smartIdle
+                ? temp < stopBelow + 5 && power < 0.30 && others < -5
+                : temp < stopBelow && power < 0.25 && others < -10 && !(now - _idleExitAt < TimeSpan.FromSeconds(60));
+            if (wasIdle && !_smartIdle) _idleExitAt = now;
+            if (_smartIdle)
+            {
+                _smartRunning = false;
+                Release();
+                // Stopped fans are a fan speed too (0 %): without these the model never saw its "no fan" end and read light
+                // loads 3-5 °C too cool (log, 2026-10-29). While they spin down after the handover, no lesson.
+                Learn(t.FansStopped ? 0 : null);
+                return Status = new(FanMode.Smart, null, $"Auto · 0 RPM, driver can stop the fans ({input} {temp:F0} °C, back on at {stopBelow + 5:F0} °C)", SourceTempC: temp,
+                                    Activity: activity);
+            }
+        }
+        else _smartIdle = false;
+
+        // 4. Proportional-integral on the steering error, on top of the learned load estimate.
+        Learn(_applied is int fanNow ? fanNow / 100.0 : null);
+        double tableFeedForward = Airflow.Estimate(predicted);
+        // The model corrects the table's level, it doesn't replace it: the gap between them eases in over ModelEaseSeconds,
+        // and the table keeps everything fast (look-ahead, holds through dips, averaged bursts). Used directly, the model's
+        // steeper fan-per-watt and its refitting on noisy readings swung the fans on a light game's bursts (477 % of
+        // movement vs 312 %), dropped them 33 % in a 5 s loading screen and made the look-ahead peak hotter (simulation).
+        double? modelFan = o.SmartLearnedModel ? Thermal.FanFor(predicted, primaryTarget) : null;
+        double gap = modelFan is double mf ? Math.Clamp(mf, _range.Min, _range.Max) - tableFeedForward : 0;
+        // Slow even after a target change: easing in over 20 s for 90 s after one stacked on the temperature correction,
+        // ran the fans to 99 % and undershot a new 62 °C target to 57.9 °C, average miss 1.48 -> 2.02 °C (simulation).
+        _modelOffset += (gap - _modelOffset) * dt / (ModelEaseSeconds + dt);
+        _usedModel = modelFan is not null;
+        double feedForward = tableFeedForward + _modelOffset;
+        double effective = Math.Abs(error) <= tune.DeadbandC ? 0 : error - Math.Sign(error) * tune.DeadbandC;
+        if (!_smartRunning)
+        {
+            // Bumpless: pick the integral so the first output is where the fans already are. If that needs an
+            // integral pushing against the error (e.g. positive while far below target), the gap is the
+            // proportional term saturating, not a lasting offset: start at zero and let the ramp limit move
+            // the fans from where the driver had them. (Seen in a diagnostic log: +60 at 43 °C below target.)
+            double now0 = _applied ?? _readTarget() ?? feedForward;
+            double bumpless = now0 - feedForward - tune.Kp * effective;
+            _integral = bumpless * effective < 0 ? 0 : Math.Clamp(bumpless, -60, 60);
+            _smartRunning = true;
+            _heldDemand = null;
+            _ceilingEnv = null;
+        }
+
+        double unclamped = feedForward + tune.Kp * effective + _integral;
+        bool pinnedHigh = unclamped >= _range.Max && effective > 0, pinnedLow = unclamped <= _range.Min && effective < 0;
+        // While the look-ahead is adding fan, being briefly below target is its doing, not a lasting surplus:
+        // don't let the integral unwind, or it's missing when the projected heat actually arrives.
+        // Not the smoothed light-profile estimate: it sits above power after a burst ends, with no heat on its way.
+        bool leading = !smoothLoad && predicted > power + 0.01;
+        if (!pinnedHigh && !pinnedLow && !(leading && effective < 0)) _integral = Math.Clamp(_integral + tune.Ki * effective * dt, -60, 60);
+        else if (_integral * effective < 0) _integral *= Math.Exp(-dt / 10); // pinned, and the integral points the wrong way: drain it
+
+        // 5. Learning: holding the target with a steady integral means the load estimate is off for this
+        //    card at this power. After 20 s on target, move it into the airflow table a little at a time.
+        // "On target" allows for the hotspot's normal jitter: a tight dead band alone would never stay put for 20 s.
+        _stableTicks = Math.Abs(error) <= Math.Max(tune.DeadbandC, 1.5) && !pinnedHigh && !pinnedLow && failsafe is null
+                       && powerKnown && Math.Abs(slope) < 0.01 ? _stableTicks + 1 : 0;
+        double learned = 0;
+        // Not while the model corrects the table: the correction would take back whatever the table learned, and the two
+        // would chase each other into the table's limits.
+        if (_stableTicks >= 20 && Math.Abs(_integral) > 0.5 && !_usedModel)
+        {
+            learned = Airflow.Learn(power, _integral * 0.02 * dt);
+            _integral -= learned; // the estimate rose by exactly this, so the output doesn't move
+        }
+
+        // Small moves are the temperature's wobble: hold. On the uncapped demand, so full speed is left as easily as it's
+        // reached: holding the capped value kept the fans at 100% for 5 minutes under target (log, 2026-10-27).
+        double demand = feedForward + tune.Kp * effective + _integral;
+        bool hold = _heldDemand is double h && Math.Abs(demand - h) < OutputHoldPercent;
+        if (hold) demand = _heldDemand!.Value;
+        else _heldDemand = demand;
+        int target100 = failsafe is not null ? 100 : (int)Math.Round(Math.Clamp(demand, _range.Min, _range.Max));
+        _lastSmart = new
+        {
+            activity = activity.ToString(), activityReason = _activity.Reason, profile,
+            steering = steer.Name, votes = votes.Select(v => new { v.Name, v.Value, v.Target, error = Math.Round(v.Error, 2) }),
+            power = Math.Round(power, 3), slope = Math.Round(slope, 4), predicted = Math.Round(predicted, 3),
+            feedForward = Math.Round(feedForward, 2), proportional = Math.Round(tune.Kp * effective, 2),
+            integral = Math.Round(_integral, 2), unclamped = Math.Round(unclamped, 2), pinnedHigh, pinnedLow,
+            learned = Math.Round(learned, 4), stableTicks = _stableTicks, target = target100, held = hold,
+            model = new
+            {
+                samples = Thermal.Samples, used = _usedModel, fanForTarget = modelFan is double f ? Math.Round(f, 1) : (double?)null,
+                tableFan = Math.Round(tableFeedForward, 1), offset = Math.Round(_modelOffset, 2), roomC = Math.Round(Thermal.RoomC, 1),
+                steadyAtFanC = _applied is int a && Thermal.SteadyC(power, a) is double ss ? Math.Round(ss, 1) : (double?)null,
+            },
+        };
+
+        var ramped = o with { RampUpPerSecond = tune.RampUp, RampDownPerSecond = tune.RampDown };
+        if (Drive(target100, jump: failsafe is not null, ramped, dt) is { } blocked) return blocked;
+
+        string what = activity == ActivityKind.Unknown ? "" : $"{activity} · ";
+        if (failsafe is not null)
+            return Status = new(FanMode.Smart, _applied, $"Full speed: {failsafe}", AlertSeverity.Warning, SourceTempC: temp, Activity: activity);
+        if (_overrides >= OverridesBeforeWarning)
+            return Status = new(FanMode.Smart, _applied, $"Auto {_applied}%, but another program keeps changing the fans. Close other fan tools.",
+                                AlertSeverity.Warning, SourceTempC: temp, Activity: activity);
+        // "Can't hold the ceiling" with hysteresis: 3 s over at full fans to say so, 3 s under to stop.
+        bool overAtMax = o.CeilingC > 0 && _applied >= _range.Max && ceilingInput > ceiling;
+        bool underCeiling = !(ceilingInput > ceiling - 0.5);
+        _ceilingTicks = overAtMax ? Math.Max(1, _ceilingTicks + 1) : underCeiling ? Math.Min(-1, _ceilingTicks - 1) : _ceilingTicks;
+        if (_ceilingTicks >= 3) _ceilingWarning = true;
+        else if (_ceilingTicks <= -3) _ceilingWarning = false;
+        if (_ceilingWarning)
+            return Status = new(FanMode.Smart, _applied, $"Auto · {what}fans at maximum and {ceilingName} {ceilingInput:F0} °C is still over the {ceiling:F0} °C ceiling",
+                                AlertSeverity.Warning, SourceTempC: temp, Activity: activity, Steering: steer.Name);
+        return Status = new(FanMode.Smart, _applied, $"Auto · {what}{_applied}% · {steer.Name} {steer.Value:F1} °C → {steer.Target:F0} °C",
+                            SourceTempC: temp, Activity: activity, Steering: steer.Name);
+    }
+
+    /// <summary>Auto's input: the hotspot (core without one), or the average of core and hotspot.</summary>
+    private static (double? Temp, string Name) SmartSource(FanOptions o, FanTemps t)
+    {
+        if (o.SmartInput == SmartInput.Average && t.CoreC is double core && t.HotspotC is double hot)
+            return ((core + hot) / 2, "average");
+        return (t.HotspotC ?? t.CoreC, t.HotspotC is null ? "core" : "hotspot");
+    }
+}

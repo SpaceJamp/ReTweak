@@ -1,0 +1,56 @@
+namespace ReTweak.Core;
+
+/// <summary>Driver mode: the card's own curve, with ReTweak's safety net on top.</summary>
+public sealed partial class FanController
+{
+    /// <summary>Auto: the driver has the fans unless the safety net (or a failsafe) needs to step in.</summary>
+    private FanStatus AutoTick(FanOptions o, FanTemps t, string? failsafe, TimeSpan now, double dt)
+    {
+        // Cooler contact shows as a sustained gap, so compare the averaged hotspot; its 1 s peak runs ~10 °C
+        // above the core from noise alone (research/hotspot_probe.py).
+        double? gap = t.HotspotC - t.CoreC;
+        string? hot = failsafe
+            ?? (t.HotspotPeakC >= o.AssistHotspotC ? $"hotspot {t.HotspotPeakC:F0} °C" : null)
+            ?? (t.MemoryC >= o.AssistMemoryC ? $"memory {t.MemoryC:F0} °C" : null)
+            ?? (gap >= o.AssistGapC ? $"hotspot {gap:F0} °C above core (check cooler contact)" : null);
+        bool cool = !(t.HotspotPeakC >= o.AssistHotspotC - o.AssistReleaseMarginC)
+                 && !(t.MemoryC >= o.AssistMemoryC - o.AssistReleaseMarginC)
+                 && !(gap >= o.AssistGapC - o.AssistReleaseMarginC);
+
+        if (hot is not null)
+        {
+            if (!_assisting)
+            {
+                _assisting = true;
+                _assistTarget = (_readTarget() ?? _range.Min) + o.AssistBoostPercent;
+            }
+            else _assistTarget += AssistCreepPerSecond * dt;
+            _assistTarget = Math.Min(_assistTarget, 100);
+            _coolSince = null;
+        }
+        else if (_assisting && cool)
+        {
+            _coolSince ??= now;
+            if ((now - _coolSince.Value).TotalSeconds >= o.AssistHoldSeconds)
+            {
+                _assisting = false;
+                _coolSince = null;
+                Release();
+            }
+        }
+        else _coolSince = null;
+
+        if (!_assisting)
+        {
+            Release();
+            string watching = t.HotspotPeakC is null ? "safety net watching memory" : "safety net on";
+            return Status = new(FanMode.Driver, null, $"Automatic (driver) · {watching}");
+        }
+
+        int target = Math.Clamp(failsafe is not null ? 100 : (int)Math.Round(_assistTarget), _range.Min, _range.Max);
+        if (Drive(target, jump: failsafe is not null, o, dt) is { } blocked) return blocked;
+        string why = hot ?? (_coolSince is null ? "cooling down" : $"cool, handing back in {o.AssistHoldSeconds - (now - _coolSince.Value).TotalSeconds:F0} s");
+        return Status = new(FanMode.Driver, _applied, failsafe is not null ? $"Full speed: {failsafe}" : $"Safety net · {_applied}% · {why}",
+                            AlertSeverity.Warning, Assisting: true);
+    }
+}
