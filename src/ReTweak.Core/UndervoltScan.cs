@@ -3,18 +3,22 @@ using System.Text.Json;
 namespace ReTweak.Core;
 
 /// <summary>
-/// The guided undervolt scan. With the undervolt's clock cap on, it raises the core offset <see cref="StepMhz"/> at a time,
-/// after each <see cref="StepAfter"/> of heavy load (a game or a stress test you run), and stops at the first sign of
-/// instability: an NVIDIA driver error, or you saying it crashed. Then it backs off <see cref="BackOffSteps"/> steps and
-/// keeps that. Finding the limit means meeting it once, so a game or the driver may crash during the scan; the cap holds
+/// The guided undervolt scan. With the undervolt's clock cap on, it raises the core offset under heavy load (a game or a
+/// stress test you run) in two passes: coarse, <see cref="CoarseStepMhz"/> after each <see cref="CoarseStepAfter"/>, until
+/// the first sign of instability (an NVIDIA driver error, or you saying it crashed); then back to the last coarse step that
+/// held, and fine, <see cref="StepMhz"/> after each <see cref="StepAfter"/>, until the next one. Then it backs off
+/// <see cref="BackOffSteps"/> fine steps and keeps that. 15 MHz per 3 min alone took 30 min for +150 (2026-11-01). Finding the limit means meeting it once, so a game or the driver may crash during the scan; the cap holds
 /// the clock and ReTweak never sets a voltage, so the card itself is safe. Time without load doesn't count; a failsafe
 /// pauses it. Its progress is saved before each step, so a scan the PC or ReTweak didn't survive backs off at the next start.
 /// </summary>
 public sealed class UndervoltScan
 {
-    public const int StepMhz = 15, BackOffSteps = 2;
+    public const int StepMhz = 15, BackOffSteps = 2, CoarseStepMhz = 45;
     public const uint HeavyLoadPercent = 90;
-    public static readonly TimeSpan StepAfter = TimeSpan.FromMinutes(3);
+    public static readonly TimeSpan StepAfter = TimeSpan.FromMinutes(3), CoarseStepAfter = TimeSpan.FromSeconds(90);
+    // Windows reads driver errors from the event log once a minute: one crash's events can land in two reads, and the
+    // second must not end the fine pass it just started.
+    private static readonly TimeSpan CoarseCrashSettle = TimeSpan.FromSeconds(75);
     public enum Phase { Running, Done, Cancelled }
 
     public int StartOffset { get; }
@@ -23,6 +27,9 @@ public sealed class UndervoltScan
     /// <summary>Heavy-load time at this step so far.</summary>
     public TimeSpan LoadSoFar { get; private set; }
     public bool Paused { get; private set; }
+    /// <summary>In the coarse pass (big steps, short tests); false once something crashed and it fine-tunes.</summary>
+    public bool Coarse { get; private set; }
+    private TimeSpan _settle;
     /// <summary>Why it finished, once it has.</summary>
     public string? Why { get; private set; }
     // Average core clock and board power under heavy load at each offset: an undervolt holds a higher clock under the
@@ -31,9 +38,11 @@ public sealed class UndervoltScan
     private readonly string? _file;
 
     /// <param name="file">Where its progress is saved (<see cref="DefaultFile"/>); the simulation passes its own.</param>
-    public UndervoltScan(int startOffset, string? file = null)
+    /// <param name="coarse">False skips the coarse pass (the simulation tests the fine one alone).</param>
+    public UndervoltScan(int startOffset, string? file = null, bool coarse = true)
     {
         StartOffset = Offset = startOffset; // may be negative: Cancel puts it back as it was
+        Coarse = coarse;
         _file = file ?? DefaultFile;
         Save();
     }
@@ -44,7 +53,8 @@ public sealed class UndervoltScan
     public int? Tick(TimeSpan dt, uint? gpuLoad, bool failsafe, bool driverError, uint? coreMhz = null, double? watts = null)
     {
         if (Is != Phase.Running) return null;
-        if (driverError) return Finish(backOff: true, "the NVIDIA driver reported an error");
+        _settle -= dt < _settle ? dt : _settle;
+        if (driverError && _settle == TimeSpan.Zero) return Unstable("the NVIDIA driver reported an error");
         Paused = failsafe;
         if (failsafe) return null;
         if (gpuLoad >= HeavyLoadPercent)
@@ -56,16 +66,33 @@ public sealed class UndervoltScan
                 _underLoad[Offset] = (m + mhz, p + w, n + 1);
             }
         }
-        if (LoadSoFar < StepAfter) return null;
+        if (LoadSoFar < (Coarse ? CoarseStepAfter : StepAfter)) return null;
         LoadSoFar = TimeSpan.Zero;
-        if (Offset + StepMhz > AppSettings.CoreOffsetMaxMhz) return Finish(backOff: false, $"it reached {Offset:+0;-0;0} MHz, the most ReTweak sets");
-        Offset += StepMhz;
+        if (Coarse && Offset + CoarseStepMhz > AppSettings.CoreOffsetMaxMhz) Coarse = false; // near the top: fine steps the rest
+        int step = Coarse ? CoarseStepMhz : StepMhz;
+        if (Offset + step > AppSettings.CoreOffsetMaxMhz) return Finish(backOff: false, $"it reached {Offset:+0;-0;0} MHz, the most ReTweak sets");
+        Offset += step;
         Save(); // before it's applied: a crash at this step is backed off at the next start
         return Offset;
     }
 
-    /// <summary>You saw a crash the driver didn't report: back off and keep.</summary>
-    public int Crashed() => Finish(backOff: true, "you said it crashed");
+    /// <summary>You saw a crash the driver didn't report: as a driver error.</summary>
+    public int Crashed() => Unstable("you said it crashed");
+
+    /// <summary>
+    /// Instability at this step. Coarse: back to the last coarse step that held and fine-tune from there (its own 3 min test
+    /// comes first). Fine: back off and keep.
+    /// </summary>
+    private int Unstable(string why)
+    {
+        if (!Coarse) return Finish(backOff: true, why);
+        Coarse = false;
+        LoadSoFar = TimeSpan.Zero;
+        _settle = CoarseCrashSettle;
+        Offset = Math.Max(StartOffset, Offset - CoarseStepMhz);
+        Save(); // a crash at the fine start backs off from here at the next start
+        return Offset;
+    }
 
     /// <summary>Ends it where things stand (<paramref name="offset"/> is what's set): the card refused a step, the offset was
     /// changed elsewhere, or the undervolt was turned off.</summary>
@@ -114,7 +141,9 @@ public sealed class UndervoltScan
             if (!File.Exists(file)) return null;
             var saved = JsonSerializer.Deserialize<Saved>(File.ReadAllText(file));
             File.Delete(file);
-            return saved is null ? null : (saved.Offset, saved.Stopped ? saved.StartOffset : BackedOff(saved.Offset), saved.Stopped);
+            // A coarse step the PC didn't survive: the one before it held for its test.
+            int unstable = saved is { Coarse: true } ? Math.Max(saved.StartOffset, saved.Offset - CoarseStepMhz) : BackedOff(saved?.Offset ?? 0);
+            return saved is null ? null : (saved.Offset, saved.Stopped ? saved.StartOffset : unstable, saved.Stopped);
         }
         catch (Exception ex)
         {
@@ -123,11 +152,11 @@ public sealed class UndervoltScan
         }
     }
 
-    private sealed record Saved(int StartOffset, int Offset, bool Stopped = false);
+    private sealed record Saved(int StartOffset, int Offset, bool Stopped = false, bool Coarse = false);
 
     private void Save(bool stopped = false)
     {
-        try { TrustedPaths.WriteFileSafely(_file!, JsonSerializer.Serialize(new Saved(StartOffset, Offset, stopped))); }
+        try { TrustedPaths.WriteFileSafely(_file!, JsonSerializer.Serialize(new Saved(StartOffset, Offset, stopped, Coarse))); }
         catch (Exception ex) { Diag.Warn(DiagCategory.Settings, "couldn't save the undervolt scan's progress", new { ex.Message }); }
     }
 
@@ -147,7 +176,8 @@ public sealed class UndervoltScan
     public string Status => Is switch
     {
         Phase.Running when Paused => $"Undervolt scan at {Offset:+0;-0;0} MHz: paused, the card is at a failsafe temperature",
-        Phase.Running => $"Undervolt scan at {Offset:+0;-0;0} MHz: {(StepAfter - LoadSoFar).TotalMinutes:0.0} min of heavy load to the next step",
+        Phase.Running => $"Undervolt scan at {Offset:+0;-0;0} MHz ({(Coarse ? "coarse" : "fine")}): " +
+                         $"{((Coarse ? CoarseStepAfter : StepAfter) - LoadSoFar).TotalMinutes:0.0} min of heavy load to the next step",
         Phase.Done => $"Undervolt scan done: kept {Offset:+0;-0;0} MHz ({Why})" + (Gain is { } g ? $"; {g}" : ""),
         _ => $"Undervolt scan stopped ({Why}): the core offset is {Offset:+0;-0;0} MHz",
     };

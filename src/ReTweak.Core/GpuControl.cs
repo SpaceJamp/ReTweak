@@ -374,7 +374,7 @@ public sealed class GpuControl : IDisposable
         return null;
     }
 
-    /// <summary>You saw a crash the driver didn't report: back off two steps and keep that.</summary>
+    /// <summary>You saw a crash the driver didn't report: coarse, fine-tune from the last step that held; fine, back off and keep.</summary>
     public void ScanCrashed() { if (Scan is { Is: UndervoltScan.Phase.Running } scan) ScanSetOffset(scan.Crashed()); }
 
     /// <summary>Stops the scan and puts the offset back to where it started.</summary>

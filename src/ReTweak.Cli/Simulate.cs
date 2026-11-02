@@ -956,7 +956,7 @@ static class Simulate
         try
         {
             var sec = TimeSpan.FromSeconds(1);
-            var scan = new UndervoltScan(0, scanFile);
+            var scan = new UndervoltScan(0, scanFile, coarse: false);
             int? step = null;
             for (int t = 0; t < 600; t++) step ??= scan.Tick(sec, 40, false, false);          // 10 min light: no step
             bool idleNoStep = step is null && scan.Offset == 0;
@@ -967,38 +967,56 @@ static class Simulate
             for (int t = 0; t < 360; t++) scan.Tick(sec, 98, false, false);                     // +30, +45
             bool savedMidway = UndervoltScan.Unfinished(scanFile) is { Reached: 45, Keep: 15 }; // as if the PC crashed at +45
             int kept = scan.Tick(sec, 98, false, driverError: true) ?? -1;
-            var crash = new UndervoltScan(60, scanFile);
+            var crash = new UndervoltScan(60, scanFile, coarse: false);
             int afterCrash = crash.Crashed();
-            var cancel = new UndervoltScan(30, scanFile);
+            var cancel = new UndervoltScan(30, scanFile, coarse: false);
             for (int t = 0; t < 180; t++) cancel.Tick(sec, 98, false, false);
             int restored = cancel.Cancel();
-            var top = new UndervoltScan(AppSettings.CoreOffsetMaxMhz - 10, scanFile);
+            var top = new UndervoltScan(AppSettings.CoreOffsetMaxMhz - 10, scanFile, coarse: false);
             for (int t = 0; t < 180; t++) top.Tick(sec, 98, false, false);
             bool leftoverGone = UndervoltScan.Unfinished(scanFile) is null;
             // The result shows what the kept offset gained under load (power-limited: a higher clock at the same limit).
-            var gain = new UndervoltScan(0, scanFile);
+            var gain = new UndervoltScan(0, scanFile, coarse: false);
             for (int stepNo = 0; stepNo < 3; stepNo++)
                 for (int t = 0; t < 180; t++) gain.Tick(sec, 98, false, false, (uint)(2366 + 40 * stepNo), 351 - 5 * stepNo);
             gain.Crashed(); // at +45: keeps +15
             bool gainShown = gain.Gain == $"under load {2366:N0} MHz at 351 W → {2406:N0} MHz at 346 W";
             var negative = new UndervoltScan(-90, scanFile);                                    // a negative offset is kept
             int negBack = negative.Cancel();
-            var closing = new UndervoltScan(30, scanFile);
+            var closing = new UndervoltScan(30, scanFile, coarse: false);
             for (int t = 0; t < 180; t++) closing.Tick(sec, 98, false, false);
             closing.Suspend();                                                                  // ReTweak closed normally at +45
             bool closedRestores = UndervoltScan.Unfinished(scanFile) is { Reached: 45, Keep: 30, Stopped: true };
+            // Coarse, then fine: +45 per 90 s; a crash goes back to the last coarse step and fine-tunes from there (the second
+            // event of the same crash, a minute later, is ignored); the next crash backs off two fine steps.
+            var co = new UndervoltScan(0, scanFile);
+            for (int t = 0; t < 180; t++) co.Tick(sec, 98, false, false);                     // +45, +90
+            bool coarseSteps = co.Offset == 90 && co.Coarse;
+            bool pcCrashCoarse = UndervoltScan.Unfinished(scanFile) is { Reached: 90, Keep: 45 };
+            int fineFrom = co.Tick(sec, 98, false, driverError: true) ?? -1;
+            for (int t = 0; t < 60; t++) co.Tick(sec, 98, false, t == 59);                    // same crash, next event read
+            bool settled = co.Is == UndervoltScan.Phase.Running && co.Offset == 45 && !co.Coarse;
+            for (int t = 0; t < 180; t++) co.Tick(sec, 98, false, false);                     // 3 min at +45 first, then +60
+            bool fineStep = co.Offset == 60;
+            int coKept = co.Tick(sec, 98, false, driverError: true) ?? -1;
+            var coBtn = new UndervoltScan(0, scanFile);
+            for (int t = 0; t < 90; t++) coBtn.Tick(sec, 98, false, false);
+            int btnBack = coBtn.Crashed();                                                     // at +45 coarse: back to 0, fine
+            bool coarseOk = coarseSteps && pcCrashCoarse && fineFrom == 45 && settled && fineStep && coKept == 30
+                            && co.Is == UndervoltScan.Phase.Done && btnBack == 0 && coBtn.Is == UndervoltScan.Phase.Running;
+            coBtn.Cancel();
             // Cancel before the first step: +0, never written, is taken; a step the card didn't take isn't.
             bool takenCheck = GpuControl.OffsetTaken(0, null) && GpuControl.OffsetTaken(15, 15) && !GpuControl.OffsetTaken(15, null)
                               && !GpuControl.OffsetTaken(15, 0) && GpuControl.OffsetTaken(0, 0);
             scanOk = idleNoStep && firstStep == 15 && paused && savedMidway && kept == 15 && scan.Is == UndervoltScan.Phase.Done
                      && afterCrash == 30 && restored == 30 && top.Is == UndervoltScan.Phase.Done && top.Offset == AppSettings.CoreOffsetMaxMhz - 10
-                     && leftoverGone && gainShown && negBack == -90 && closedRestores && takenCheck;
+                     && leftoverGone && gainShown && negBack == -90 && closedRestores && takenCheck && coarseOk;
             scanDetail = $"light 10 min: {(idleNoStep ? "no step" : "STEPPED")}; heavy 3 min: +{firstStep}; paused at failsafe: {paused}; " +
                          $"PC crash at +45 keeps +15: {savedMidway}; driver error at +45 kept +{kept}; crash at +60 kept +{afterCrash}; " +
-                         $"cancel back to +{restored}; at the top: {top.Why}; gain: {gain.Gain ?? "none"}; negative start back to {negBack}; normal close restores the start: {closedRestores}; cancel at +0 taken: {takenCheck}";
+                         $"cancel back to +{restored}; at the top: {top.Why}; gain: {gain.Gain ?? "none"}; negative start back to {negBack}; normal close restores the start: {closedRestores}; cancel at +0 taken: {takenCheck}; coarse +{fineFrom} then fine, kept +{coKept}: {coarseOk}";
         }
         finally { File.Delete(scanFile); }
-        Check("Undervolt scan: steps under load only, backs off two steps at a driver error or crash, cancel restores", scanOk, scanDetail);
+        Check("Undervolt scan: coarse then fine, steps under load only, backs off two fine steps at a driver error or crash, cancel restores", scanOk, scanDetail);
 
         // Clock offsets, no overclocking: 0 or below, except the core offset under the undervolt's cap. Out of range refused
         // (the same check resets a hand-edited settings.json on load).

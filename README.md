@@ -238,9 +238,10 @@ again, in case the driver put its defaults back; during a power cut it writes th
   little under your usual game clock and the offset at 0, then raise the offset in small steps: too much crashes games
   or the driver. The dashboard shows the cap ReTweak (or the Linux service) has actually set; NVML can't read it back.
 - **Find undervolt** (the button on the core clock tile, with the undervolt on, as administrator): a guided scan. Run a
-  heavy load (a demanding game or FurMark); every 3 minutes of heavy load (GPU 90 %+) ReTweak raises the core offset
-  15 MHz under the cap. At the first NVIDIA driver error it backs off two steps (30 MHz) and keeps that; press *It crashed*
-  if something crashes without one, *Cancel* to put your offset back. Finding the limit means meeting it once, so the
+  heavy load (a demanding game or FurMark). While the GPU is at 90 %+ ReTweak raises the core offset under the cap:
+  45 MHz every 90 seconds until the first NVIDIA driver error, then back to the last step that held and 15 MHz every
+  3 minutes until the next one, and keeps two fine steps (30 MHz) below that; press *It crashed* if something crashes
+  without a driver error, *Cancel* to put your offset back. Finding the limit means meeting it once, so the
   game, the test or the driver may crash: save your work first. The card itself is safe (the cap holds the clock, no
   voltage is set). The progress is saved before each step, so if the PC crashes mid-scan the next start backs off from
   that step and says so. The result shows the clock and power under load before and after: the card is usually held by

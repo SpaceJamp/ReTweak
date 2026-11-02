@@ -84,7 +84,7 @@
                             <Button Content="Find undervolt" Click="ScanStart_Click" IsVisible="{Binding CanStartScan}" Padding="8,2" FontSize="12" Margin="0,0,6,0"
                                     ToolTip.Tip="Raises the core offset under the undervolt's cap while you run a heavy load, and keeps the last stable one" />
                             <Button Content="It crashed" Click="ScanCrashed_Click" IsVisible="{Binding ScanRunning}" Padding="8,2" FontSize="12" Margin="0,0,6,0"
-                                    ToolTip.Tip="The game or test crashed: back off two steps and keep that" />
+                                    ToolTip.Tip="The game or test crashed: in big steps, go back one and fine-tune; in fine steps, back off two and keep that" />
                             <Button Content="Cancel" Click="ScanCancel_Click" IsVisible="{Binding ScanRunning}" Padding="8,2" FontSize="12"
                                     ToolTip.Tip="Stop the scan and put the offset back where it started" />
                         </WrapPanel>
