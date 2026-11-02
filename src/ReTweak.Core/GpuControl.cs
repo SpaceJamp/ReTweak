@@ -173,9 +173,10 @@ public sealed class GpuControl : IDisposable
             var dt = _lastScanTick is DateTime last ? TimeSpan.FromSeconds(Math.Clamp((nowUtc - last).TotalSeconds, 0, 2)) : TimeSpan.Zero;
             _lastScanTick = nowUtc;
             bool wasHot = scan.TooHot;
+            scan.HotLimitC = _settings.ScanHotLimitC; // a limit changed in Settings mid-scan applies at once
             if (scan.Tick(dt, s.GpuUtilization, Fan.FailsafeActive, driverError, s.CoreClockMhz, s.PowerWatts, s.HotspotC ?? s.CoreTempC) is int offset)
                 ScanSetOffset(offset);
-            if (driverError) _scanErrorsIgnoredUntil = driverErrorAt!.Value + SameCrash;
+            if (driverError) (_scanErrorsIgnoredUntil, _scanDriverCrashAt) = (driverErrorAt!.Value + SameCrash, DateTime.UtcNow);
             // Pausing doesn't cool the card (the heat is your load's): say so once each time it goes over.
             if (scan.TooHot && !wasHot)
             {
@@ -394,7 +395,12 @@ public sealed class GpuControl : IDisposable
     private DateTime? _lastScanTick;
     private DateTime _scanErrorsIgnoredUntil;
     private int _scanCap;
-    private static readonly TimeSpan SameCrash = TimeSpan.FromSeconds(30);
+    private DateTime _scanDriverCrashAt;
+    // One crash's events land within seconds, and they're read every 2 s during a scan: a longer window would drop a new
+    // crash (a game relaunched and crashing again) (review, 2026-11-02).
+    private static readonly TimeSpan SameCrash = TimeSpan.FromSeconds(10);
+    // "It crashed" this soon after a driver error the scan acted on is most likely that crash, pressed after alt-tabbing back.
+    private static readonly TimeSpan ClickSameCrash = TimeSpan.FromSeconds(90);
 
     /// <summary>
     /// Starts the guided undervolt scan from the core offset now, or says why it can't: it needs control of the card and
@@ -408,6 +414,7 @@ public sealed class GpuControl : IDisposable
         if (Fan is null) return "this card reports no fans, so ReTweak can't run the scan's checks on it";
         // Only errors from now on count: one from before the start ended a scan at once (review, 2026-11-01).
         _driverErrorsSince = DateTime.UtcNow;
+        (_scanErrorsIgnoredUntil, _scanDriverCrashAt) = (default, default); // a window from an earlier scan doesn't carry over
         if (OperatingSystem.IsLinux()) while (_monitor.NextXid(_gpu) is not null) { }
         Scan = new UndervoltScan(_settings.CoreClockOffsetMhz, hotLimitC: _settings.ScanHotLimitC);
         _scanCap = _settings.CoreClockCapMhz;
@@ -421,6 +428,14 @@ public sealed class GpuControl : IDisposable
     public void ScanCrashed()
     {
         if (Scan is not { Is: UndervoltScan.Phase.Running } scan) return;
+        // Counting one crash twice (the driver reported it, then you did) stepped down twice (review, 2026-11-02).
+        if (DateTime.UtcNow - _scanDriverCrashAt < ClickSameCrash)
+        {
+            Notice?.Invoke("ReTweak: undervolt scan", "The NVIDIA driver already reported that crash and the scan stepped down for it. " +
+                           "If it crashes again, press It crashed then.");
+            _scanDriverCrashAt = default;
+            return;
+        }
         // The driver's events for the crash you saw may come after this: they mustn't count as another crash.
         _scanErrorsIgnoredUntil = DateTime.UtcNow + SameCrash;
         ScanSetOffset(scan.Crashed());
