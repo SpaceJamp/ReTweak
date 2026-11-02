@@ -96,7 +96,7 @@ public sealed partial class MainWindow : Window
     private async Task OfferService()
     {
         if (ViewModel.Settings.ServicePromptShown || !await Task.Run(LinuxService.InstalledButOff)) return;
-        ViewModel.Apply(AppSettings.Update(s => s with { ServicePromptShown = true }));
+        ViewModel.Apply(AppSettings.Update(s => s with { ServicePromptShown = true }, ViewModel.Settings));
         const string later = "You can turn it on later with: sudo systemctl enable --now retweak";
         if (!await SettingsWindow.Ask(this, "Turn on the ReTweak service?",
                 "This window runs as you, so it only monitors. The ReTweak service runs as root from boot and applies your fan " +

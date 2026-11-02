@@ -532,8 +532,9 @@ internal sealed class SettingsWindow : Window
             AppSettings? saved = null;
             if (problem is null)
             {
-                saved = AppSettings.Update(latest => AppSettings.Merge(latest, current, updated), out string? why);
-                if (why is not null) problem = $"Couldn't save settings: {why}";
+                saved = AppSettings.Update(latest => AppSettings.Merge(latest, current, updated), current, out string? why);
+                // A rule the merge broke (something changed elsewhere meanwhile), an unreadable file or a failed save.
+                if (why is not null) problem = $"Not saved: {why}";
             }
             if (problem is not null)
             {

@@ -169,7 +169,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
     /// <summary>The connector power cut on or off (the tray menu), saved like the other quick settings.</summary>
     public void SetConnectorPowerCut(bool on)
     {
-        Apply(AppSettings.Update(s => s with { ConnectorPowerCut = on }));
+        Apply(AppSettings.Update(s => s with { ConnectorPowerCut = on }, _settings));
     }
 
     /// <summary>Selected index of the dashboard's mode buttons (see <see cref="FanModeOrder"/>); setting it saves the mode.</summary>
@@ -180,7 +180,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         {
             if (value < 0 || value == _fanModeIndex) return;
             Set(ref _fanModeIndex, value);
-            Apply(AppSettings.Update(s => s with { Fans = s.Fans with { Mode = FanModeOrder[value] } }));
+            Apply(AppSettings.Update(s => s with { Fans = s.Fans with { Mode = FanModeOrder[value] } }, _settings));
             PollGpu(); // react now rather than in up to a second
         }
     }
@@ -193,7 +193,10 @@ public sealed partial class MainViewModel : Observable, IDisposable
     {
         var fans = _settings.Fans with { Curve = curve, Mode = switchToCurve ? FanMode.Curve : _settings.Fans.Mode };
         if (fans.Validate() is { } problem) return problem;
-        Apply(AppSettings.Update(s => s with { Fans = s.Fans with { Curve = curve, Mode = fans.Mode } }));
+        // The mode from disk unless this switches to Curve: the in-memory one may be stale (the CLI changed it meanwhile).
+        Apply(AppSettings.Update(s => s with { Fans = s.Fans with { Curve = curve, Mode = switchToCurve ? FanMode.Curve : s.Fans.Mode } },
+                                 _settings, out string? error));
+        if (error is not null) return error;
         PollGpu(); // react now rather than in up to a second
         return null;
     }
