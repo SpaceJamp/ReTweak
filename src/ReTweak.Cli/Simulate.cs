@@ -974,7 +974,9 @@ static class Simulate
             int restored = cancel.Cancel();
             var top = new UndervoltScan(AppSettings.CoreOffsetMaxMhz - 10, scanFile, coarse: false);
             for (int t = 0; t < 180; t++) top.Tick(sec, 98, false, false);
-            bool leftoverGone = UndervoltScan.Unfinished(scanFile) is null;
+            bool topChecking = top.Checking && top.Offset == AppSettings.CoreOffsetMaxMhz - 10;
+            for (int t = 0; t < 900; t++) top.Tick(sec, 98, false, false);                     // its 15 min check passes
+            bool leftoverGone = UndervoltScan.Unfinished(scanFile) is null && top.Is == UndervoltScan.Phase.Done;
             // The result shows what the kept offset gained under load (power-limited: a higher clock at the same limit).
             var gain = new UndervoltScan(0, scanFile, coarse: false);
             for (int stepNo = 0; stepNo < 3; stepNo++)
@@ -1009,21 +1011,50 @@ static class Simulate
             for (int t = 0; t < 180; t++) below.Tick(sec, 98, false, false);
             below.Tick(sec, 98, false, driverError: true);
             for (int t = 0; t < 720 && below.Is == UndervoltScan.Phase.Running; t++) below.Tick(sec, 98, false, false);
-            bool stopsBelow = below is { Is: UndervoltScan.Phase.Done, Offset: 60 };
+            bool stopsBelow = below is { Checking: true, Offset: 60 };
             _ = new UndervoltScan(30, scanFile);                                               // peeking keeps the record
             bool pendingKept = UndervoltScan.Unfinished(scanFile, remove: false) is { Keep: 30 }
                                && UndervoltScan.Unfinished(scanFile) is { Keep: 30 } && UndervoltScan.Unfinished(scanFile) is null;
             bool coarseOk = coarseSteps && pcCrashCoarse && fineFrom == 45 && settled && fineStep && coKept == 30
-                            && co.Is == UndervoltScan.Phase.Done && btnOk && stopsBelow && pendingKept;
+                            && co.Checking && btnOk && stopsBelow && pendingKept;
+            // The check: found +60, a crash in it goes to +45 and starts it again, a PC crash in it keeps one step lower, 15 min
+            // clean keeps it; Skip check keeps the found one. Over your temperature limit it pauses until 3 °C under.
+            var chk = new UndervoltScan(0, scanFile, coarse: false);
+            for (int t = 0; t < 900; t++) chk.Tick(sec, 98, false, false);                     // +15 .. +75
+            chk.Tick(sec, 98, false, driverError: true);                                       // +75 crashed: check +45
+            bool checkFrom = chk is { Checking: true, Offset: 45 };
+            for (int t = 0; t < 600; t++) chk.Tick(sec, 98, false, false);
+            int checkCrash = chk.Crashed();                                                    // 10 min in: +30, again
+            bool pcInCheck = UndervoltScan.Unfinished(scanFile, remove: false) is { Reached: 30, Keep: 15 };
+            for (int t = 0; t < 899; t++) chk.Tick(sec, 98, false, false);
+            bool notYet = chk.Is == UndervoltScan.Phase.Running;
+            int? passed = chk.Tick(sec, 98, false, false);
+            bool checkOk = checkFrom && checkCrash == 30 && pcInCheck && notYet && passed == 30 && chk.Is == UndervoltScan.Phase.Done
+                           && UndervoltScan.Unfinished(scanFile) is null;
+            var skip = new UndervoltScan(0, scanFile, coarse: false);
+            for (int t = 0; t < 360; t++) skip.Tick(sec, 98, false, false);                    // +30
+            skip.Crashed();                                                                    // check +0
+            for (int t = 0; t < 60; t++) skip.Tick(sec, 98, false, false);
+            bool skipKeeps = skip.Cancel() == 0 && skip.Is == UndervoltScan.Phase.Done && skip.Why!.EndsWith("check skipped");
+            var hot = new UndervoltScan(0, scanFile, coarse: false, hotLimitC: 80);
+            for (int t = 0; t < 120; t++) hot.Tick(sec, 98, false, false, hotC: 70);
+            for (int t = 0; t < 300; t++) hot.Tick(sec, 98, false, false, hotC: 81);          // over: no step
+            bool hotPaused = hot.TooHot && hot.Offset == 0;
+            hot.Tick(sec, 98, false, false, hotC: 78.5);
+            bool hotHolds = hot.TooHot;                                                        // still within 3 °C
+            for (int t = 0; t < 60; t++) hot.Tick(sec, 98, false, false, hotC: 76);
+            bool hotResumed = !hot.TooHot && hot.Offset == 15;
+            hot.Cancel();
+            coarseOk &= checkOk && skipKeeps && hotPaused && hotHolds && hotResumed;
             // Cancel before the first step: +0, never written, is taken; a step the card didn't take isn't.
             bool takenCheck = GpuControl.OffsetTaken(0, null) && GpuControl.OffsetTaken(15, 15) && !GpuControl.OffsetTaken(15, null)
                               && !GpuControl.OffsetTaken(15, 0) && GpuControl.OffsetTaken(0, 0);
-            scanOk = idleNoStep && firstStep == 15 && paused && savedMidway && kept == 15 && scan.Is == UndervoltScan.Phase.Done
-                     && afterCrash == 30 && restored == 30 && top.Is == UndervoltScan.Phase.Done && top.Offset == AppSettings.CoreOffsetMaxMhz - 10
+            scanOk = idleNoStep && firstStep == 15 && paused && savedMidway && kept == 15 && scan.Checking
+                     && afterCrash == 30 && restored == 30 && topChecking && top.Offset == AppSettings.CoreOffsetMaxMhz - 10
                      && leftoverGone && gainShown && negBack == -90 && closedRestores && takenCheck && coarseOk;
             scanDetail = $"light 10 min: {(idleNoStep ? "no step" : "STEPPED")}; heavy 3 min: +{firstStep}; paused at failsafe: {paused}; " +
                          $"PC crash at +45 keeps +15: {savedMidway}; driver error at +45 kept +{kept}; crash at +60 kept +{afterCrash}; " +
-                         $"cancel back to +{restored}; at the top: {top.Why}; gain: {gain.Gain ?? "none"}; negative start back to {negBack}; normal close restores the start: {closedRestores}; cancel at +0 taken: {takenCheck}; coarse +{fineFrom} then fine, kept +{coKept}: {coarseOk}";
+                         $"cancel back to +{restored}; at the top: {top.Why}; gain: {gain.Gain ?? "none"}; negative start back to {negBack}; normal close restores the start: {closedRestores}; cancel at +0 taken: {takenCheck}; coarse +{fineFrom} then fine, kept +{coKept}, check, skip, heat pause: {coarseOk}";
         }
         finally { File.Delete(scanFile); }
         Check("Undervolt scan: coarse then fine, steps under load only, backs off two fine steps at a driver error or crash, cancel restores", scanOk, scanDetail);

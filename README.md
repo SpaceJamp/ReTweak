@@ -240,8 +240,10 @@ again, in case the driver put its defaults back; during a power cut it writes th
 - **Find undervolt** (the button on the core clock tile while ReTweak controls the card; it needs the undervolt on): a guided scan. Run a
   heavy load (a demanding game or FurMark). While the GPU is at 90 %+ ReTweak raises the core offset under the cap:
   45 MHz every 90 seconds until the first NVIDIA driver error, then back to the last step that held and 15 MHz every
-  3 minutes until the next one, and keeps two fine steps (30 MHz) below that; press *It crashed* if something crashes
-  without a driver error, *Cancel* to put your offset back. Finding the limit means meeting it once, so the
+  3 minutes until the next one. It backs off two fine steps (30 MHz) and checks that offset for 15 minutes of heavy load,
+  one fine step lower at each crash, before keeping it (*Skip check* keeps it unchecked). Over the scan temperature you
+  set (80 °C hotspot by default) it pauses and tells you: the heat is your load's, so pausing doesn't cool the card;
+  lighten or stop the load. Press *It crashed* if something crashes without a driver error, *Cancel* to put your offset back. Finding the limit means meeting it once, so the
   game, the test or the driver may crash: save your work first. The card itself is safe (the cap holds the clock, no
   voltage is set). The progress is saved before each step, so if the PC crashes mid-scan the next start backs off from
   that step and says so. The result shows the clock and power under load before and after: the card is usually held by

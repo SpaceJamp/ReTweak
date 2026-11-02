@@ -153,8 +153,8 @@ public sealed class GpuControl : IDisposable
                 (_capApplied, _coreOffsetApplied) = (null, null);
                 Apply(_settings);
             }
-            // Windows reads the event log once a minute, so one crash's events can land in two reads: the later ones of
-            // the crash that ended the coarse pass mustn't end the fine pass it started; a new crash still does.
+            // Windows reads the event log once a minute, so one crash's events can land in two reads: the later ones of a
+            // crash the scan already acted on mustn't count again (another step down); a new crash still does.
             bool driverError = driverErrorAt > _scanErrorsIgnoredUntil;
             // Changed elsewhere (Settings, the CLI): yours wins, and the scan stops rather than undo it at its next step. A
             // different cap would test the next steps under another clock than the ones before.
@@ -168,10 +168,17 @@ public sealed class GpuControl : IDisposable
             {
             var dt = _lastScanTick is DateTime last ? TimeSpan.FromSeconds(Math.Clamp((nowUtc - last).TotalSeconds, 0, 2)) : TimeSpan.Zero;
             _lastScanTick = nowUtc;
-            bool wasCoarse = scan.Coarse;
-            if (scan.Tick(dt, s.GpuUtilization, Fan.FailsafeActive, driverError, s.CoreClockMhz, s.PowerWatts) is int offset)
+            bool wasHot = scan.TooHot;
+            if (scan.Tick(dt, s.GpuUtilization, Fan.FailsafeActive, driverError, s.CoreClockMhz, s.PowerWatts, s.HotspotC ?? s.CoreTempC) is int offset)
                 ScanSetOffset(offset);
-            if (wasCoarse && !scan.Coarse && driverError) _scanErrorsIgnoredUntil = driverErrorAt!.Value + SameCrash;
+            if (driverError) _scanErrorsIgnoredUntil = driverErrorAt!.Value + SameCrash;
+            // Pausing doesn't cool the card (the heat is your load's): say so once each time it goes over.
+            if (scan.TooHot && !wasHot)
+            {
+                Diag.Info(DiagCategory.Settings, "undervolt scan paused: over your limit", new { hotC = scan.HotC, limitC = scan.HotLimitC });
+                Notice?.Invoke("ReTweak: undervolt scan paused", $"The card is at {scan.HotC:0} °C, over your scan limit of {scan.HotLimitC:0} °C. " +
+                               "Pausing doesn't cool it: lighten or stop your load (a game instead of a stress test), and the scan goes on under the limit.");
+            }
             }
         }
         // Info and up: one summary line a minute, enough to check a tuning without the per-tick Debug log.
@@ -389,7 +396,7 @@ public sealed class GpuControl : IDisposable
         // Only errors from now on count: one from before the start ended a scan at once (review, 2026-11-01).
         _driverErrorsSince = DateTime.UtcNow;
         if (OperatingSystem.IsLinux()) while (_monitor.NextXid(_gpu) is not null) { }
-        Scan = new UndervoltScan(_settings.CoreClockOffsetMhz);
+        Scan = new UndervoltScan(_settings.CoreClockOffsetMhz, hotLimitC: _settings.ScanHotLimitC);
         _scanCap = _settings.CoreClockCapMhz;
         _nextDriverCheck = TimeSpan.Zero; // read now, at the scan's cadence from here
         _lastScanTick = null;
@@ -401,8 +408,8 @@ public sealed class GpuControl : IDisposable
     public void ScanCrashed()
     {
         if (Scan is not { Is: UndervoltScan.Phase.Running } scan) return;
-        // The driver's events for the crash you saw may come after this: they mustn't end the fine pass too.
-        if (scan.Coarse) _scanErrorsIgnoredUntil = DateTime.UtcNow + SameCrash;
+        // The driver's events for the crash you saw may come after this: they mustn't count as another crash.
+        _scanErrorsIgnoredUntil = DateTime.UtcNow + SameCrash;
         ScanSetOffset(scan.Crashed());
     }
 

@@ -221,6 +221,8 @@ internal sealed class SettingsWindow : Window
         var undervolt = new ToggleSwitch { Content = "Undervolt: cap the core clock (experimental)", IsChecked = current.UndervoltEnabled, IsEnabled = clockOffsetInfo is not null };
         var clockCap = Num($"Core clock cap (MHz, {AppSettings.CoreClockCapMinMhz} to {AppSettings.CoreClockCapMaxMhz}; never above the card's own top clock)", current.CoreClockCapMhz, 15);
         clockCap.IsEnabled = current.UndervoltEnabled && undervolt.IsEnabled;
+        var scanHot = Num($"Find undervolt: pause at (°C hotspot, the core without one; {AppSettings.ScanHotLimitMinC}-{AppSettings.ScanHotLimitMaxC})", current.ScanHotLimitC, 1);
+        ToolTip.SetTip(scanHot, "The scan stops stepping and tells you while the card is this hot. The heat is your load's: lighten or stop it.");
         undervolt.IsCheckedChanged += (_, _) => clockCap.IsEnabled = On(undervolt);
         var smartIdleBelow = Num("Auto: 0 RPM below (°C hotspot; fans return 5 °C above)", f.SmartIdleStopBelowC, 1);
         var ceiling = Num("Auto: keep the hotspot under (°C, 0 = no ceiling)", f.CeilingC, 1);
@@ -388,7 +390,7 @@ internal sealed class SettingsWindow : Window
             Caption((clockOffsetInfo ?? "This card's driver can't set clock offsets.") + " Shifts the clocks at full performance; " +
                     "voltages stay the driver's. The memory clock ReTweak shows is the effective rate, like GPU Tweak III's, and moves by the memory offset (-200 → 200 MHz lower). They stay set after " +
                     "ReTweak exits: set 0 here to remove them. ReTweak doesn't overclock: offsets are 0 or below, except the core offset with the undervolt on."),
-            undervolt, clockCap,
+            undervolt, clockCap, scanHot,
             Caption("The undervolt caps the core clock and lets the core offset go positive: the offset lifts the voltage-frequency curve, " +
                     "so the card reaches the cap at a lower voltage, and the cap stops it going faster. Less voltage means less heat and power " +
                     "at about the same clock. ReTweak never sets a voltage; the driver picks it. Start with a cap a little under your card's usual " +
@@ -513,6 +515,7 @@ internal sealed class SettingsWindow : Window
                 MemoryClockOffsetMhz = double.IsNaN(V(memoryOffset)) ? 0 : (int)Math.Round(V(memoryOffset)),
                 UndervoltEnabled = On(undervolt),
                 CoreClockCapMhz = double.IsNaN(V(clockCap)) ? current.CoreClockCapMhz : (int)Math.Round(V(clockCap)),
+                ScanHotLimitC = double.IsNaN(V(scanHot)) ? current.ScanHotLimitC : (int)Math.Round(V(scanHot)),
                 DiagnosticsLevel = Diagnostics.ForcedByArg ? current.DiagnosticsLevel
                     : diagLevel.SelectedIndex switch { 1 => DiagLevel.Info, 2 => DiagLevel.Debug, 3 => DiagLevel.Trace, _ => DiagLevel.Off },
             };

@@ -127,9 +127,12 @@ public sealed partial class MainViewModel : Observable, IDisposable
 
     private string _scanText = "";
     private bool _scanRunning, _canStartScan;
+    private string _scanCancelText = "Cancel";
     /// <summary>The undervolt scan's progress or result; empty when none ran this session.</summary>
     public string ScanText { get => _scanText; private set => Set(ref _scanText, value); }
     public bool ScanRunning { get => _scanRunning; private set => Set(ref _scanRunning, value); }
+    /// <summary>"Cancel" while searching (puts the offset back), "Skip check" while checking (keeps the one found).</summary>
+    public string ScanCancelText { get => _scanCancelText; private set => Set(ref _scanCancelText, value); }
     /// <summary>The scan button shows: this window controls the card and no scan runs (it checks the undervolt on start).</summary>
     public bool CanStartScan { get => _canStartScan; private set => Set(ref _canStartScan, value); }
 
@@ -144,6 +147,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         var scan = _control.Scan;
         ScanText = scan?.Status ?? "";
         ScanRunning = scan?.Is == UndervoltScan.Phase.Running;
+        ScanCancelText = scan?.Checking == true ? "Skip check" : "Cancel";
         // Shown whenever this window controls the card: hidden until the undervolt was on, nobody found it (2026-11-01).
         // Starting without the undervolt says what to turn on first.
         CanStartScan = !ScanRunning && _control.InControl;

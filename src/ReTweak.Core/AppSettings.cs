@@ -60,6 +60,10 @@ public sealed record AppSettings
     public int CoreClockCapMhz { get; init; } = 2700;
     public const int CoreClockCapMinMhz = 500, CoreClockCapMaxMhz = 4000;
 
+    /// <summary>The undervolt scan pauses while the hotspot (the core without one) is at or over this (°C).</summary>
+    public int ScanHotLimitC { get; init; } = ScanHotLimitDefaultC;
+    public const int ScanHotLimitDefaultC = 80, ScanHotLimitMinC = 50, ScanHotLimitMaxC = 100;
+
     /// <summary>
     /// The version of the window's disclaimer (warranty, liability) that was accepted, 0 for none. Until the current one
     /// is accepted ReTweak does nothing; changing its terms raises the version, so they're asked again.
@@ -103,6 +107,8 @@ public sealed record AppSettings
             ? $"Memory clock offset must be {MemoryOffsetMinMhz} to 0 MHz: ReTweak doesn't overclock."
         : UndervoltEnabled && CoreClockCapMhz is < CoreClockCapMinMhz or > CoreClockCapMaxMhz
             ? $"Undervolt clock cap must be {CoreClockCapMinMhz} to {CoreClockCapMaxMhz} MHz."
+        : ScanHotLimitC is < ScanHotLimitMinC or > ScanHotLimitMaxC
+            ? $"Undervolt scan temperature limit must be {ScanHotLimitMinC}-{ScanHotLimitMaxC} °C."
         : null;
 
     /// <summary>What <see cref="Load"/> had to replace with defaults, for the diagnostic log (it runs before logging starts).</summary>
@@ -184,9 +190,11 @@ public sealed record AppSettings
             (coreOffset, memoryOffset) = (0, 0);
         }
         bool undervolt = s.UndervoltEnabled && s.ClockOffsetProblem() is null;
+        int scanHot = s.ScanHotLimitC is < ScanHotLimitMinC or > ScanHotLimitMaxC ? ScanHotLimitDefaultC : s.ScanHotLimitC;
         LoadProblems = problems;
         return s with { Fans = fans ?? new(), Alerts = alerts ?? new(), LogFolder = logFolder, PowerLimitPercent = powerLimit,
-                        CoreClockOffsetMhz = coreOffset, MemoryClockOffsetMhz = memoryOffset, UndervoltEnabled = undervolt };
+                        CoreClockOffsetMhz = coreOffset, MemoryClockOffsetMhz = memoryOffset, UndervoltEnabled = undervolt,
+                        ScanHotLimitC = scanHot };
     }
 
     /// <summary>
