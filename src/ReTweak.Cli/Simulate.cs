@@ -900,6 +900,19 @@ static class Simulate
         Check("Linux service: follows clean changes, keeps the running settings for a broken or slow file, stops without an owner",
               followOk, followDetail);
 
+        // Power limit per activity: the activity's own in Auto with activity detection on; yours otherwise, or when the
+        // activity sets none.
+        var plMine = new AppSettings { PowerLimitPercent = 95 };
+        var plDesktop = new ActivityProfile(45, SmartPriority.Quiet, 3, PowerLimitPercent: 70);
+        var plGaming = new ActivityProfile(65, SmartPriority.Balanced, 3);
+        int inAuto = GpuControl.EffectivePowerLimit(plMine, plDesktop), noneSet = GpuControl.EffectivePowerLimit(plMine, plGaming);
+        int fixedMode = GpuControl.EffectivePowerLimit(plMine with { Fans = plMine.Fans with { Mode = FanMode.Fixed } }, plDesktop);
+        int noAdapt = GpuControl.EffectivePowerLimit(plMine with { Fans = plMine.Fans with { AdaptToActivity = false } }, plDesktop);
+        string? tooLow = (plMine.Fans with { Activities = new Dictionary<ActivityKind, ActivityProfile>(plMine.Fans.Activities) { [ActivityKind.Desktop] = plDesktop with { PowerLimitPercent = 20 } } }).Validate();
+        Check("Power limit per activity: the activity's own in Auto, yours otherwise; out of range refused",
+              inAuto == 70 && noneSet == 95 && fixedMode == 95 && noAdapt == 95 && tooLow is not null,
+              $"Desktop in Auto {inAuto} %, Gaming (none set) {noneSet} %, Fixed mode {fixedMode} %, adapt off {noAdapt} %; 20 %: {tooLow ?? "accepted"}");
+
         // Clock offsets, no overclocking: 0 or below, except the core offset under the undervolt's cap. Out of range refused
         // (the same check resets a hand-edited settings.json on load).
         var undervolt = new AppSettings().With("UndervoltEnabled", "true");

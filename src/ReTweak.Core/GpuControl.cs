@@ -79,7 +79,7 @@ public sealed class GpuControl : IDisposable
         var before = _appliedOnce ? _settings : null;
         _appliedOnce = true;
         _settings = settings;
-        ApplyPowerLimit(settings.PowerLimitPercent);
+        ApplyPowerLimit(EffectivePowerLimit(settings, Fan?.SmartProfile));
         // No overclocking, not even for a moment: the cap goes on before a positive core offset and comes off after it,
         // and a positive offset is only written under a cap that's really set (otherwise it'd raise the top clock).
         bool capChanged = before is not null && (before.UndervoltEnabled != settings.UndervoltEnabled || before.CoreClockCapMhz != settings.CoreClockCapMhz);
@@ -115,6 +115,8 @@ public sealed class GpuControl : IDisposable
             st = new(Fan.Options.Mode, null, $"Fan control error: {ex.Message}. The driver has the fans.", AlertSeverity.Warning);
         }
         PowerGuard(st);
+        // What you're doing can set its own power limit (Auto, per activity): written when it changes, never during a cut.
+        if (!_cuts.Active) ApplyPowerLimit(WantedPowerLimit);
         // Saved every 10 minutes as well as at exit: a reboot or shutdown ends ReTweak without that, and the thermal model
         // lost two sessions' learning so (6,159 readings back to 507, 2026-10-29).
         if (Environment.TickCount64 >= _nextLearnedSave)
@@ -179,6 +181,15 @@ public sealed class GpuControl : IDisposable
         else if (InControl) _monitor.SetPowerLimitPercent(_gpu, 0, out _); // 0 % clamps to the driver's minimum
         Apply(_settings);
     }
+
+    /// <summary>
+    /// The power limit to hold now (%): the activity's own, when Auto adapts to what you're doing and that activity's
+    /// profile sets one (<see cref="ActivityProfile.PowerLimitPercent"/>); otherwise yours. Activities are only known in Auto.
+    /// </summary>
+    public static int EffectivePowerLimit(AppSettings s, ActivityProfile? profile) =>
+        s.Fans.Mode == FanMode.Smart && s.Fans.AdaptToActivity && profile?.PowerLimitPercent is int p ? p : s.PowerLimitPercent;
+
+    private int WantedPowerLimit => EffectivePowerLimit(_settings, Fan?.SmartProfile);
 
     /// <summary>Sets the power limit when it changes. 100 % at startup leaves the card alone (another tool may own it).</summary>
     /// <returns>True when the limit is now as asked (or left alone at the start), false when it couldn't be set.</returns>
@@ -310,7 +321,7 @@ public sealed class GpuControl : IDisposable
         var step = _cuts.Update(Fan?.FailsafeActive == true, Fan is not null && st?.Percent >= Fan.Range.Max, alert is not null,
                                 TimeSpan.FromMilliseconds(Environment.TickCount64));
         // A restore that failed (the driver refused, or no limits for a tick) is tried again each tick, not just once.
-        if (!_cuts.Active && !step.Restore && _powerLimitApplied == 0) ApplyPowerLimit(_settings.PowerLimitPercent);
+        if (!_cuts.Active && !step.Restore && _powerLimitApplied == 0) ApplyPowerLimit(WantedPowerLimit);
         if (step.Cut)
         {
             string? error = _monitor.SetPowerLimitPercent(_gpu, 0, out double watts); // 0 % clamps to the driver's minimum
@@ -332,7 +343,7 @@ public sealed class GpuControl : IDisposable
                                   : $"{alert?.Title}, and the power limit couldn't be lowered: {error}. Stop the load and check the cable.");
             }
         }
-        bool restored = step.Restore && ApplyPowerLimit(_settings.PowerLimitPercent);
+        bool restored = step.Restore && ApplyPowerLimit(WantedPowerLimit);
         // Each ending says whether the limit is back: with the other cut still on, it isn't (audit, 2026-10-29); nor when
         // the driver refused it (audit, 2026-11-01), which is tried again each tick.
         string after = restored ? "your power limit is back."
@@ -341,12 +352,12 @@ public sealed class GpuControl : IDisposable
                      : "the power stays cut until the connector is normal.";
         if (step.HailMary == PowerEmergency.Action.Restore)
         {
-            Diag.Info(DiagCategory.Fan, "emergency power cut over", new { percent = _settings.PowerLimitPercent, restored });
+            Diag.Info(DiagCategory.Fan, "emergency power cut over", new { percent = WantedPowerLimit, restored });
             Notice?.Invoke("ReTweak: card cool again", $"Cool again for {PowerEmergency.ReleaseAfter.TotalSeconds:F0} s; {after}");
         }
         if (step.Connector == PowerEmergency.Action.Restore)
         {
-            Diag.Info(DiagCategory.Alert, "connector power cut over", new { percent = _settings.PowerLimitPercent, restored });
+            Diag.Info(DiagCategory.Alert, "connector power cut over", new { percent = WantedPowerLimit, restored });
             Notice?.Invoke("ReTweak: connector back to normal", $"The pins were normal for {PowerEmergency.ReleaseAfter.TotalSeconds:F0} s; {after}");
         }
         if (step.HailMary != PowerEmergency.Action.None || step.Connector != PowerEmergency.Action.None) EmergencyChanged?.Invoke();
@@ -364,9 +375,10 @@ public sealed class GpuControl : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        // Exiting during a cut: give the user's limit back, or it stays at the minimum until a reboot (a 100 %
-        // setting is left alone at the next start).
-        if (_cuts.Active && InControl) _monitor.SetPowerLimitPercent(_gpu, _settings.PowerLimitPercent, out _);
+        // Exiting during a cut, or with an activity's own limit in force: give the user's limit back, or it stays until a
+        // reboot (a 100 % setting is left alone at the next start).
+        if (InControl && (_cuts.Active || _powerLimitApplied is int held && held != _settings.PowerLimitPercent))
+            _monitor.SetPowerLimitPercent(_gpu, _settings.PowerLimitPercent, out _);
         if (_sessionEnergyFirst is ulong first)
             Diag.Info(DiagCategory.App, "session energy", new
             {
