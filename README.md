@@ -169,7 +169,7 @@ each with its own tuning: Quiet, Balanced or Tight) under an **80 °C hotspot ce
 - **An undervolt cap per activity** (optional; Settings → Auto, with the undervolt on): the same rule for the undervolt's
   clock cap, say a lower cap on the desktop and for video and yours in games. Empty means your own cap; the undervolt
   scan always uses yours, so every step is tested under one cap. Like your own cap, the one in force stays set after
-  ReTweak exits, until the next start or a restart.
+  ReTweak exits, until ReTweak sets another, you turn the undervolt off, or the PC restarts.
 - **Every sensor votes** against its own limit: the hotspot and its 4 sensors, core, memory or each memory chip, ASUS
   VRMs. The one closest to its limit sets the speed.
 - **Games:** a game in front always counts as Gaming, even in a lobby, if it's on your games list (Roblox by default),
