@@ -81,7 +81,10 @@ public static class DiagnosticsBundle
             throw new UnauthorizedAccessException($"{folder} isn't a plain folder in your profile; not writing there as administrator.");
         string zipPath = Path.Combine(folder, $"ReTweak-diagnostics-{BuildInfo.Version}-b{BuildInfo.Build}-{DateTime.Now:yyyyMMdd-HHmmss}.zip");
         ZipArchive zip;
-        using (TrustedPaths.HoldPlainFolder(folder)) zip = ZipFile.Open(zipPath, ZipArchiveMode.Create); // created new, never through a link
+        // CreateNew: refused if the name exists (a planted file or link), never written through; ZipFile.Open(Create)
+        // truncated and followed one (audit, 2026-11-01).
+        using (TrustedPaths.HoldPlainFolder(folder))
+            zip = new ZipArchive(new FileStream(zipPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None), ZipArchiveMode.Create);
         using var _ = zip;
 
         var summary = zip.CreateEntry("environment.json");

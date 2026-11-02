@@ -56,7 +56,7 @@ if (args.Contains("--hold-test"))
 if (args.Contains("--security-check"))
 {
     // It audits Windows things (registry, services, ACLs): the same check the app and the diagnostics bundle run.
-    if (DiagnosticsBundle.SecurityFindings(AppSettings.Load()) is not { } findings) { Console.WriteLine("--security-check is Windows-only."); return; }
+    if (DiagnosticsBundle.SecurityFindings(AppSettings.Load()) is not { } findings) { Console.WriteLine("--security-check is Windows-only."); Environment.ExitCode = 1; return; }
     Console.WriteLine(SecurityCheck.Format(findings));
     Environment.ExitCode = findings.Any(x => x.Status == CheckStatus.Fail) ? 2 : findings.Any(x => x.Status == CheckStatus.Warn) ? 1 : 0;
     return;
@@ -79,7 +79,8 @@ if (bundleIdx >= 0)
 }
 
 int replayIdx = Array.IndexOf(args, "--replay");
-if (replayIdx >= 0 && replayIdx + 1 < args.Length)
+if (replayIdx >= 0 && replayIdx + 1 >= args.Length) { Console.WriteLine("Usage: --replay <connector log.csv>"); Environment.ExitCode = 1; return; }
+if (replayIdx >= 0)
 {
     Environment.ExitCode = Simulate.Replay(args[replayIdx + 1]) > 0 ? 1 : 0;
     return;
@@ -93,8 +94,10 @@ if (args.Contains("--simulate"))
 
 if (args.Contains("--settings"))
 {
-    Console.WriteLine($"{AppSettings.FilePath}{(File.Exists(AppSettings.FilePath) ? "" : " (not saved yet: defaults)")}");
-    Console.WriteLine(AppSettings.Load().Describe());
+    // As root on Linux, the service may follow the window's file instead of root's: show the one it uses.
+    string file = (OperatingSystem.IsLinux() ? ServiceLink.FollowedSettings(out _) : null) ?? AppSettings.FilePath;
+    Console.WriteLine($"{file}{(file != AppSettings.FilePath ? " (the window's, which the service follows)" : "")}{(File.Exists(file) ? "" : " (not saved yet: defaults)")}");
+    Console.WriteLine(AppSettings.Load(file).Describe());
     return;
 }
 
@@ -107,6 +110,9 @@ if (setIdx >= 0)
         var changed = AppSettings.Load().With(args[setIdx + 1], args[setIdx + 2]);
         changed.Save();
         Console.WriteLine($"Saved {args[setIdx + 1]} = {args[setIdx + 2]} to {AppSettings.FilePath}. A running --run or app picks it up when restarted.");
+        // The service follows the window's file once turned on from it: root's own file doesn't reach it then.
+        if (OperatingSystem.IsLinux() && ServiceLink.FollowedSettings(out _) is { } followed)
+            Console.WriteLine($"Note: the service follows {followed} (the window's settings), not this file: change it in the window.");
     }
     catch (ArgumentException ex) { Console.WriteLine($"Not saved: {ex.Message}"); Environment.ExitCode = 1; }
     return;
@@ -205,6 +211,14 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
 
     if (mode.Equals("auto", StringComparison.OrdinalIgnoreCase))
     {
+        // Not while another ReTweak controls the fans: the service's ExecStopPost runs this even when its own start was
+        // refused for that reason, and handed that ReTweak's fans to the driver every 5 s (Restart=on-failure).
+        using var claim = GpuControl.CanWrite ? GpuControl.TryClaim(GpuControl.ClaimName) : null;
+        if (GpuControl.CanWrite && claim is null)
+        {
+            Console.WriteLine("Another ReTweak is controlling the fans: left to it.");
+            return 1;
+        }
         var err = monitor.RestoreAutoFans(gpu.Index);
         Console.WriteLine(err is null ? "Fans are back on the driver's automatic curve." : $"Couldn't restore automatic fans: {err}");
         return err is null ? 0 : 1;
@@ -218,7 +232,7 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
     if (saved)
     {
         if (refused is not null) Console.WriteLine($"Not following the window's settings: {refused}");
-        settings = AppSettings.Load(follow);
+        settings = follow is null ? AppSettings.Load() : FollowedLoad(follow) ?? AppSettings.Load(); // root's own if the window's won't read
         // Under sudo this is root's home (/root/.local/share/...), not yours: say which file, so defaults aren't a surprise.
         string file = follow ?? AppSettings.FilePath;
         Console.WriteLine(follow is not null ? $"Settings: following {file} (the window's; changes there apply within 5 s)"
@@ -231,9 +245,7 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
     else { Console.WriteLine("Usage: --fan <0-100> | curve | smart | auto  [--duration secs]"); return 1; }
     var options = settings.Fans;
 
-    int durIdx = Array.IndexOf(args, "--duration");
-    var duration = durIdx >= 0 && durIdx + 1 < args.Length && int.TryParse(args[durIdx + 1], out int secs)
-        ? TimeSpan.FromSeconds(secs) : Timeout.InfiniteTimeSpan;
+    if (Duration(args) is not { } duration) return 1;
 
     using var control = new GpuControl(monitor, gpu.Index); // the same loop as the app: fans, power limit, emergency cut
     if (GpuControl.CanWrite && !control.InControl)
@@ -282,11 +294,21 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
             if (now is null) Console.WriteLine($"Stopped following the window's settings: {why ?? "service-owner removed"}");
             else if (stamp != followStamp)
             {
-                settings = AppSettings.Load(now);
-                control.Apply(settings);
-                alerts.Options = settings.Alerts;
-                Console.WriteLine($"{DateTime.Now:HH:mm:ss}  settings changed in the window: applied ({settings.Fans.Mode}, power limit {settings.PowerLimitPercent} %)");
-                Diag.Info(DiagCategory.Settings, "settings followed from the window", new { file = now, problems = AppSettings.LoadProblems });
+                if ((stamp is null ? null : FollowedLoad(now)) is not { } loaded)
+                {
+                    // Missing or not readable (half-written or broken by hand): Load gives defaults, which would set the
+                    // power limit to 100 %, the offsets to 0 and the cap off. Keep what's running until it's readable again.
+                    Console.WriteLine($"{DateTime.Now:HH:mm:ss}  the window's settings are missing or unreadable: keeping the current ones");
+                    Diag.Warn(DiagCategory.Settings, "followed settings missing or unreadable: kept the current ones", new { file = now, problems = AppSettings.LoadProblems });
+                }
+                else
+                {
+                    settings = loaded;
+                    control.Apply(settings);
+                    alerts.Options = settings.Alerts;
+                    Console.WriteLine($"{DateTime.Now:HH:mm:ss}  settings changed in the window: applied ({settings.Fans.Mode}, power limit {settings.PowerLimitPercent} %)");
+                    Diag.Info(DiagCategory.Settings, "settings followed from the window", new { file = now, problems = AppSettings.LoadProblems });
+                }
             }
             (follow, followStamp) = (now, stamp);
         }
@@ -313,10 +335,12 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
 static void RunAlerts(GpuMonitor monitor, string[] args)
 {
     var gpu = monitor.Gpus.FirstOrDefault(g => monitor.HasConnectorSensor(g.Index));
-    if (gpu is null) { Console.WriteLine("No connector sensor found."); return; }
+    if (gpu is null) { Console.WriteLine("No connector sensor found."); Environment.ExitCode = 1; return; }
 
     int logIdx = Array.IndexOf(args, "--log");
-    var log = logIdx >= 0 && logIdx + 1 < args.Length ? new CsvLogger(args[logIdx + 1]) : null;
+    if (logIdx >= 0 && (logIdx + 1 >= args.Length || args[logIdx + 1].StartsWith("--"))) { Console.WriteLine("Usage: --log <file.csv>"); Environment.ExitCode = 1; return; }
+    if (Duration(args) is not { } duration) { Environment.ExitCode = 1; return; }
+    var log = logIdx >= 0 ? new CsvLogger(args[logIdx + 1]) : null;
 
     using var sampler = new ConnectorSampler(monitor, gpu.Index, log: log);
     sampler.Alerts.Raised += a =>
@@ -339,10 +363,6 @@ static void RunAlerts(GpuMonitor monitor, string[] args)
         Console.WriteLine($"{f.Time:HH:mm:ss}  " + string.Join("  ", s.Pins.Select(p => $"{p.Pin}:{p.Volts:F3}V/{p.Amps:F2}A")) +
                           $"  | {s.TotalWatts:F0} W");
     };
-
-    int durIdx = Array.IndexOf(args, "--duration");
-    var duration = durIdx >= 0 && durIdx + 1 < args.Length && int.TryParse(args[durIdx + 1], out int secs)
-        ? TimeSpan.FromSeconds(secs) : Timeout.InfiniteTimeSpan;
 
     // Alongside the connector log, record the driver's view once a second (board power includes the PCIe slot).
     StreamWriter? gpuLog = null;
@@ -380,4 +400,26 @@ static void RunAlerts(GpuMonitor monitor, string[] args)
     }
     gpuLog?.Dispose();
     Console.WriteLine("Stopped.");
+}
+
+// --duration <seconds>: unlimited without it; null (after saying why) when it's there but not a whole number above 0.
+static TimeSpan? Duration(string[] args)
+{
+    int i = Array.IndexOf(args, "--duration");
+    if (i < 0) return Timeout.InfiniteTimeSpan;
+    if (i + 1 < args.Length && int.TryParse(args[i + 1], out int secs) && secs > 0) return TimeSpan.FromSeconds(secs);
+    Console.WriteLine("Usage: --duration <seconds>, a whole number above 0");
+    return null;
+}
+
+// The followed settings file can't be parsed (Load then falls back to defaults).
+// The window's settings as the service follows them, or null when they can't be read: damaged (Load would give defaults,
+// setting the power limit to 100 %, the offsets to 0 and the cap off), or not read within 2 s. A FIFO in place of the
+// file blocks the read until someone writes to it, which stopped the whole loop: fans, cuts, status (audit, 2026-11-01).
+// shortcut: a read that never returns keeps its thread; one every 5 s while the FIFO stays, fine until a service restart.
+static AppSettings? FollowedLoad(string path)
+{
+    var read = Task.Run(() => (Settings: AppSettings.Load(path), Problems: AppSettings.LoadProblems));
+    if (!read.Wait(TimeSpan.FromSeconds(2))) return null;
+    return read.Result.Problems.Any(p => p.StartsWith("settings.json unreadable", StringComparison.Ordinal)) ? null : read.Result.Settings;
 }

@@ -57,6 +57,10 @@ public static class Autostart
     /// </summary>
     public static string? Set(bool enabled, bool elevate)
     {
+        // The task starts ReTweak as administrator with no prompt: only for the installed copy, which only administrators
+        // can change. A build folder is yours, so any program you run could swap the exe (audit, 2026-11-01).
+        if (enabled && OperatingSystem.IsWindows() && !IsInstalledCopy)
+            return "only the installed copy (tools\\install.ps1, in Program Files) can start with Windows: this one is in a folder any program you run could change";
         if (OperatingSystem.IsLinux())
         {
             try

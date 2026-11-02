@@ -1017,6 +1017,25 @@ static class Simulate
             Check($"A failed write is retried after {FanController.BlockedRetry.TotalSeconds:F0} s", st1.Percent is null && stillOff && flaky.Speed == 60,
                   $"after the failure: {(stillOff ? "driver" : "manual")} at 10 s, {flaky.Speed?.ToString() ?? "driver"}% at 36 s");
         }
+        // ...and a failsafe doesn't wait out those 30 s: it retries at once (audit, 2026-11-01).
+        var flakyHot = new FakeFans { Refuse = "GPU is lost" };
+        using (var fc = flakyHot.Make(new FanOptions { Mode = FanMode.Fixed, FixedPercent = 60 }))
+        {
+            flakyHot.Tick(fc, 50);
+            flakyHot.Refuse = null;
+            for (int t = 0; t < 4; t++) flakyHot.Tick(fc, 50);
+            var hot = flakyHot.Tick(fc, 95);
+            Check("A failsafe right after a failed write still goes to full speed", flakyHot.Speed == 100, $"{flakyHot.Speed?.ToString() ?? "driver"}% at 95 °C: {hot.Text}");
+        }
+
+        // A settings.json that won't parse is kept as settings.json.bad: the first save of the defaults used to erase it.
+        string badFile = Path.Combine(Path.GetTempPath(), $"retweak-bad-{Guid.NewGuid():N}.json");
+        File.WriteAllText(badFile, "{ \"PowerLimitPercent\": 90, oops }");
+        bool keptBad;
+        try { AppSettings.Load(badFile); keptBad = File.Exists(badFile + ".bad") && File.ReadAllText(badFile + ".bad").Contains("oops"); }
+        finally { File.Delete(badFile); File.Delete(badFile + ".bad"); }
+        Check("Settings: an unreadable settings.json is kept as .bad before defaults are used", keptBad, keptBad ? "kept" : "lost");
+
         var denied = new FakeFans { Refuse = "needs administrator rights" };
         using (var fc = denied.Make(new FanOptions { Mode = FanMode.Fixed, FixedPercent = 60 }))
         {

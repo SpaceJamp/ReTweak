@@ -340,7 +340,8 @@ Settings → *Start with Windows* registers a Task Scheduler task named `ReTweak
 logon for your account with highest privileges, so ReTweak starts elevated without a UAC prompt each time. It runs on
 battery too. Creating or removing the task needs administrator rights once: if ReTweak isn't running as administrator,
 Windows asks when you save. Check it with `schtasks /Query /TN ReTweak`. An installed copy moves a task that points at
-another folder to itself; to point it somewhere else, open Settings and save.
+another folder to itself. Only the installed copy (in Program Files) can be set to start with Windows: a copy in a folder
+you own could be swapped by any program you run, and the task would start it as administrator with no prompt.
 
 ## Alert defaults
 

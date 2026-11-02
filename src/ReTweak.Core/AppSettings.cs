@@ -112,12 +112,27 @@ public sealed record AppSettings
     public static AppSettings Load(string? path = null)
     {
         path ??= FilePath;
+        LoadProblems = [];
+        // Elevated (or root), never through a junction or symlink in your folder: it could point at a file you can't read.
+        if (TrustedPaths.IsElevated && !TrustedPaths.IsPlainPath(path))
+        {
+            LoadProblems = [$"settings.json unreadable, using defaults: {path} is (or is inside) a junction or symlink"];
+            return new();
+        }
+        string? text = null;
         try
         {
-            if (File.Exists(path))
-                return Checked(JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), Json) ?? new());
+            if (!File.Exists(path)) return new();
+            text = File.ReadAllText(path);
+            return Checked(JsonSerializer.Deserialize<AppSettings>(text, Json) ?? new());
         }
-        catch (Exception ex) { LoadProblems = [$"settings.json unreadable, using defaults: {ex.Message}"]; } // rather than refuse to monitor
+        catch (Exception ex)
+        {
+            LoadProblems = [$"settings.json unreadable, using defaults: {ex.Message}"]; // rather than refuse to monitor
+            // Kept, so the first save of the defaults doesn't erase a file with one typo in it (audit, 2026-11-01).
+            if (text is not null)
+                try { TrustedPaths.WriteFileSafely(path + ".bad", text); } catch (Exception) { /* best effort */ }
+        }
         return new();
     }
 

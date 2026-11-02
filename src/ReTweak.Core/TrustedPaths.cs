@@ -121,9 +121,16 @@ public static partial class TrustedPaths
         Directory.CreateDirectory(folder);
         using var hold = HoldPlainFolder(folder); // nothing can swap the folders between the check and the write
         string tmp = $"{path}.{Guid.NewGuid():N}.tmp";
-        using (var f = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-        using (var w = new StreamWriter(f)) w.Write(contents);
-        File.Move(tmp, path, overwrite: true);
+        try
+        {
+            using (var f = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                using (var w = new StreamWriter(f, leaveOpen: true)) w.Write(contents);
+                f.Flush(flushToDisk: true); // on disk before the rename, or a power cut could leave an empty file
+            }
+            File.Move(tmp, path, overwrite: true);
+        }
+        finally { if (File.Exists(tmp)) File.Delete(tmp); } // a failed write (full disk) leaves no temp behind
     }
 
     /// <summary>

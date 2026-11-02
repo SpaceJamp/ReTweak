@@ -17,8 +17,9 @@ internal sealed class AsusPowerDetector
     private const byte RegBoardTemps = 0x60; // 8 x s16 BE, tenths of a °C
     private const ushort MinVersion = 0x500; // same gate GPU Tweak III uses
     private const double MaxSaneAmps = 50;   // GPU Tweak III treats more as a bad read
-    // A running card can't have a pin outside this range; 0x0000 / 0xFFFF frames are bus glitches.
-    private const double MinSaneVolts = 6, MaxSaneVolts = 15;
+    // 0x0000 / 0xFFFF are bus glitches. Any other voltage is real, however far off: a 6-15 V window here hid a pin
+    // sagging below 6 V from every alert (audit, 2026-11-01); 354,202 logged frames had no reading outside it.
+    private const int GlitchLow = 0x0000, GlitchHigh = 0xFFFF;
 
     /// <summary>
     /// Board sensor names in register order. Positions 2 and 3 sit by the memory and match
@@ -90,9 +91,10 @@ internal sealed class AsusPowerDetector
         for (int i = 0; i < 6; i++)
         {
             int off = (5 - i) * 4; // pin 1 is the last group, as in GPU Tweak III
-            double volts = (buf[off] << 8 | buf[off + 1]) / 1000.0;
+            int voltsRaw = buf[off] << 8 | buf[off + 1];
+            double volts = voltsRaw / 1000.0;
             double amps = (buf[off + 2] << 8 | buf[off + 3]) / 1000.0;
-            bool valid = amps <= MaxSaneAmps && volts >= MinSaneVolts && volts <= MaxSaneVolts;
+            bool valid = amps <= MaxSaneAmps && voltsRaw is not (GlitchLow or GlitchHigh);
             pins[i] = new PinReading(i + 1, volts, amps, valid);
         }
         return new ConnectorReading(pins);
