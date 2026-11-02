@@ -77,6 +77,9 @@ public sealed class GpuControl : IDisposable
         // A value you change is written even when it goes back to the default: after a restart, setting an offset to 0
         // used to do nothing (0 at start leaves the card alone), so offsets left by an earlier run couldn't be removed.
         var before = _appliedOnce ? _settings : null;
+        // A limit an earlier run held that isn't yours (an activity's, a cut), left by a crash or End task: treat it as
+        // ours, so yours goes back even at 100 %, which the start otherwise leaves alone (review, 2026-11-01).
+        if (!_appliedOnce && InControl && ReadHeld() is int held) _powerLimitApplied = held;
         _appliedOnce = true;
         _settings = settings;
         ApplyPowerLimit(EffectivePowerLimit(settings, Fan?.SmartProfile));
@@ -191,6 +194,25 @@ public sealed class GpuControl : IDisposable
 
     private int WantedPowerLimit => EffectivePowerLimit(_settings, Fan?.SmartProfile);
 
+    /// <summary>Where a limit this ReTweak holds that isn't yours is recorded (per GPU), for the next start.</summary>
+    private string HeldFile => Path.Combine(AppSettings.Folder, $"power-held-{_gpu}.txt");
+
+    private void RememberHeld(int? percent)
+    {
+        try
+        {
+            if (percent is int p) TrustedPaths.WriteFileSafely(HeldFile, p.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            else if (File.Exists(HeldFile)) File.Delete(HeldFile);
+        }
+        catch (Exception ex) { Diag.Debug(DiagCategory.Settings, "couldn't record the held power limit", new { ex.Message }); }
+    }
+
+    private int? ReadHeld()
+    {
+        try { return File.Exists(HeldFile) && int.TryParse(File.ReadAllText(HeldFile).Trim(), out int p) && p is >= 0 and <= 200 ? p : null; }
+        catch (Exception) { return null; }
+    }
+
     /// <summary>Sets the power limit when it changes. 100 % at startup leaves the card alone (another tool may own it).</summary>
     /// <returns>True when the limit is now as asked (or left alone at the start), false when it couldn't be set.</returns>
     private bool ApplyPowerLimit(int percent)
@@ -200,7 +222,7 @@ public sealed class GpuControl : IDisposable
         if (percent == (_powerLimitApplied ?? 100)) return true;
         if (_monitor.PowerLimits(_gpu) is null) return false;
         string? error = _monitor.SetPowerLimitPercent(_gpu, percent, out double watts);
-        if (error is null) _powerLimitApplied = percent;
+        if (error is null) { _powerLimitApplied = percent; RememberHeld(percent == _settings.PowerLimitPercent ? null : percent); }
         // watts is what the driver got: a % outside its range is clamped (50 % became 250 W, 62.5 %, on an RTX 5080).
         Diag.Write(error is null ? DiagLevel.Info : DiagLevel.Warn, DiagCategory.Settings,
                    error is null ? "power limit set" : "power limit not set", new { percent, watts = Math.Round(watts), error });
@@ -328,6 +350,7 @@ public sealed class GpuControl : IDisposable
             EmergencyWatts = watts;
             EmergencyFailed = error is not null;
             _powerLimitApplied = 0; // so the restore always puts the user's limit back, even 100 %
+            RememberHeld(0);
             if (step.HailMary == PowerEmergency.Action.Cut)
             {
                 Diag.Warn(DiagCategory.Fan, "emergency power cut", new { watts = Math.Round(watts), error, status = st?.Text });
@@ -377,8 +400,9 @@ public sealed class GpuControl : IDisposable
         _disposed = true;
         // Exiting during a cut, or with an activity's own limit in force: give the user's limit back, or it stays until a
         // reboot (a 100 % setting is left alone at the next start).
-        if (InControl && (_cuts.Active || _powerLimitApplied is int held && held != _settings.PowerLimitPercent))
-            _monitor.SetPowerLimitPercent(_gpu, _settings.PowerLimitPercent, out _);
+        if (InControl && (_cuts.Active || _powerLimitApplied is int held && held != _settings.PowerLimitPercent)
+            && _monitor.SetPowerLimitPercent(_gpu, _settings.PowerLimitPercent, out _) is null)
+            RememberHeld(null);
         if (_sessionEnergyFirst is ulong first)
             Diag.Info(DiagCategory.App, "session energy", new
             {

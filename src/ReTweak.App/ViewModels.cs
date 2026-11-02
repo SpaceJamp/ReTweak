@@ -376,7 +376,8 @@ public sealed partial class MainViewModel : Observable, IDisposable
         Power = s.PowerWatts is double w ? $"{w:F0} W" : "-";
         // Says when it's the activity's own limit, not yours (Auto, per activity).
         PowerLimit = s.PowerLimitWatts is double l
-            ? $"of {l:F0} W limit" + (GpuControl.EffectivePowerLimit(_settings, _fan?.SmartProfile) != _settings.PowerLimitPercent ? $" · {FanActivity}" : "")
+            ? $"of {l:F0} W limit" + (GpuControl.EffectivePowerLimit(_settings, _fan?.SmartProfile) != _settings.PowerLimitPercent
+                ? (FanActivity == ActivityKind.Unknown ? " · activity limit" : $" · {FanActivity}") : "")
             : "";
         PowerPercent = s.PowerWatts is double pw && s.PowerLimitWatts is double pl && pl > 0 ? Math.Clamp(pw / pl * 100, 0, 100) : 0;
         // Each fan's target: ReTweak drives them all to the same %; their measured speeds wander a % apart.

@@ -268,8 +268,8 @@ internal sealed class SettingsWindow : Window
             actTargets[k] = Num($"{k}: hotspot target (°C)", 0, 1);
             actStyles[k] = H(new ComboBox { ItemsSource = styles, MinWidth = 150 }, $"{k}: style");
             // Empty: your own power limit. Only Auto knows the activity, so only Auto applies these.
-            actPower[k] = H(new NumericUpDown { Increment = 5, MinWidth = 150, Minimum = AppSettings.PowerLimitMinPercent,
-                                                Maximum = AppSettings.PowerLimitMaxPercent }, $"{k}: power limit (%, empty = yours)");
+            // No Minimum: a cleared box could be clipped to it, and empty (yours) unreachable. The range is checked on save.
+            actPower[k] = H(new NumericUpDown { Increment = 5, MinWidth = 150 }, $"{k}: power limit (%, empty or 0 = yours)");
         }
         FillActivities(f.Activities);
         var activityGrid = Pairs(kinds.Select(k => ((Control)actTargets[k], (Control?)actStyles[k])).ToArray());
@@ -475,7 +475,7 @@ internal sealed class SettingsWindow : Window
                 {
                     var old = current.Fans.Activities.TryGetValue(k, out var v) ? v : FanOptions.DefaultActivities[k];
                     return old with { TargetHotspotC = V(actTargets[k]), Priority = (SmartPriority)Math.Max(0, actStyles[k].SelectedIndex),
-                                      PowerLimitPercent = actPower[k].Value is decimal pw ? (int)Math.Round(pw) : null };
+                                      PowerLimitPercent = actPower[k].Value is decimal pw && pw != 0 ? (int)Math.Round(pw) : null };
                 }),
                 Source = (FanSource)Math.Max(0, fanSource.SelectedIndex),
                 FixedPercent = (int)Math.Round(V(fanFixed)),

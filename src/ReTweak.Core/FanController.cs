@@ -150,6 +150,7 @@ public sealed partial class FanController : IDisposable
         if (value.Mode != FanMode.Driver) { _assisting = false; _coolSince = null; }
         if (value.Mode != FanMode.Smart || value.SmartPriority != previous.SmartPriority) _smartRunning = false;
         if (value.Mode != previous.Mode) (_easedTarget, _slowPower) = (null, null); // entering Auto starts afresh, not from old values
+        if (value.Mode != FanMode.Smart) SmartProfile = null; // its power limit applied for a tick on coming back (review, 2026-11-01)
     }
 
     /// <summary>Runs one control step; with diagnostics on, logs the inputs, internals and the decision.</summary>
