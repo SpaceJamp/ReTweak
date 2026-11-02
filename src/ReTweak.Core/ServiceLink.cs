@@ -103,7 +103,13 @@ public sealed class SettingsFollower
     }
 
     /// <summary>The followed settings for the start, or null when nothing is followed or the file won't read.</summary>
-    public AppSettings? Initial() => FollowedPath is null ? null : Read(FollowedPath);
+    public AppSettings? Initial()
+    {
+        if (FollowedPath is null) return null;
+        var (settings, _, _) = Read(FollowedPath);
+        if (settings is null) _stamp = null; // try again at the next check, not only after the next save
+        return settings;
+    }
 
     /// <summary>
     /// One check. Applied: the file changed and read cleanly (Settings). Kept: it changed but is missing, unreadable or
@@ -124,20 +130,27 @@ public sealed class SettingsFollower
         (FollowedPath, _stamp) = (now, stamp);
         if (!changed) return (Outcome.Unchanged, null, null);
         if (stamp is null) return (Outcome.Kept, null, "the file is missing");
-        return Read(now) is { } fresh ? (Outcome.Applied, fresh, null)
-             : (Outcome.Kept, null, $"unreadable, or not read within {_timeout.TotalSeconds:0.#} s");
+        var (fresh, timedOut, problems) = Read(now);
+        if (timedOut) _stamp = null; // slow, not broken: read it again next time even if it doesn't change
+        // Why carries what Load reported, so the log keeps it (a section Checked reset still applies, and is said).
+        return fresh is not null ? (Outcome.Applied, fresh, problems)
+             : (Outcome.Kept, null, timedOut ? $"not read within {_timeout.TotalSeconds:0.#} s" : $"unreadable: {problems}");
     }
 
     // shortcut: a read that never returns (a FIFO nobody writes) keeps its thread; one per change while it stays, fine
     // until the service restarts.
-    private AppSettings? Read(string path)
+    private (AppSettings? Settings, bool TimedOut, string? Problems) Read(string path)
     {
-        var read = Task.Run(() => _load(path));
-        return read.Wait(_timeout) ? read.Result : null;
+        var read = Task.Run(() => (Settings: _load(path), Problems: AppSettings.LoadProblems));
+        if (!read.Wait(_timeout)) return (null, true, null);
+        var problems = read.Result.Problems.Count > 0 ? string.Join("; ", read.Result.Problems) : null;
+        return (read.Result.Settings, false, problems);
     }
 
     private static AppSettings? LoadClean(string path)
     {
+        // Missing: Load would give defaults (power 100 %, offsets 0, cap off), not "won't read" (review, 2026-11-01).
+        if (!File.Exists(path)) return null;
         var settings = AppSettings.Load(path);
         return AppSettings.LoadProblems.Any(p => p.StartsWith("settings.json unreadable", StringComparison.Ordinal)) ? null : settings;
     }

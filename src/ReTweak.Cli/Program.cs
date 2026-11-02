@@ -302,7 +302,7 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
                 control.Apply(settings);
                 alerts.Options = settings.Alerts;
                 Console.WriteLine($"{DateTime.Now:HH:mm:ss}  settings changed in the window: applied ({settings.Fans.Mode}, power limit {settings.PowerLimitPercent} %)");
-                Diag.Info(DiagCategory.Settings, "settings followed from the window", new { file = follow });
+                Diag.Info(DiagCategory.Settings, "settings followed from the window", new { file = follow, problems = why });
             }
         }
         var s = monitor.Sample(gpu.Index, includeConnector: false);

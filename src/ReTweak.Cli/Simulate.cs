@@ -871,11 +871,17 @@ static class Simulate
             var broken = follower.Check().What;
             Write("""{ "PowerLimitPercent": 70 }""");
             var fixedAgain = follower.Check();
-            var slow = new SettingsFollower(ownerPath, load: _ => { Thread.Sleep(3000); return new AppSettings(); }, timeout: TimeSpan.FromMilliseconds(200));
+            bool slowNow = true;
+            var slow = new SettingsFollower(ownerPath, load: p => { if (slowNow) Thread.Sleep(3000); return AppSettings.Load(p); },
+                                            timeout: TimeSpan.FromMilliseconds(200));
             Write("""{ "PowerLimitPercent": 60 }""");
             var clock = System.Diagnostics.Stopwatch.StartNew();
             var hung = slow.Check().What;
             long hungMs = clock.ElapsedMilliseconds;
+            slowNow = false;
+            var retried = slow.Check(); // the file didn't change: a slow read is still tried again
+            File.WriteAllText(Path.Combine(followDir, "owner-missing"), Path.Combine(followDir, "gone.json"));
+            var missingAtStart = new SettingsFollower(Path.Combine(followDir, "owner-missing")).Initial();
             File.Delete(ownerPath);
             var stopped = follower.Check();
             followOk = startPower == 90 && same == SettingsFollower.Outcome.Unchanged
@@ -883,9 +889,12 @@ static class Simulate
                        && broken == SettingsFollower.Outcome.Kept
                        && fixedAgain is { What: SettingsFollower.Outcome.Applied, Settings.PowerLimitPercent: 70 }
                        && hung == SettingsFollower.Outcome.Kept && hungMs < 1500
+                       && retried is { What: SettingsFollower.Outcome.Applied, Settings.PowerLimitPercent: 60 }
+                       && missingAtStart is null
                        && stopped.What == SettingsFollower.Outcome.Stopped && follower.FollowedPath is null;
             followDetail = $"start {startPower} %, then {same}, {applied.What} {applied.Settings?.PowerLimitPercent} %, broken {broken}, " +
-                           $"{fixedAgain.What} {fixedAgain.Settings?.PowerLimitPercent} %, slow read {hung} in {hungMs} ms, owner removed {stopped.What}";
+                           $"{fixedAgain.What} {fixedAgain.Settings?.PowerLimitPercent} %, slow read {hung} in {hungMs} ms then {retried.What} {retried.Settings?.PowerLimitPercent} %, " +
+                           $"missing file at start {(missingAtStart is null ? "none (root's own used)" : "DEFAULTS")}, owner removed {stopped.What}";
         }
         finally { Directory.Delete(followDir, recursive: true); }
         Check("Linux service: follows clean changes, keeps the running settings for a broken or slow file, stops without an owner",
