@@ -414,7 +414,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
                 ? (FanActivity == ActivityKind.Unknown ? " · activity limit" : $" · {FanActivity}") : "")
             : "";
         PowerPercent = s.PowerWatts is double pw && s.PowerLimitWatts is double pl && pl > 0 ? Math.Clamp(pw / pl * 100, 0, 100) : 0;
-        _efficiency.Add(s.CoreClockMhz, s.PowerWatts, s.GpuUtilization);
+        _efficiency.Add(s.CoreClockMhz, s.PowerWatts, s.GpuUtilization, TimeSpan.FromMilliseconds(Environment.TickCount64));
         EfficiencyText = string.Join(" · ", new[]
         {
             _efficiency.MhzPerWatt is double e ? $"{e * 100:N0} MHz per 100 W under load (last minute)" : "",
