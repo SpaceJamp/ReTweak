@@ -166,6 +166,10 @@ each with its own tuning: Quiet, Balanced or Tight) under an **80 °C hotspot ce
   while you're doing that, the card runs at that limit, so it draws less (and runs cooler) when it doesn't need the
   power. Empty means your own limit. Only Auto knows the activity, so only Auto applies them; power cuts still come
   first, and exiting ReTweak gives your own limit back. The dashboard's power tile names the activity whose limit is on.
+- **An undervolt cap per activity** (optional; Settings → Auto, with the undervolt on): the same rule for the undervolt's
+  clock cap, say a lower cap on the desktop and for video and yours in games. Empty means your own cap. Like your own
+  cap, the one in force stays set after
+  ReTweak exits, until ReTweak sets another, you turn the undervolt off, or the PC restarts.
 - **Every sensor votes** against its own limit: the hotspot and its 4 sensors, core, memory or each memory chip, ASUS
   VRMs. The one closest to its limit sets the speed.
 - **Games:** a game in front always counts as Gaming, even in a lobby, if it's on your games list (Roblox by default),

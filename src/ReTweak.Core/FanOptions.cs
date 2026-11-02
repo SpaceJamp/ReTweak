@@ -224,6 +224,8 @@ public sealed record FanOptions
             if (prof.LeadSeconds is < 0 or > 15) return $"Auto {kind} look-ahead must be 0-15 s.";
             if (prof.PowerLimitPercent is int p && p is < AppSettings.PowerLimitMinPercent or > AppSettings.PowerLimitMaxPercent)
                 return $"{kind} power limit must be {AppSettings.PowerLimitMinPercent}-{AppSettings.PowerLimitMaxPercent} % (or empty for yours).";
+            if (prof.CoreClockCapMhz is int c && c is < AppSettings.CoreClockCapMinMhz or > AppSettings.CoreClockCapMaxMhz)
+                return $"{kind} undervolt cap must be {AppSettings.CoreClockCapMinMhz}-{AppSettings.CoreClockCapMaxMhz} MHz (or empty for yours).";
         }
         // A memory target at or above a lowered memory failsafe just drops that vote (see SmartTick): not an error.
         if (MemoryChipTargetC >= MemoryChipLimitC || VrmTargetC >= VrmLimitC) return "Memory-chip and VRM targets must be below their limits.";
