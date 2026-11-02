@@ -134,7 +134,19 @@ public sealed class GpuControl : IDisposable
         // What you're doing can set its own power limit (Auto, per activity): written when it changes, never during a cut.
         if (!_cuts.Active) ApplyPowerLimit(WantedPowerLimit);
         // And its own undervolt cap: written when it changes (the cap stays set, so a positive offset stays capped).
-        if (_settings.UndervoltEnabled) ApplyCoreClockCap(EffectiveCap(_settings, Fan.SmartProfile, ScanRunning));
+        // At most every 10 s: a cap the card keeps refusing was written and logged every second (review, 2026-11-02).
+        if (_settings.UndervoltEnabled && Environment.TickCount64 >= _nextCapWrite)
+        {
+            int want = EffectiveCap(_settings, Fan.SmartProfile, ScanRunning);
+            bool offsetHeldBack = _settings.CoreClockOffsetMhz > 0 && _coreOffsetApplied != _settings.CoreClockOffsetMhz;
+            if (want != _capApplied || offsetHeldBack)
+            {
+                _nextCapWrite = Environment.TickCount64 + 10_000;
+                ApplyCoreClockCap(want);
+                // A positive offset held back while the cap was missing (after sleep, a driver reset) goes back on with it.
+                if (offsetHeldBack && _capApplied > 0) Apply(_settings);
+            }
+        }
         // Saved every 10 minutes as well as at exit: a reboot or shutdown ends ReTweak without that, and the thermal model
         // lost two sessions' learning so (6,159 readings back to 507, 2026-10-29).
         if (Environment.TickCount64 >= _nextLearnedSave)
@@ -162,7 +174,9 @@ public sealed class GpuControl : IDisposable
             bool driverError = driverErrorAt > _scanErrorsIgnoredUntil;
             // Changed elsewhere (Settings, the CLI): yours wins, and the scan stops rather than undo it at its next step. A
             // different cap would test the next steps under another clock than the ones before.
-            if (_settings.CoreClockOffsetMhz != scan.Offset || !_settings.UndervoltEnabled || _settings.CoreClockCapMhz != _scanCap)
+            // The card's cap too: if yours couldn't be set (an activity's stayed, or none after a reset), steps would be tested under another.
+            if (_settings.CoreClockOffsetMhz != scan.Offset || !_settings.UndervoltEnabled || _settings.CoreClockCapMhz != _scanCap
+                || _capApplied != _settings.CoreClockCapMhz)
             {
                 scan.Stop(_settings.CoreClockOffsetMhz, _settings.CoreClockOffsetMhz != scan.Offset
                     ? "the core offset was changed elsewhere" : "the undervolt's cap was changed");
@@ -255,6 +269,7 @@ public sealed class GpuControl : IDisposable
         !scanning && s.Fans.Mode == FanMode.Smart && s.Fans.AdaptToActivity && profile?.CoreClockCapMhz is int c ? c : s.CoreClockCapMhz;
 
     private bool ScanRunning => Scan is { Is: UndervoltScan.Phase.Running };
+    private long _nextCapWrite;
 
     /// <summary>Where a limit this ReTweak holds that isn't yours is recorded (per GPU), for the next start.</summary>
     private string HeldFile => Path.Combine(AppSettings.Folder, $"power-held-{_gpu}.txt");
@@ -410,6 +425,9 @@ public sealed class GpuControl : IDisposable
     {
         if (!InControl) return "ReTweak isn't controlling the card (run it as administrator, and close other ReTweaks)";
         if (!_settings.UndervoltEnabled || _capApplied is not > 0) return "turn on the undervolt (Settings → Clocks) first: the scan raises the offset under its clock cap";
+        // The scan always runs under your cap, not an activity's: set it now, or the first tick would stop the scan.
+        ApplyCoreClockCap(_settings.CoreClockCapMhz);
+        if (_capApplied != _settings.CoreClockCapMhz) return "your undervolt cap couldn't be set (see the diagnostic log)";
         if (Scan is { Is: UndervoltScan.Phase.Running }) return "a scan is already running";
         if (Fan is null) return "this card reports no fans, so ReTweak can't run the scan's checks on it";
         // Only errors from now on count: one from before the start ended a scan at once (review, 2026-11-01).
