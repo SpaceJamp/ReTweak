@@ -31,7 +31,7 @@ public sealed class UndervoltScan
     public bool PausedFailsafe { get; private set; }
     /// <summary>The card is over your scan limit (<see cref="HotLimitC"/>): paused until it's back under.</summary>
     public bool TooHot { get; private set; }
-    public double HotLimitC { get; }
+    public double HotLimitC { get; set; }
     public double? HotC { get; private set; }
     /// <summary>In the coarse pass (big steps, short tests); false once something crashed and it fine-tunes.</summary>
     public bool Coarse { get; private set; }
@@ -64,8 +64,12 @@ public sealed class UndervoltScan
     {
         if (Is != Phase.Running) return null;
         if (driverError) return Unstable("the NVIDIA driver reported an error");
-        HotC = hotC;
-        TooHot = hotC >= HotLimitC || (TooHot && hotC > HotLimitC - HotResumeBelowC);
+        // No reading this tick: as it was (a missed reading mustn't end a pause).
+        if (hotC is not null)
+        {
+            HotC = hotC;
+            TooHot = hotC >= HotLimitC || (TooHot && hotC > HotLimitC - HotResumeBelowC);
+        }
         PausedFailsafe = failsafe;
         if (Paused) return null;
         if (gpuLoad >= HeavyLoadPercent)

@@ -1041,7 +1041,8 @@ static class Simulate
             for (int t = 0; t < 300; t++) hot.Tick(sec, 98, false, false, hotC: 81);          // over: no step
             bool hotPaused = hot.TooHot && hot.Offset == 0;
             hot.Tick(sec, 98, false, false, hotC: 78.5);
-            bool hotHolds = hot.TooHot;                                                        // still within 3 °C
+            hot.Tick(sec, 98, false, false, hotC: null);
+            bool hotHolds = hot.TooHot;                                                        // within 3 °C, or no reading
             for (int t = 0; t < 60; t++) hot.Tick(sec, 98, false, false, hotC: 76);
             bool hotResumed = !hot.TooHot && hot.Offset == 15;
             hot.Cancel();
