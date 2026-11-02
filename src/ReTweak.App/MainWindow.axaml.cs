@@ -183,7 +183,7 @@ public sealed partial class MainWindow : Window
         if (!await SettingsWindow.Ask(this, "Find your undervolt?",
                 "ReTweak raises the core offset under the undervolt's clock cap while the card is under heavy load: 45 MHz every 90 " +
                 "seconds until something crashes, then back to the last step that held and 15 MHz every 3 minutes until the next " +
-                "crash, and keeps a step below that. Run a heavy load now and keep it running: a demanding game or a stress test " +
+                "crash, and keeps two fine steps (30 MHz) below that. Run a heavy load now and keep it running: a demanding game or a stress test " +
                 "such as FurMark. Time without load doesn't count.\n\nFinding the limit means meeting it once: the game, the test or the " +
                 "NVIDIA driver may crash (the screen can go black for a few seconds). Save your work first. The cap holds the clock and " +
                 "ReTweak never sets a voltage, so the card itself is safe. It notices NVIDIA driver errors by itself; if something " +

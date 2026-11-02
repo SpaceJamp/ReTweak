@@ -16,9 +16,6 @@ public sealed class UndervoltScan
     public const int StepMhz = 15, BackOffSteps = 2, CoarseStepMhz = 45;
     public const uint HeavyLoadPercent = 90;
     public static readonly TimeSpan StepAfter = TimeSpan.FromMinutes(3), CoarseStepAfter = TimeSpan.FromSeconds(90);
-    // Windows reads driver errors from the event log once a minute: one crash's events can land in two reads, and the
-    // second must not end the fine pass it just started.
-    private static readonly TimeSpan CoarseCrashSettle = TimeSpan.FromSeconds(75);
     public enum Phase { Running, Done, Cancelled }
 
     public int StartOffset { get; }
@@ -29,7 +26,7 @@ public sealed class UndervoltScan
     public bool Paused { get; private set; }
     /// <summary>In the coarse pass (big steps, short tests); false once something crashed and it fine-tunes.</summary>
     public bool Coarse { get; private set; }
-    private TimeSpan _settle;
+    private int? _coarseCrash; // the coarse step that crashed: the fine pass stops below it instead of crashing it again
     /// <summary>Why it finished, once it has.</summary>
     public string? Why { get; private set; }
     // Average core clock and board power under heavy load at each offset: an undervolt holds a higher clock under the
@@ -53,8 +50,7 @@ public sealed class UndervoltScan
     public int? Tick(TimeSpan dt, uint? gpuLoad, bool failsafe, bool driverError, uint? coreMhz = null, double? watts = null)
     {
         if (Is != Phase.Running) return null;
-        _settle -= dt < _settle ? dt : _settle;
-        if (driverError && _settle == TimeSpan.Zero) return Unstable("the NVIDIA driver reported an error");
+        if (driverError) return Unstable("the NVIDIA driver reported an error");
         Paused = failsafe;
         if (failsafe) return null;
         if (gpuLoad >= HeavyLoadPercent)
@@ -70,6 +66,11 @@ public sealed class UndervoltScan
         LoadSoFar = TimeSpan.Zero;
         if (Coarse && Offset + CoarseStepMhz > AppSettings.CoreOffsetMaxMhz) Coarse = false; // near the top: fine steps the rest
         int step = Coarse ? CoarseStepMhz : StepMhz;
+        if (Offset + step >= _coarseCrash)
+        {
+            Offset = _coarseCrash.Value;
+            return Finish(backOff: true, $"the next step, {Offset:+0;-0;0} MHz, crashed in the coarse pass");
+        }
         if (Offset + step > AppSettings.CoreOffsetMaxMhz) return Finish(backOff: false, $"it reached {Offset:+0;-0;0} MHz, the most ReTweak sets");
         Offset += step;
         Save(); // before it's applied: a crash at this step is backed off at the next start
@@ -88,7 +89,7 @@ public sealed class UndervoltScan
         if (!Coarse) return Finish(backOff: true, why);
         Coarse = false;
         LoadSoFar = TimeSpan.Zero;
-        _settle = CoarseCrashSettle;
+        _coarseCrash = Offset;
         Offset = Math.Max(StartOffset, Offset - CoarseStepMhz);
         Save(); // a crash at the fine start backs off from here at the next start
         return Offset;
@@ -131,16 +132,16 @@ public sealed class UndervoltScan
     /// <summary>
     /// A scan an earlier run didn't finish: the offset it had reached and the one to keep instead, backed off when the PC
     /// crashed or ReTweak was ended (that step may be unstable), the starting one when ReTweak closed normally
-    /// (<paramref name="file"/>'s Stopped). The record is removed. Null when there's none.
+    /// (<paramref name="file"/>'s Stopped). The record is removed unless <paramref name="remove"/> is false. Null when there's none.
     /// </summary>
-    public static (int Reached, int Keep, bool Stopped)? Unfinished(string? file = null)
+    public static (int Reached, int Keep, bool Stopped)? Unfinished(string? file = null, bool remove = true)
     {
         file ??= DefaultFile;
         try
         {
             if (!File.Exists(file)) return null;
             var saved = JsonSerializer.Deserialize<Saved>(File.ReadAllText(file));
-            File.Delete(file);
+            if (remove) File.Delete(file);
             // A coarse step the PC didn't survive: the one before it held for its test.
             int unstable = saved is { Coarse: true } ? Math.Max(saved.StartOffset, saved.Offset - CoarseStepMhz) : BackedOff(saved?.Offset ?? 0);
             return saved is null ? null : (saved.Offset, saved.Stopped ? saved.StartOffset : unstable, saved.Stopped);

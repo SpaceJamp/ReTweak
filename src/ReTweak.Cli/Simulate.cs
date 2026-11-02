@@ -987,14 +987,13 @@ static class Simulate
             for (int t = 0; t < 180; t++) closing.Tick(sec, 98, false, false);
             closing.Suspend();                                                                  // ReTweak closed normally at +45
             bool closedRestores = UndervoltScan.Unfinished(scanFile) is { Reached: 45, Keep: 30, Stopped: true };
-            // Coarse, then fine: +45 per 90 s; a crash goes back to the last coarse step and fine-tunes from there (the second
-            // event of the same crash, a minute later, is ignored); the next crash backs off two fine steps.
+            // Coarse, then fine: +45 per 90 s; a crash goes back to the last coarse step and fine-tunes from there; the next
+            // crash backs off two fine steps.
             var co = new UndervoltScan(0, scanFile);
             for (int t = 0; t < 180; t++) co.Tick(sec, 98, false, false);                     // +45, +90
             bool coarseSteps = co.Offset == 90 && co.Coarse;
             bool pcCrashCoarse = UndervoltScan.Unfinished(scanFile) is { Reached: 90, Keep: 45 };
             int fineFrom = co.Tick(sec, 98, false, driverError: true) ?? -1;
-            for (int t = 0; t < 60; t++) co.Tick(sec, 98, false, t == 59);                    // same crash, next event read
             bool settled = co.Is == UndervoltScan.Phase.Running && co.Offset == 45 && !co.Coarse;
             for (int t = 0; t < 180; t++) co.Tick(sec, 98, false, false);                     // 3 min at +45 first, then +60
             bool fineStep = co.Offset == 60;
@@ -1002,9 +1001,20 @@ static class Simulate
             var coBtn = new UndervoltScan(0, scanFile);
             for (int t = 0; t < 90; t++) coBtn.Tick(sec, 98, false, false);
             int btnBack = coBtn.Crashed();                                                     // at +45 coarse: back to 0, fine
-            bool coarseOk = coarseSteps && pcCrashCoarse && fineFrom == 45 && settled && fineStep && coKept == 30
-                            && co.Is == UndervoltScan.Phase.Done && btnBack == 0 && coBtn.Is == UndervoltScan.Phase.Running;
+            bool btnOk = btnBack == 0 && coBtn.Is == UndervoltScan.Phase.Running;
             coBtn.Cancel();
+            // The fine pass stops below the coarse step that crashed instead of crashing it again: +90 crashed, fine from +45,
+            // +60 and +75 hold, keeps +60 (two fine steps under +90).
+            var below = new UndervoltScan(0, scanFile);
+            for (int t = 0; t < 180; t++) below.Tick(sec, 98, false, false);
+            below.Tick(sec, 98, false, driverError: true);
+            for (int t = 0; t < 720 && below.Is == UndervoltScan.Phase.Running; t++) below.Tick(sec, 98, false, false);
+            bool stopsBelow = below is { Is: UndervoltScan.Phase.Done, Offset: 60 };
+            _ = new UndervoltScan(30, scanFile);                                               // peeking keeps the record
+            bool pendingKept = UndervoltScan.Unfinished(scanFile, remove: false) is { Keep: 30 }
+                               && UndervoltScan.Unfinished(scanFile) is { Keep: 30 } && UndervoltScan.Unfinished(scanFile) is null;
+            bool coarseOk = coarseSteps && pcCrashCoarse && fineFrom == 45 && settled && fineStep && coKept == 30
+                            && co.Is == UndervoltScan.Phase.Done && btnOk && stopsBelow && pendingKept;
             // Cancel before the first step: +0, never written, is taken; a step the card didn't take isn't.
             bool takenCheck = GpuControl.OffsetTaken(0, null) && GpuControl.OffsetTaken(15, 15) && !GpuControl.OffsetTaken(15, null)
                               && !GpuControl.OffsetTaken(15, 0) && GpuControl.OffsetTaken(0, 0);

@@ -85,6 +85,10 @@ public sealed class GpuControl : IDisposable
         // A limit an earlier run held that isn't yours (an activity's, a cut), left by a crash or End task: treat it as
         // ours, so yours goes back even at 100 %, which the start otherwise leaves alone (review, 2026-11-01).
         if (!_appliedOnce && InControl && ReadHeld() is int held) _powerLimitApplied = held;
+        // A scan step the PC didn't survive is in the saved settings: never write it, not even until the back-off at start
+        // (ResumeUnfinishedScan) saves the kept one (review, 2026-11-02).
+        if (!_appliedOnce && UndervoltScan.Unfinished(remove: false) is { } unfinished && settings.CoreClockOffsetMhz > unfinished.Keep)
+            settings = settings with { CoreClockOffsetMhz = unfinished.Keep };
         _appliedOnce = true;
         _settings = settings;
         ApplyPowerLimit(EffectivePowerLimit(settings, Fan?.SmartProfile));
@@ -95,7 +99,9 @@ public sealed class GpuControl : IDisposable
         int core = settings.CoreClockOffsetMhz > 0 && _capApplied is not > 0 ? 0 : settings.CoreClockOffsetMhz;
         if (core != settings.CoreClockOffsetMhz && InControl)
             Diag.Warn(DiagCategory.Settings, "positive core offset not set: the undervolt's clock cap isn't on", new { mhz = settings.CoreClockOffsetMhz });
-        ApplyClockOffset(memory: false, core, ref _coreOffsetApplied, before is not null && before.CoreClockOffsetMhz != settings.CoreClockOffsetMhz);
+        // A positive offset held back for a missing cap is written as 0 even at start: one an earlier run left would run uncapped.
+        ApplyClockOffset(memory: false, core, ref _coreOffsetApplied,
+                         core != settings.CoreClockOffsetMhz || before is not null && before.CoreClockOffsetMhz != settings.CoreClockOffsetMhz);
         ApplyClockOffset(memory: true, Math.Min(0, settings.MemoryClockOffsetMhz), ref _memoryOffsetApplied,
                          before is not null && before.MemoryClockOffsetMhz != settings.MemoryClockOffsetMhz);
         if (!settings.UndervoltEnabled) ApplyCoreClockCap(0, capChanged);
@@ -137,24 +143,35 @@ public sealed class GpuControl : IDisposable
             if (_sessionEnergyFirst is null || mj < _sessionEnergyLast) (_sessionEnergyFirst, _sessionStartedAt) = (mj, Environment.TickCount64); // first, or the driver restarted
             _sessionEnergyLast = mj;
         }
-        bool driverError = CheckDriverErrors(s);
+        var driverErrorAt = CheckDriverErrors(s);
         if (Scan is { Is: UndervoltScan.Phase.Running } scan && InControl)
         {
-            // A driver reset may have dropped the cap (NVML can't read it back): send cap and offset again, cap first,
-            // before any positive offset (review, 2026-11-01).
-            if (driverError) (_capApplied, _coreOffsetApplied) = (null, null);
-            // Changed elsewhere (Settings, the CLI): yours wins, and the scan stops rather than undo it at its next step.
-            if (_settings.CoreClockOffsetMhz != scan.Offset)
+            // A driver reset may have dropped the cap (NVML can't read it back): send cap and offset again now, cap first,
+            // so a positive offset never runs uncapped until the next step (review, 2026-11-01/02).
+            if (driverErrorAt is not null)
             {
-                scan.Stop(_settings.CoreClockOffsetMhz, "the core offset was changed elsewhere");
+                (_capApplied, _coreOffsetApplied) = (null, null);
+                Apply(_settings);
+            }
+            // Windows reads the event log once a minute, so one crash's events can land in two reads: the later ones of
+            // the crash that ended the coarse pass mustn't end the fine pass it started; a new crash still does.
+            bool driverError = driverErrorAt > _scanErrorsIgnoredUntil;
+            // Changed elsewhere (Settings, the CLI): yours wins, and the scan stops rather than undo it at its next step. A
+            // different cap would test the next steps under another clock than the ones before.
+            if (_settings.CoreClockOffsetMhz != scan.Offset || !_settings.UndervoltEnabled || _settings.CoreClockCapMhz != _scanCap)
+            {
+                scan.Stop(_settings.CoreClockOffsetMhz, _settings.CoreClockOffsetMhz != scan.Offset
+                    ? "the core offset was changed elsewhere" : "the undervolt's cap was changed");
                 ScanEnded(scan);
             }
             else
             {
             var dt = _lastScanTick is DateTime last ? TimeSpan.FromSeconds(Math.Clamp((nowUtc - last).TotalSeconds, 0, 2)) : TimeSpan.Zero;
             _lastScanTick = nowUtc;
+            bool wasCoarse = scan.Coarse;
             if (scan.Tick(dt, s.GpuUtilization, Fan.FailsafeActive, driverError, s.CoreClockMhz, s.PowerWatts) is int offset)
                 ScanSetOffset(offset);
+            if (wasCoarse && !scan.Coarse && driverError) _scanErrorsIgnoredUntil = driverErrorAt!.Value + SameCrash;
             }
         }
         // Info and up: one summary line a minute, enough to check a tuning without the per-tick Debug log.
@@ -319,22 +336,23 @@ public sealed class GpuControl : IDisposable
     /// NVIDIA driver errors and resets, logged with the clock offsets and readings at the time: an offset set too high
     /// shows up here first. Linux: NVML's Xid events, every tick. Windows: the System event log, once a minute.
     /// </summary>
-    /// <returns>True when a new driver error arrived (not one from before this start).</returns>
-    private bool CheckDriverErrors(GpuSnapshot s)
+    /// <returns>The newest driver error's time (UTC) when new ones arrived (not ones from before this start), else null.</returns>
+    private DateTime? CheckDriverErrors(GpuSnapshot s)
     {
         var errors = new List<DriverError>();
         if (OperatingSystem.IsLinux())
             while (_monitor.NextXid(_gpu) is ulong xid) errors.Add(new(DateTime.UtcNow, "Xid", $"Xid {xid}"));
         else if (OperatingSystem.IsWindows() && TimeSpan.FromMilliseconds(Environment.TickCount64) is var now && now >= _nextDriverCheck)
         {
-            _nextDriverCheck = now + FanMinute.Length;
+            // Every 2 s during a scan: a crash read a minute late would be blamed on the coarse step after it (review, 2026-11-02).
+            _nextDriverCheck = now + (Scan is { Is: UndervoltScan.Phase.Running } ? TimeSpan.FromSeconds(2) : FanMinute.Length);
             errors = WindowsEventLog.DriverErrorsSince(_driverErrorsSince);
             if (errors.Count > 0) _driverErrorsSince = errors.Max(e => e.Time);
         }
         // Windows' first check looks back a day: those are from before this start, logged but not notified.
         bool earlier = OperatingSystem.IsWindows() && !_driverChecked;
         _driverChecked = true;
-        if (errors.Count == 0) return false;
+        if (errors.Count == 0) return null;
         int core = _monitor.ClockOffset(_gpu, false)?.Offset ?? 0, memory = _monitor.ClockOffset(_gpu, true)?.Offset ?? 0;
         foreach (var e in errors)
             Diag.Write(earlier ? DiagLevel.Info : DiagLevel.Error, DiagCategory.Driver, earlier ? "earlier driver error" : "driver error", new
@@ -350,10 +368,13 @@ public sealed class GpuControl : IDisposable
                 $"The driver reported an error ({errors[^1].Source}) with clock offsets set (core {core:+0;-0}, memory {memory:+0;-0} MHz). " +
                 "If games crash or the screen flickers, lower them in Settings → Clocks.");
         }
-        return !earlier;
+        return earlier ? null : errors.Max(e => e.Time);
     }
 
     private DateTime? _lastScanTick;
+    private DateTime _scanErrorsIgnoredUntil;
+    private int _scanCap;
+    private static readonly TimeSpan SameCrash = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// Starts the guided undervolt scan from the core offset now, or says why it can't: it needs control of the card and
@@ -369,13 +390,21 @@ public sealed class GpuControl : IDisposable
         _driverErrorsSince = DateTime.UtcNow;
         if (OperatingSystem.IsLinux()) while (_monitor.NextXid(_gpu) is not null) { }
         Scan = new UndervoltScan(_settings.CoreClockOffsetMhz);
+        _scanCap = _settings.CoreClockCapMhz;
+        _nextDriverCheck = TimeSpan.Zero; // read now, at the scan's cadence from here
         _lastScanTick = null;
         Diag.Info(DiagCategory.Settings, "undervolt scan started", new { offset = Scan.StartOffset, cap = _capSet });
         return null;
     }
 
     /// <summary>You saw a crash the driver didn't report: coarse, fine-tune from the last step that held; fine, back off and keep.</summary>
-    public void ScanCrashed() { if (Scan is { Is: UndervoltScan.Phase.Running } scan) ScanSetOffset(scan.Crashed()); }
+    public void ScanCrashed()
+    {
+        if (Scan is not { Is: UndervoltScan.Phase.Running } scan) return;
+        // The driver's events for the crash you saw may come after this: they mustn't end the fine pass too.
+        if (scan.Coarse) _scanErrorsIgnoredUntil = DateTime.UtcNow + SameCrash;
+        ScanSetOffset(scan.Crashed());
+    }
 
     /// <summary>Stops the scan and puts the offset back to where it started.</summary>
     public void CancelScan() { if (Scan is { Is: UndervoltScan.Phase.Running } scan) ScanSetOffset(scan.Cancel()); }
@@ -410,6 +439,9 @@ public sealed class GpuControl : IDisposable
         var previous = _settings;
         var candidate = previous with { CoreClockOffsetMhz = offset };
         string? error = candidate.Problem();
+        // Past the driver's range the write is clamped: the card wouldn't hold what's tested and saved.
+        if (error is null && _monitor.ClockOffset(_gpu, false) is var (_, min, max) && (offset < min || offset > max))
+            error = $"the driver allows {min:+0;-0;0} to {max:+0;-0;0} MHz";
         if (error is null)
         {
             Apply(candidate);
@@ -417,8 +449,8 @@ public sealed class GpuControl : IDisposable
         }
         if (error is not null)
         {
-            Apply(previous);
-            int held = _coreOffsetApplied ?? previous.CoreClockOffsetMhz;
+            // Never keep the higher one: after a driver error the step being left may be the one that crashed.
+            int held = Math.Min(offset, previous.CoreClockOffsetMhz);
             scan.Stop(held, error);
             var kept = AppSettings.Update(x => x with { CoreClockOffsetMhz = held }, previous, out _);
             Apply(kept);
@@ -426,7 +458,17 @@ public sealed class GpuControl : IDisposable
             ScanEnded(scan);
             return;
         }
-        var saved = AppSettings.Update(x => x with { CoreClockOffsetMhz = offset }, candidate, out string? saveError);
+        // Changed in the file meanwhile (the CLI's --set): that one wins and the scan stops, rather than overwrite it.
+        var saved = AppSettings.Update(x => x.CoreClockOffsetMhz == previous.CoreClockOffsetMhz ? x with { CoreClockOffsetMhz = offset } : x,
+                                       candidate, out string? saveError);
+        if (saved.CoreClockOffsetMhz != offset)
+        {
+            Apply(saved);
+            scan.Stop(saved.CoreClockOffsetMhz, "the core offset was changed elsewhere");
+            SettingsChanged?.Invoke(saved);
+            ScanEnded(scan);
+            return;
+        }
         SettingsChanged?.Invoke(saved);
         Diag.Info(DiagCategory.Settings, "undervolt scan", new { phase = scan.Is.ToString(), offset, scan.Why, scan.Gain, saveError });
         if (scan.Is != UndervoltScan.Phase.Running) ScanEnded(scan);
@@ -516,8 +558,16 @@ public sealed class GpuControl : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        // Closing mid-scan isn't a crash: the next start puts the starting offset back instead of backing off.
-        if (Scan is { Is: UndervoltScan.Phase.Running } running) running.Suspend();
+        // Closing mid-scan: the starting offset goes back now, so an untested step doesn't stay on the card while ReTweak is
+        // closed. If the card won't take it, the next start puts it back.
+        if (Scan is { Is: UndervoltScan.Phase.Running } running)
+        {
+            var back = AppSettings.Update(x => x with { CoreClockOffsetMhz = running.StartOffset },
+                                          _settings with { CoreClockOffsetMhz = running.StartOffset }, out _);
+            Apply(back);
+            if (OffsetTaken(running.StartOffset, _coreOffsetApplied)) running.Cancel();
+            else running.Suspend();
+        }
         // Exiting during a cut, or with an activity's own limit in force: give the user's limit back, or it stays until a
         // reboot (a 100 % setting is left alone at the next start).
         if (InControl && (_cuts.Active || _powerLimitApplied is int held && held != _settings.PowerLimitPercent)
