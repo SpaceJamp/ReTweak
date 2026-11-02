@@ -28,8 +28,8 @@ has (the RTX 50 hotspot included), and runs **Auto**, its own fan controller.
   stopped or runs much slower than its sibling.
   See [alert defaults](#alert-defaults).
 - **Fan control:** [Auto](#auto), the card's own curve with a safety net, a fixed speed, or a 5-point curve.
-- **Power limit** in Settings, and an emergency power cut when the fans can't hold a failsafe, or (optional) on a
-  critical connector alert.
+- **Power limit** in Settings, optionally one per activity in Auto (say 70 % on the desktop, yours in games), and an
+  emergency power cut when the fans can't hold a failsafe, or (optional) on a critical connector alert.
 - **Undervolting and underclocking**, no overclocking: a core clock cap with a core offset (off until you turn it on), and
   core and memory offsets down. ReTweak never sets a voltage.
 - **Diagnostic log** and a one-click diagnostics bundle.
@@ -162,6 +162,10 @@ Auto works out what you're doing (idle, desktop, video, gaming, rendering/AI/enc
 memory load, how power swings, and the program in front. It holds a target per activity (60-70 °C hotspot by default,
 each with its own tuning: Quiet, Balanced or Tight) under an **80 °C hotspot ceiling**.
 
+- **A power limit per activity** (optional; Settings → Auto, or `--set Fans.Activities.Desktop.PowerLimitPercent 70`):
+  while you're doing that, the card runs at that limit, so it draws less (and runs cooler) when it doesn't need the
+  power. Empty means your own limit. Only Auto knows the activity, so only Auto applies them; power cuts still come
+  first, and exiting ReTweak gives your own limit back. The dashboard's power tile names the activity whose limit is on.
 - **Every sensor votes** against its own limit: the hotspot and its 4 sensors, core, memory or each memory chip, ASUS
   VRMs. The one closest to its limit sets the speed.
 - **Games:** a game in front always counts as Gaming, even in a lobby, if it's on your games list (Roblox by default),

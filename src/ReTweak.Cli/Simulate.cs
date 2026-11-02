@@ -928,6 +928,26 @@ static class Simulate
         Check("Linux service: follows clean changes, keeps the running settings for a broken or slow file, stops without an owner",
               followOk, followDetail);
 
+        // Power limit per activity: the activity's own in Auto with activity detection on; yours otherwise, or when the
+        // activity sets none.
+        var plMine = new AppSettings { PowerLimitPercent = 95 };
+        var plDesktop = new ActivityProfile(45, SmartPriority.Quiet, 3, PowerLimitPercent: 70);
+        var plGaming = new ActivityProfile(65, SmartPriority.Balanced, 3);
+        int inAuto = GpuControl.EffectivePowerLimit(plMine, plDesktop), noneSet = GpuControl.EffectivePowerLimit(plMine, plGaming);
+        int fixedMode = GpuControl.EffectivePowerLimit(plMine with { Fans = plMine.Fans with { Mode = FanMode.Fixed } }, plDesktop);
+        int noAdapt = GpuControl.EffectivePowerLimit(plMine with { Fans = plMine.Fans with { AdaptToActivity = false } }, plDesktop);
+        string? tooLow = (plMine.Fans with { Activities = new Dictionary<ActivityKind, ActivityProfile>(plMine.Fans.Activities) { [ActivityKind.Desktop] = plDesktop with { PowerLimitPercent = 20 } } }).Validate();
+        string plFile = Path.Combine(Path.GetTempPath(), $"retweak-pl-{Guid.NewGuid():N}.json");
+        File.WriteAllText(plFile, """{ "Fans": { "Mode": 2, "Activities": { "Desktop": { "TargetHotspotC": 45, "Priority": 0, "LeadSeconds": 3, "PowerLimitPercent": 40 } } } }""");
+        AppSettings plLoaded;
+        try { plLoaded = AppSettings.Load(plFile); } finally { File.Delete(plFile); }
+        bool onlyDropped = plLoaded.Fans.Mode == FanMode.Curve && plLoaded.Fans.Activities[ActivityKind.Desktop] is { TargetHotspotC: 45, PowerLimitPercent: null };
+        Check("Power limit per activity: the activity's own in Auto, yours otherwise; out of range refused, or dropped alone from a file",
+              onlyDropped &&
+              inAuto == 70 && noneSet == 95 && fixedMode == 95 && noAdapt == 95 && tooLow is not null,
+              $"Desktop in Auto {inAuto} %, Gaming (none set) {noneSet} %, Fixed mode {fixedMode} %, adapt off {noAdapt} %; 20 %: {tooLow ?? "accepted"}; " +
+              $"40 % in a file: {(onlyDropped ? "dropped alone" : "reset more")}");
+
         // Clock offsets, no overclocking: 0 or below, except the core offset under the undervolt's cap. Out of range refused
         // (the same check resets a hand-edited settings.json on load).
         var undervolt = new AppSettings().With("UndervoltEnabled", "true");

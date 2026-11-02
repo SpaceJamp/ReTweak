@@ -15,7 +15,8 @@ public enum ActivityKind
 /// <summary>How Auto behaves for one activity. Editable in Settings.</summary>
 /// <param name="TargetHotspotC">Hotspot to hold; the core target is 8 °C lower when there's no hotspot.</param>
 /// <param name="LeadSeconds">How far ahead to project a rising power trend, so fans move before the heat arrives.</param>
-public sealed record ActivityProfile(double TargetHotspotC, SmartPriority Priority, double LeadSeconds);
+/// <param name="PowerLimitPercent">The power limit while doing this (% of the default), or null for your own limit.</param>
+public sealed record ActivityProfile(double TargetHotspotC, SmartPriority Priority, double LeadSeconds, int? PowerLimitPercent = null);
 
 /// <summary>One second of the readings activity detection uses; any may be missing.</summary>
 public readonly record struct ActivitySample(double? GpuLoad, double? MemoryLoad, double? DecoderLoad, double? EncoderLoad,

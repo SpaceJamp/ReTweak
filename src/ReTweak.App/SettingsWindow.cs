@@ -252,6 +252,7 @@ internal sealed class SettingsWindow : Window
         var styles = new[] { "Quiet", "Balanced", "Tight" };
         var actTargets = new Dictionary<ActivityKind, NumericUpDown>();
         var actStyles = new Dictionary<ActivityKind, ComboBox>();
+        var actPower = new Dictionary<ActivityKind, NumericUpDown>();
         void FillActivities(IReadOnlyDictionary<ActivityKind, ActivityProfile> profiles)
         {
             foreach (var k in kinds)
@@ -259,15 +260,20 @@ internal sealed class SettingsWindow : Window
                 var prof = profiles.TryGetValue(k, out var v) ? v : FanOptions.DefaultActivities[k];
                 actTargets[k].Value = (decimal)prof.TargetHotspotC;
                 actStyles[k].SelectedIndex = (int)prof.Priority;
+                actPower[k].Value = prof.PowerLimitPercent;
             }
         }
         foreach (var k in kinds)
         {
             actTargets[k] = Num($"{k}: hotspot target (°C)", 0, 1);
             actStyles[k] = H(new ComboBox { ItemsSource = styles, MinWidth = 150 }, $"{k}: style");
+            // Empty: your own power limit. Only Auto knows the activity, so only Auto applies these.
+            // No Minimum: a cleared box could be clipped to it, and empty (yours) unreachable. The range is checked on save.
+            actPower[k] = H(new NumericUpDown { Increment = 5, MinWidth = 150 }, $"{k}: power limit (%, empty or 0 = yours)");
         }
         FillActivities(f.Activities);
         var activityGrid = Pairs(kinds.Select(k => ((Control)actTargets[k], (Control?)actStyles[k])).ToArray());
+        var activityPower = Pairs(kinds.Chunk(2).Select(c => ((Control)actPower[c[0]], c.Length > 1 ? (Control?)actPower[c[1]] : null)).ToArray());
         var fanSource = H(new ComboBox
         {
             MinWidth = 220, SelectedIndex = (int)f.Source,
@@ -396,6 +402,7 @@ internal sealed class SettingsWindow : Window
         if (windows) items.AddRange([games, gameFolders, addGameFolder]);
         items.AddRange([
             activityGrid,
+            activityPower,
             Caption("When Auto can't tell what you're doing (no load readings), it uses these:"),
             Pairs((smartHot, smartCore), (smartPriority, smartInput)), smartIdle, smartIdleBelow, learnedModel,
             curveFold,
@@ -467,7 +474,8 @@ internal sealed class SettingsWindow : Window
                 Activities = kinds.ToDictionary(k => k, k =>
                 {
                     var old = current.Fans.Activities.TryGetValue(k, out var v) ? v : FanOptions.DefaultActivities[k];
-                    return old with { TargetHotspotC = V(actTargets[k]), Priority = (SmartPriority)Math.Max(0, actStyles[k].SelectedIndex) };
+                    return old with { TargetHotspotC = V(actTargets[k]), Priority = (SmartPriority)Math.Max(0, actStyles[k].SelectedIndex),
+                                      PowerLimitPercent = actPower[k].Value is decimal pw && pw != 0 ? (int)Math.Round(pw) : null };
                 }),
                 Source = (FanSource)Math.Max(0, fanSource.SelectedIndex),
                 FixedPercent = (int)Math.Round(V(fanFixed)),

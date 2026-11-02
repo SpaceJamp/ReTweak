@@ -222,6 +222,8 @@ public sealed record FanOptions
             if (prof.TargetHotspotC is < 30 or > 105) return $"Auto {kind} target must be 30-105 °C.";
             if (prof.TargetHotspotC >= FailsafeHotspotC) return $"Auto {kind} target must be below the hotspot failsafe.";
             if (prof.LeadSeconds is < 0 or > 15) return $"Auto {kind} look-ahead must be 0-15 s.";
+            if (prof.PowerLimitPercent is int p && p is < AppSettings.PowerLimitMinPercent or > AppSettings.PowerLimitMaxPercent)
+                return $"{kind} power limit must be {AppSettings.PowerLimitMinPercent}-{AppSettings.PowerLimitMaxPercent} % (or empty for yours).";
         }
         // A memory target at or above a lowered memory failsafe just drops that vote (see SmartTick): not an error.
         if (MemoryChipTargetC >= MemoryChipLimitC || VrmTargetC >= VrmLimitC) return "Memory-chip and VRM targets must be below their limits.";

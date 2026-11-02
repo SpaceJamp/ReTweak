@@ -148,6 +148,13 @@ public sealed record AppSettings
     {
         var problems = new List<string>();
         var fans = s.Fans;
+        // An activity power limit out of range drops just that limit (yours applies), not the whole fan section.
+        if (fans?.Activities is { } acts && acts.Any(a => a.Value.PowerLimitPercent is < PowerLimitMinPercent or > PowerLimitMaxPercent))
+        {
+            problems.Add("an activity power limit outside " + $"{PowerLimitMinPercent}-{PowerLimitMaxPercent} % was dropped");
+            fans = fans with { Activities = acts.ToDictionary(a => a.Key, a => a.Value.PowerLimitPercent is < PowerLimitMinPercent or > PowerLimitMaxPercent
+                                                                     ? a.Value with { PowerLimitPercent = null } : a.Value) };
+        }
         string? fanProblem;
         try { fanProblem = fans is null || fans.Curve is null || fans.Activities is null ? "missing" : fans.Validate(); }
         catch (Exception ex) { fanProblem = ex.Message; }
