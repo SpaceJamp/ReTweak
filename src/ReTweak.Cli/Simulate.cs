@@ -849,6 +849,57 @@ static class Simulate
               future.PowerLimitPercent == 95 && written.Contains("\"FutureSetting\"") && written.Contains("\"Level\": 3"),
               written.Contains("FutureSetting") ? "kept" : "dropped");
 
+        // The Linux service following the window's settings (SettingsFollower): applies a clean change, keeps the running
+        // settings for a broken or slow file (a FIFO hung the loop; a broken file applied defaults), stops when the owner goes.
+        string followDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), $"retweak-follow-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(followDir);
+        string followDetail;
+        bool followOk;
+        try
+        {
+            string ownerPath = Path.Combine(followDir, "service-owner"), windowFile = Path.Combine(followDir, "settings.json");
+            var at = DateTime.UtcNow;
+            void Write(string json) { File.WriteAllText(windowFile, json); File.SetLastWriteTimeUtc(windowFile, at = at.AddSeconds(10)); }
+            Write("""{ "PowerLimitPercent": 90 }""");
+            File.WriteAllText(ownerPath, windowFile);
+            var follower = new SettingsFollower(ownerPath, timeout: TimeSpan.FromSeconds(2));
+            int? startPower = follower.Initial()?.PowerLimitPercent;
+            var same = follower.Check().What;
+            Write("""{ "PowerLimitPercent": 80 }""");
+            var applied = follower.Check();
+            Write("{ broken");
+            var broken = follower.Check().What;
+            Write("""{ "PowerLimitPercent": 70 }""");
+            var fixedAgain = follower.Check();
+            bool slowNow = true;
+            var slow = new SettingsFollower(ownerPath, load: p => { if (slowNow) Thread.Sleep(3000); return AppSettings.Load(p); },
+                                            timeout: TimeSpan.FromMilliseconds(200));
+            Write("""{ "PowerLimitPercent": 60 }""");
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var hung = slow.Check().What;
+            long hungMs = clock.ElapsedMilliseconds;
+            slowNow = false;
+            var retried = slow.Check(); // the file didn't change: a slow read is still tried again
+            File.WriteAllText(Path.Combine(followDir, "owner-missing"), Path.Combine(followDir, "gone.json"));
+            var missingAtStart = new SettingsFollower(Path.Combine(followDir, "owner-missing")).Initial();
+            File.Delete(ownerPath);
+            var stopped = follower.Check();
+            followOk = startPower == 90 && same == SettingsFollower.Outcome.Unchanged
+                       && applied is { What: SettingsFollower.Outcome.Applied, Settings.PowerLimitPercent: 80 }
+                       && broken == SettingsFollower.Outcome.Kept
+                       && fixedAgain is { What: SettingsFollower.Outcome.Applied, Settings.PowerLimitPercent: 70 }
+                       && hung == SettingsFollower.Outcome.Kept && hungMs < 1500
+                       && retried is { What: SettingsFollower.Outcome.Applied, Settings.PowerLimitPercent: 60 }
+                       && missingAtStart is null
+                       && stopped.What == SettingsFollower.Outcome.Stopped && follower.FollowedPath is null;
+            followDetail = $"start {startPower} %, then {same}, {applied.What} {applied.Settings?.PowerLimitPercent} %, broken {broken}, " +
+                           $"{fixedAgain.What} {fixedAgain.Settings?.PowerLimitPercent} %, slow read {hung} in {hungMs} ms then {retried.What} {retried.Settings?.PowerLimitPercent} %, " +
+                           $"missing file at start {(missingAtStart is null ? "none (root's own used)" : "DEFAULTS")}, owner removed {stopped.What}";
+        }
+        finally { Directory.Delete(followDir, recursive: true); }
+        Check("Linux service: follows clean changes, keeps the running settings for a broken or slow file, stops without an owner",
+              followOk, followDetail);
+
         // Clock offsets, no overclocking: 0 or below, except the core offset under the undervolt's cap. Out of range refused
         // (the same check resets a hand-edited settings.json on load).
         var undervolt = new AppSettings().With("UndervoltEnabled", "true");

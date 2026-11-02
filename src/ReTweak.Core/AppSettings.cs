@@ -106,7 +106,10 @@ public sealed record AppSettings
         : null;
 
     /// <summary>What <see cref="Load"/> had to replace with defaults, for the diagnostic log (it runs before logging starts).</summary>
-    public static IReadOnlyList<string> LoadProblems { get; private set; } = [];
+    /// Per thread: the Linux service reads on a background thread, and a slow read still running wrote over the problems
+    /// of the next one, so a broken file read as clean (review, 2026-11-01).
+    public static IReadOnlyList<string> LoadProblems { get => _loadProblems ?? []; private set => _loadProblems = value; }
+    [ThreadStatic] private static IReadOnlyList<string>? _loadProblems;
 
     /// <param name="path">Another settings file (the Linux service following the window's); this user's by default.</param>
     public static AppSettings Load(string? path = null)
