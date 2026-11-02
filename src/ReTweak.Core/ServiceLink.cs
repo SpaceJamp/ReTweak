@@ -26,10 +26,11 @@ public static class ServiceLink
     public static string OwnerFile => Path.Combine(AppSettings.Folder, "service-owner");
 
     /// <summary>
-    /// The service's alerts the window can't raise itself: not the temperatures (temp:*), which it reads as you and
-    /// checks with the same settings, or each would show twice.
+    /// The service's alerts the window can't raise itself: not the temperatures (temp:*) or the fans (fan:*), which it
+    /// reads as you and checks with the same settings, or each would show twice.
     /// </summary>
-    public static IEnumerable<Alert> OnlyFromService(IEnumerable<Alert> alerts) => alerts.Where(a => !a.Key.StartsWith("temp:", StringComparison.Ordinal));
+    public static IEnumerable<Alert> OnlyFromService(IEnumerable<Alert> alerts) =>
+        alerts.Where(a => !a.Key.StartsWith("temp:", StringComparison.Ordinal) && !a.Key.StartsWith("fan:", StringComparison.Ordinal));
 
     public static void WriteStatus(ServiceStatus status, string path = StatusPath)
     {
