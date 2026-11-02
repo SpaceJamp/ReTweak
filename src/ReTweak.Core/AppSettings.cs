@@ -256,6 +256,46 @@ public sealed record AppSettings
         TrustedPaths.WriteFileSafely(FilePath, JsonSerializer.Serialize(this, Json));
     }
 
+    /// <summary>
+    /// The one way the app saves: reloads this user's settings from disk, applies <paramref name="change"/> and saves, so
+    /// a change made elsewhere meanwhile (the tray, the CLI, the Settings window, another build) isn't undone by a stale
+    /// copy, which happened three ways on 2026-11-01. Returns the new settings even when saving fails (they're in force for
+    /// this session); <paramref name="error"/> says why it wasn't saved.
+    /// </summary>
+    public static AppSettings Update(Func<AppSettings, AppSettings> change, out string? error)
+    {
+        var updated = change(Load());
+        error = null;
+        try { updated.Save(); }
+        catch (Exception ex) { error = ex.Message; Diag.Warn(DiagCategory.Settings, "couldn't save settings", new { ex.Message }); }
+        return updated;
+    }
+
+    public static AppSettings Update(Func<AppSettings, AppSettings> change) => Update(change, out _);
+
+    /// <summary>
+    /// The fields <paramref name="edited"/> changed from <paramref name="original"/>, put onto <paramref name="latest"/>:
+    /// a window open for a while saves only what was changed in it. Nested sections (Fans, Alerts, per-activity
+    /// targets) merge field by field; lists (the fan curve) are replaced whole.
+    /// </summary>
+    public static AppSettings Merge(AppSettings latest, AppSettings original, AppSettings edited)
+    {
+        var into = JsonSerializer.SerializeToNode(latest, Json)!.AsObject();
+        MergeInto(into, JsonSerializer.SerializeToNode(original, Json)!.AsObject(), JsonSerializer.SerializeToNode(edited, Json)!.AsObject());
+        return Checked(into.Deserialize<AppSettings>(Json) ?? new());
+    }
+
+    private static void MergeInto(JsonObject latest, JsonObject original, JsonObject edited)
+    {
+        foreach (var (name, value) in edited)
+        {
+            var was = original[name];
+            if (JsonNode.DeepEquals(was, value)) continue;
+            if (value is JsonObject e && was is JsonObject o && latest[name] is JsonObject l) MergeInto(l, o, e);
+            else latest[name] = value?.DeepClone();
+        }
+    }
+
     /// <summary>Validation for user-entered thresholds; null when valid.</summary>
     public static string? Validate(AlertOptions o)
     {

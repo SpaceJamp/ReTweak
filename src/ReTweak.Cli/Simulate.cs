@@ -1028,6 +1028,16 @@ static class Simulate
             Check("A failsafe right after a failed write still goes to full speed", flakyHot.Speed == 100, $"{flakyHot.Speed?.ToString() ?? "driver"}% at 95 °C: {hot.Text}");
         }
 
+        // A window saves only what was changed in it, onto the settings as they are now: the tray turned the connector cut on
+        // and the fan mode to Fixed while Settings was open, and saving Settings' copy undid both (2026-11-01).
+        var opened = new AppSettings { PowerLimitPercent = 100, ConnectorPowerCut = false, Fans = new FanOptions { Mode = FanMode.Smart, FixedPercent = 60 } };
+        var meanwhile = opened with { ConnectorPowerCut = true, Fans = opened.Fans with { Mode = FanMode.Fixed } };
+        var inWindow = opened with { PowerLimitPercent = 90, Fans = opened.Fans with { FixedPercent = 70 } };
+        var merged = AppSettings.Merge(meanwhile, opened, inWindow);
+        Check("Settings: a window's save keeps changes made elsewhere while it was open",
+              merged is { PowerLimitPercent: 90, ConnectorPowerCut: true } && merged.Fans is { Mode: FanMode.Fixed, FixedPercent: 70 },
+              $"power {merged.PowerLimitPercent} %, cut {merged.ConnectorPowerCut}, fans {merged.Fans.Mode} {merged.Fans.FixedPercent} %");
+
         // A settings.json that won't parse is kept as settings.json.bad: the first save of the defaults used to erase it.
         string badFile = Path.Combine(Path.GetTempPath(), $"retweak-bad-{Guid.NewGuid():N}.json");
         File.WriteAllText(badFile, "{ \"PowerLimitPercent\": 90, oops }");

@@ -96,9 +96,7 @@ public sealed partial class MainWindow : Window
     private async Task OfferService()
     {
         if (ViewModel.Settings.ServicePromptShown || !await Task.Run(LinuxService.InstalledButOff)) return;
-        var asked = ViewModel.Settings with { ServicePromptShown = true };
-        try { asked.Save(); } catch (Exception) { /* still applied for this session */ }
-        ViewModel.Apply(asked);
+        ViewModel.Apply(AppSettings.Update(s => s with { ServicePromptShown = true }));
         const string later = "You can turn it on later with: sudo systemctl enable --now retweak";
         if (!await SettingsWindow.Ask(this, "Turn on the ReTweak service?",
                 "This window runs as you, so it only monitors. The ReTweak service runs as root from boot and applies your fan " +
@@ -221,8 +219,7 @@ public sealed partial class MainWindow : Window
 
     private async void Settings_Click(object? sender, RoutedEventArgs e)
     {
-        var saved = await new SettingsWindow(ViewModel.Settings, ViewModel.LogPath, ViewModel.SaveDiagnostics, ViewModel.PowerLimitInfo, ViewModel.ClockOffsetInfo,
-                                             () => ViewModel.Settings)
+        var saved = await new SettingsWindow(ViewModel.Settings, ViewModel.LogPath, ViewModel.SaveDiagnostics, ViewModel.PowerLimitInfo, ViewModel.ClockOffsetInfo)
             .ShowDialog<AppSettings?>(this);
         if (saved is not null) ViewModel.Apply(saved);
     }
