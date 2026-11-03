@@ -125,7 +125,9 @@ public sealed partial class MainViewModel : Observable, IDisposable
     /// <summary>"offset +150 MHz" under the clock while the card has one set, else empty (hidden).</summary>
     public string CoreOffset { get => _coreOffset; private set => Set(ref _coreOffset, value); }
     /// <summary>"boost 2760 · base 2295 MHz": the card's rated clocks, as GPU Tweak III shows them; empty where unknown (Linux).</summary>
-    public string RatedClocks => _monitor.RatedCoreClocks(_gpu) is var (b, boost) ? $"boost {boost} · base {b} MHz" : "";
+    private string _ratedClocks = "";
+    /// <summary>"rated boost 2,760 · base 2,295 MHz", and whether GPU Boost runs above it now (it does with headroom).</summary>
+    public string RatedClocks { get => _ratedClocks; private set => Set(ref _ratedClocks, value); }
     public string MemoryOffset { get => _memoryOffset; private set => Set(ref _memoryOffset, value); }
     private string _clockLimit = "";
     /// <summary>"held back by power limit": why the core clock is below its maximum now, or empty.</summary>
@@ -369,12 +371,15 @@ public sealed partial class MainViewModel : Observable, IDisposable
                 BoardTemps[i].Value = board[i].Celsius is double bc ? $"{bc:F1} °C" : "-";
         }
         CoreClock = s.CoreClockMhz is uint c ? $"{c} MHz" : "-";
+        // Above the rated boost is the card's own GPU Boost, not an overclock: said so, it read as one (2026-11-03).
+        RatedClocks = _monitor.RatedCoreClocks(_gpu) is var (rb, boost)
+            ? $"rated boost {boost} · base {rb} MHz" + (s.CoreClockMhz > boost ? " · above it: GPU Boost headroom, no offset" : "") : "";
         // The effective rate, as GPU Tweak III shows it: twice NVML's figure (15001 -> 30002 MHz, GDDR7's 30 Gbps on an RTX 5080).
         MemoryClock = s.MemoryClockMhz is uint m ? $"{m * 2} MHz" : "-";
         // From the card, not the settings: also shows offsets another tool (or an earlier run) left set.
         // NVML can't read the cap back: the one this window set (as administrator), or the Linux service's, never just the
         // setting (unelevated or not in control, nothing is set, and the tile said it was).
-        CoreOffset = string.Join(" · ", new[] { OffsetText(false), (_control.CoreClockCap ?? _serviceCap) is int cap ? $"capped at {cap} MHz" : "" }
+        CoreOffset = string.Join(" · ", new[] { OffsetText(false), (_control.CoreClockCap ?? _serviceCap) is int cap ? $"capped at {cap} MHz" + (_control.CapSourceNow is { } capWhy ? $" ({capWhy})" : "") : "" }
                                          .Where(t => t.Length > 0));
         MemoryOffset = OffsetText(true);
         ClockLimit = s.ClockLimitReasons is ulong r && ClockLimits.Describe(r) is { Length: > 0 } why ? $"held back by {why}" : "";

@@ -244,6 +244,16 @@ public sealed class GpuControl : IDisposable
         return cap;
     }
 
+    /// <summary>
+    /// Which cap holds the clock, for the dashboard: "undervolt" when the undervolt's (or an activity's) is the lower one,
+    /// "rated boost" when the rated-boost cap is; null with no cap set.
+    /// </summary>
+    public static string? CapSource(AppSettings s, ActivityProfile? profile, int? ratedBoost) =>
+        WantedCap(s, profile, ratedBoost) is not int cap ? null
+        : s.UndervoltEnabled && EffectiveCap(s, profile) == cap ? "undervolt" : "rated boost";
+
+    public string? CapSourceNow => CoreClockCap is null ? null : CapSource(_settings, Fan?.SmartProfile, RatedBoost);
+
     /// <summary>The card's rated boost clock (MHz), or null where the driver won't say (Linux).</summary>
     public int? RatedBoost => _monitor.RatedCoreClocks(_gpu)?.Boost;
 
