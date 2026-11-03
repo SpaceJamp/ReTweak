@@ -1633,15 +1633,34 @@ static class Simulate
               $"{busyBefore}% before, peak {busyPeak}%, then down {busyFall}% towards the higher target; " +
               $"lobby {busy.HotspotC[99] - 1.33:F1} °C average against a 40 °C target");
 
-        // A loading screen in the middle of a game must not drop to Desktop; a real exit does, after 15 s.
+        // A loading screen, a menu or an alt-tab in the middle of a game must not drop to Desktop or Video (37 of 63 drops
+        // lasted under 15 s, log 2026-11-03); a real exit does, after a quiet minute and the usual 15 s.
         var cls = new ActivityClassifier();
         foreach (var s in Repeat(20, i => S(75 + i % 9, 0.62 + (i % 4) * 0.06, fs: true, app: "game"))) cls.Update(s);
         foreach (var s in Repeat(10, _ => S(8, 0.1, fs: true, app: "game"))) cls.Update(s);
         var afterLoading = cls.Current;
-        foreach (var s in Repeat(25, _ => S(6, 0.08, app: "explorer"))) cls.Update(s);
-        Check("Activity: a 10 s loading screen keeps Gaming; leaving the game drops it after a while",
-              afterLoading == ActivityKind.Gaming && cls.Current is ActivityKind.Desktop or ActivityKind.Idle,
-              $"after loading screen: {afterLoading}; after 25 s on the desktop: {cls.Current}");
+        foreach (var s in Repeat(20, i => S(60 + i % 7, 0.55, app: "game"))) cls.Update(s);
+        foreach (var s in Repeat(40, _ => S(15, 0.12, app: "chrome"))) cls.Update(s);                // alt-tab, 40 s
+        var afterAltTab = cls.Current;
+        foreach (var s in Repeat(40, _ => S(6, 0.08, app: "explorer"))) cls.Update(s);
+        Check("Activity: a loading screen or a 40 s alt-tab keeps Gaming; leaving the game drops it after a quiet minute",
+              afterLoading == ActivityKind.Gaming && afterAltTab == ActivityKind.Gaming && cls.Current is ActivityKind.Desktop or ActivityKind.Idle,
+              $"after loading screen: {afterLoading}; after a 40 s alt-tab: {afterAltTab}; after 80 s on the desktop: {cls.Current}");
+
+        // The hold counts from when a game was last seen, not its last busy second (review, 2026-11-03): a calm 2-minute lobby
+        // then an alt-tab still holds; a video right after a game is Video at once; a render after a game is Compute in 3 s.
+        var calmLobby = new ActivityClassifier { Games = ["robloxplayerbeta"] };
+        foreach (var s in Repeat(120, _ => S(15, 0.15, app: "RobloxPlayerBeta"))) calmLobby.Update(s);
+        foreach (var s in Repeat(40, _ => S(10, 0.1, app: "chrome"))) calmLobby.Update(s);
+        var toVideo = new ActivityClassifier();
+        foreach (var s in Repeat(30, _ => S(80, 0.7, fs: true, app: "game"))) toVideo.Update(s);
+        foreach (var s in Repeat(20, _ => S(20, 0.35, dec: 5, app: "chrome"))) toVideo.Update(s);   // a video at 35 % power
+        var toRender = new ActivityClassifier();
+        foreach (var s in Repeat(30, _ => S(80, 0.7, fs: true, app: "game"))) toRender.Update(s);
+        foreach (var s in Repeat(5, _ => S(97, 0.9, app: "blender"))) toRender.Update(s);
+        Check("Activity hold: a calm lobby then a 40 s alt-tab holds; a video after a game is Video; a render after a game is Compute in 5 s",
+              calmLobby.Current == ActivityKind.Gaming && toVideo.Current == ActivityKind.Video && toRender.Current == ActivityKind.Compute,
+              $"lobby then alt-tab: {calmLobby.Current}; game then video: {toVideo.Current}; game then render: {toRender.Current}");
 
         // ---- strategy per activity ----
         var auto = new FanOptions { Mode = FanMode.Smart };
