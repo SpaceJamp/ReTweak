@@ -240,6 +240,9 @@ public sealed partial class FanController
             learned = into.Learn(_usedModel ? predicted : power, _integral * 0.02 * dt);
             if (_usedModel && learned != 0) Residual.KeepRising(Airflow.Estimate, lowered: learned < 0);
             _integral -= learned; // the estimate rose by exactly this, so the output doesn't move
+            // ...which needs this tick's feed-forward to have it too: it was read before the lesson, so the output stepped by
+            // the lesson for one tick (review, 2026-11-03).
+            feedForward += learned;
         }
         // Off target outside the dead band: the estimate is off at this power, and the integral may not be able to say so
         // (it stops while the fans are pinned, and below target while the look-ahead leads, which on a bursty game is nearly
