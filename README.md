@@ -160,12 +160,25 @@ Every mode that writes goes to full speed at a core, hotspot or memory **failsaf
 
 Auto works out what you're doing (idle, desktop, video, gaming, rendering/AI/encoding) from GPU, video-engine and
 memory load, how power swings, and the program in front. It holds a target per activity (60-70 °C hotspot by default,
-each with its own tuning: Quiet, Balanced or Tight) under an **80 °C hotspot ceiling**.
+each with its own tuning: Quiet, Balanced or Tight) under an **80 °C hotspot ceiling**. A game stays a game through
+loading screens, menus and alt-tabs: it drops to Desktop a minute after the game was last seen (a video still counts as
+Video at once).
 
 - **A power limit per activity** (optional; Settings → Auto, or `--set Fans.Activities.Desktop.PowerLimitPercent 70`):
   while you're doing that, the card runs at that limit, so it draws less (and runs cooler) when it doesn't need the
   power. Empty means your own limit. Only Auto knows the activity, so only Auto applies them; power cuts still come
   first, and exiting ReTweak gives your own limit back. The dashboard's power tile names the activity whose limit is on.
+- **Settings export/import** (Settings → Settings file, or `--export-settings <file>` / `--import-settings <file>`):
+  a backup, or your settings on another PC, Windows or Linux. An import is checked first and refused whole if any
+  part is out of range; this PC's accepted disclaimer, log folder, diagnostics level and game folders stay. A settings
+  file that can't be read isn't exported (defaults would wipe yours when restored).
+- **Efficiency** on the board power tile: core clock per 100 W under load over the last minute (seconds under 50 % load
+  left out), and the energy the card used this session. An undervolt raises the first: a higher clock at the same
+  power, or the same clock at less.
+- **An undervolt cap per activity** (optional; Settings → Auto, with the undervolt on): the same rule for the undervolt's
+  clock cap, say a lower cap on the desktop and for video and yours in games. Empty means your own cap. Like your own
+  cap, the one in force stays set after
+  ReTweak exits, until ReTweak sets another, you turn the undervolt off, or the PC restarts.
 - **Every sensor votes** against its own limit: the hotspot and its 4 sensors, core, memory or each memory chip, ASUS
   VRMs. The one closest to its limit sets the speed.
 - **Games:** a game in front always counts as Gaming, even in a lobby, if it's on your games list (Roblox by default),

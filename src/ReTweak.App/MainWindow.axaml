@@ -117,6 +117,9 @@
                         </StackPanel>
                         <ProgressBar Value="{Binding PowerPercent}" Maximum="100" Height="4" MinHeight="4" Margin="0,8,0,0"
                                      Background="{x:Static local:Palette.Track}" />
+                        <TextBlock Text="{Binding EfficiencyText}" Classes="caption" TextWrapping="Wrap" Margin="0,6,0,0"
+                                   ToolTip.Tip="Core clock per board power under load: an undervolt raises it (a higher clock at the same power, or the same clock at less)"
+                                   IsVisible="{Binding EfficiencyText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                     </StackPanel>
                 </Border>
                 <Border Grid.Row="1" Grid.Column="4" Classes="card">

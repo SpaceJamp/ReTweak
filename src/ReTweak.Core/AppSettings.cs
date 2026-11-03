@@ -148,12 +148,18 @@ public sealed record AppSettings
     {
         var problems = new List<string>();
         var fans = s.Fans;
-        // An activity power limit out of range drops just that limit (yours applies), not the whole fan section.
+        // An activity power limit or cap out of range drops just that value (yours applies), not the whole fan section.
         if (fans?.Activities is { } acts && acts.Any(a => a.Value.PowerLimitPercent is < PowerLimitMinPercent or > PowerLimitMaxPercent))
         {
             problems.Add("an activity power limit outside " + $"{PowerLimitMinPercent}-{PowerLimitMaxPercent} % was dropped");
             fans = fans with { Activities = acts.ToDictionary(a => a.Key, a => a.Value.PowerLimitPercent is < PowerLimitMinPercent or > PowerLimitMaxPercent
                                                                      ? a.Value with { PowerLimitPercent = null } : a.Value) };
+        }
+        if (fans?.Activities is { } acts2 && acts2.Any(a => a.Value.CoreClockCapMhz is < CoreClockCapMinMhz or > CoreClockCapMaxMhz))
+        {
+            problems.Add("an activity undervolt cap outside " + $"{CoreClockCapMinMhz}-{CoreClockCapMaxMhz} MHz was dropped");
+            fans = fans with { Activities = acts2.ToDictionary(a => a.Key, a => a.Value.CoreClockCapMhz is < CoreClockCapMinMhz or > CoreClockCapMaxMhz
+                                                                      ? a.Value with { CoreClockCapMhz = null } : a.Value) };
         }
         string? fanProblem;
         try { fanProblem = fans is null || fans.Curve is null || fans.Activities is null ? "missing" : fans.Validate(); }
@@ -298,6 +304,56 @@ public sealed record AppSettings
     }
 
     public static AppSettings Update(Func<AppSettings, AppSettings> change, AppSettings current) => Update(change, current, out _);
+
+    /// <summary>
+    /// Writes these settings to <paramref name="path"/> (a backup, or for another PC). The error, or null. Through a temp
+    /// file, never through a link someone left at that name (elevated), and a failed write keeps the old file.
+    /// </summary>
+    public string? Export(string path)
+    {
+        try { TrustedPaths.WriteFileSafely(path, JsonSerializer.Serialize(this, Json)); return null; }
+        catch (Exception ex) { return ex.Message; }
+    }
+
+    /// <summary>
+    /// Exports what's saved in <paramref name="from"/> (this user's file by default): refused when it can't be read, as
+    /// defaults exported as yours would wipe your settings when restored.
+    /// </summary>
+    public static string? ExportSaved(string path, string? from = null)
+    {
+        var saved = Load(from);
+        return LoadProblems.FirstOrDefault(p => p.StartsWith("settings.json unreadable", StringComparison.Ordinal)) is { } unreadable
+            ? unreadable : saved.Export(path);
+    }
+
+    /// <summary>
+    /// Settings from an exported file, or null with why: refused whole unless every section passes (Load would repair
+    /// one quietly). This PC's own are kept: the accepted disclaimer, the Linux service prompt, the log folder, the
+    /// diagnostics level and the game folders (paths of this PC; a Linux one fails a Windows check).
+    /// </summary>
+    public static AppSettings? Import(string path, AppSettings current, out string? error)
+    {
+        if (TrustedPaths.IsElevated && !TrustedPaths.IsPlainPath(path))
+        {
+            error = $"{path} is (or is inside) a junction or symlink"; // as Load refuses: it could point at a file you can't read
+            return null;
+        }
+        AppSettings read;
+        try
+        {
+            read = Checked(JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), Json)
+                           ?? throw new JsonException("the file is empty"));
+        }
+        catch (Exception ex) { error = $"can't read it: {ex.Message}"; return null; }
+        if (LoadProblems.Count > 0) { error = string.Join("; ", LoadProblems); return null; }
+        var imported = read with
+        {
+            DisclaimerVersion = current.DisclaimerVersion, ServicePromptShown = current.ServicePromptShown, LogFolder = current.LogFolder,
+            DiagnosticsLevel = current.DiagnosticsLevel, Fans = read.Fans with { GameFolders = current.Fans.GameFolders },
+        };
+        error = imported.Problem();
+        return error is null ? imported : null;
+    }
 
     /// <summary>
     /// The fields <paramref name="edited"/> changed from <paramref name="original"/>, put onto <paramref name="latest"/>:

@@ -253,6 +253,7 @@ internal sealed class SettingsWindow : Window
         var actTargets = new Dictionary<ActivityKind, NumericUpDown>();
         var actStyles = new Dictionary<ActivityKind, ComboBox>();
         var actPower = new Dictionary<ActivityKind, NumericUpDown>();
+        var actCap = new Dictionary<ActivityKind, NumericUpDown>();
         void FillActivities(IReadOnlyDictionary<ActivityKind, ActivityProfile> profiles)
         {
             foreach (var k in kinds)
@@ -261,6 +262,7 @@ internal sealed class SettingsWindow : Window
                 actTargets[k].Value = (decimal)prof.TargetHotspotC;
                 actStyles[k].SelectedIndex = (int)prof.Priority;
                 actPower[k].Value = prof.PowerLimitPercent;
+                actCap[k].Value = prof.CoreClockCapMhz;
             }
         }
         foreach (var k in kinds)
@@ -270,10 +272,13 @@ internal sealed class SettingsWindow : Window
             // Empty: your own power limit. Only Auto knows the activity, so only Auto applies these.
             // No Minimum: a cleared box could be clipped to it, and empty (yours) unreachable. The range is checked on save.
             actPower[k] = H(new NumericUpDown { Increment = 5, MinWidth = 150 }, $"{k}: power limit (%, empty or 0 = yours)");
+            // Like the power limit; only with the undervolt on, and yours during the undervolt scan.
+            actCap[k] = H(new NumericUpDown { Increment = 15, MinWidth = 150 }, $"{k}: undervolt cap (MHz, empty or 0 = yours)");
         }
         FillActivities(f.Activities);
         var activityGrid = Pairs(kinds.Select(k => ((Control)actTargets[k], (Control?)actStyles[k])).ToArray());
         var activityPower = Pairs(kinds.Chunk(2).Select(c => ((Control)actPower[c[0]], c.Length > 1 ? (Control?)actPower[c[1]] : null)).ToArray());
+        var activityCap = Pairs(kinds.Chunk(2).Select(c => ((Control)actCap[c[0]], c.Length > 1 ? (Control?)actCap[c[1]] : null)).ToArray());
         var fanSource = H(new ComboBox
         {
             MinWidth = 220, SelectedIndex = (int)f.Source,
@@ -368,12 +373,46 @@ internal sealed class SettingsWindow : Window
                              presetRow, curveGrid, Pairs((fanHyst, smoothing), (rampUp, rampDown)), zeroRpm, zeroBelow);
         var assistFold = Fold("Auto safety net (Driver mode)", f.Mode == FanMode.Driver,
                               assistNote, assist, Pairs((assistHot, assistMem), (assistGap, assistBoost), (assistHold, assistMargin)));
+        var exportSettings = new Button { Content = "Export…" };
+        var importSettings = new Button { Content = "Import…" };
+        var settingsFileButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { exportSettings, importSettings } };
+        var settingsFileTypes = new[] { new FilePickerFileType("ReTweak settings") { Patterns = ["*.json"] } };
+        exportSettings.Click += async (_, _) =>
+        {
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Export ReTweak settings", SuggestedFileName = "retweak-settings.json", DefaultExtension = "json", FileTypeChoices = settingsFileTypes,
+            });
+            if (file?.TryGetLocalPath() is not { } path) return;
+            // What's saved, not this window's unsaved edits.
+            if (AppSettings.ExportSaved(path) is { } why) await Message(this, "Export settings", $"Not exported: {why}");
+            else Diag.Info(DiagCategory.Settings, "settings exported", new { path });
+        };
+        importSettings.Click += async (_, _) =>
+        {
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Import ReTweak settings", FileTypeFilter = settingsFileTypes });
+            if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path) return;
+            if (AppSettings.Import(path, current, out string? why) is not { } imported)
+            {
+                await Message(this, "Import settings", $"Not imported: {why}");
+                return;
+            }
+            if (!await Ask(this, "Import settings?", $"Replace all your settings with the ones in {Path.GetFileName(path)}? " +
+                           "Your undervolt, clock offsets, power limit and fan settings change to the file's.", "Import", "Cancel")) return;
+            var saved = AppSettings.Update(_ => imported, current, out string? saveWhy);
+            if (saveWhy is not null) { await Message(this, "Import settings", $"Not imported: {saveWhy}"); return; }
+            Diag.Info(DiagCategory.Settings, "settings imported", new { path });
+            Close(saved);
+        };
         var panel = new StackPanel { Spacing = 8, Margin = new Thickness(20, 12, 24, 12) };
         // Start at logon, the tray and notifications on both; the security check (registry, ACLs) on Windows only.
         var items = new List<Control> { error.Box, Section("General"), autostart, autostartNote, tray, toasts };
         items.AddRange([
             Section("Logging"), log, logFolder, logNote,
             Section("Diagnostics"), diagLevel, diagNote, diagButtons,
+            Section("Settings file"), settingsFileButtons,
+            Caption("Export saves your saved settings to a file: a backup, or to bring them to another PC (Windows or Linux). " +
+                    "Import replaces them with a file's, checked first; this PC's disclaimer, log folder, diagnostics level and game folders stay."),
             Section("About"), Caption($"ReTweak {BuildInfo.Display}"),
         ]);
         if (windows)
@@ -402,7 +441,7 @@ internal sealed class SettingsWindow : Window
         if (windows) items.AddRange([games, gameFolders, addGameFolder]);
         items.AddRange([
             activityGrid,
-            activityPower,
+            activityPower, activityCap,
             Caption("When Auto can't tell what you're doing (no load readings), it uses these:"),
             Pairs((smartHot, smartCore), (smartPriority, smartInput)), smartIdle, smartIdleBelow, learnedModel,
             curveFold,
@@ -475,7 +514,8 @@ internal sealed class SettingsWindow : Window
                 {
                     var old = current.Fans.Activities.TryGetValue(k, out var v) ? v : FanOptions.DefaultActivities[k];
                     return old with { TargetHotspotC = V(actTargets[k]), Priority = (SmartPriority)Math.Max(0, actStyles[k].SelectedIndex),
-                                      PowerLimitPercent = actPower[k].Value is decimal pw && pw != 0 ? (int)Math.Round(pw) : null };
+                                      PowerLimitPercent = actPower[k].Value is decimal pw && pw != 0 ? (int)Math.Round(pw) : null,
+                                      CoreClockCapMhz = actCap[k].Value is decimal cap && cap != 0 ? (int)Math.Round(cap) : null };
                 }),
                 Source = (FanSource)Math.Max(0, fanSource.SelectedIndex),
                 FixedPercent = (int)Math.Round(V(fanFixed)),
