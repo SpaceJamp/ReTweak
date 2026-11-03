@@ -203,30 +203,35 @@ public static partial class TrustedPaths
     public static bool OpenedAsNamed(SafeFileHandle file, string path)
     {
         if (!OperatingSystem.IsWindows()) return true;
-        const int chars = 1024;
-        nint buf = Marshal.AllocHGlobal(chars * sizeof(char));
-        string final;
-        try
-        {
-            uint n = GetFinalPathNameByHandleW(file, buf, chars, 0);
-            if (n == 0 || n >= chars) return false;
-            final = Marshal.PtrToStringUni(buf, (int)n);
-        }
-        finally { Marshal.FreeHGlobal(buf); }
-        if (final.StartsWith(@"\\?\UNC\", StringComparison.Ordinal)) final = @"\\" + final[8..];
-        else if (final.StartsWith(@"\\?\", StringComparison.Ordinal)) final = final[4..];
-        return string.Equals(final, Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)
+        // By identity, not by name: the path opened without following a link (OPEN_REPARSE_POINT) must be this same file, and
+        // not a link itself. Comparing final path names refused a log under an 8.3 short folder name (review, 2026-11-03).
+        using var named = CreateFileW(@"\\?\" + Path.GetFullPath(path), FileReadAttributes, FileShareRead | FileShareWrite | FileShareDelete, 0,
+                                      OpenExisting, FileFlagBackupSemantics | FileFlagOpenReparsePoint, 0);
+        return !named.IsInvalid
+               && GetFileInformationByHandleEx(named, FileAttributeTagInfoClass, out AttributeTagInfo tag, (uint)Marshal.SizeOf<AttributeTagInfo>())
+               && ((FileAttributes)tag.FileAttributes & FileAttributes.ReparsePoint) == 0
+               && GetFileId(named, FileIdInfoClass, out FileIdInfo a, (uint)Marshal.SizeOf<FileIdInfo>())
+               && GetFileId(file, FileIdInfoClass, out FileIdInfo b, (uint)Marshal.SizeOf<FileIdInfo>())
+               && a.VolumeSerialNumber == b.VolumeSerialNumber && a.IdLow == b.IdLow && a.IdHigh == b.IdHigh
                && GetFileStandardInfo(file, FileStandardInfoClass, out StandardInfo info, (uint)Marshal.SizeOf<StandardInfo>())
                && info.NumberOfLinks == 1;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileIdInfo { public ulong VolumeSerialNumber, IdLow, IdHigh; }
+
+    private const int FileIdInfoClass = 18;
+    private const uint FileShareDelete = 4;
+
+    [LibraryImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetFileId(SafeFileHandle file, int infoClass, out FileIdInfo info, uint size);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct StandardInfo { public long AllocationSize, EndOfFile; public uint NumberOfLinks; public byte DeletePending, Directory; }
 
     private const int FileStandardInfoClass = 1;
 
-    [LibraryImport("kernel32.dll", SetLastError = true)]
-    private static partial uint GetFinalPathNameByHandleW(SafeFileHandle file, nint path, uint length, uint flags);
 
     [LibraryImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

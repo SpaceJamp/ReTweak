@@ -874,6 +874,12 @@ static class Simulate
         // dropped them, and the disclaimer's accepted version with them.
         string futureFile = Path.Combine(Path.GetTempPath(), $"retweak-settings-{Guid.NewGuid():N}.json");
         File.WriteAllText(futureFile, """{ "PowerLimitPercent": 90, "FutureSetting": { "Level": 3 }, "Fans": { "FutureFan": 7 }, "Alerts": { "FutureAlert": true } }""");
+        // A section reset for a bad value keeps them too (an empty curve resets Fans).
+        string resetFile = Path.Combine(Path.GetTempPath(), $"retweak-settings-{Guid.NewGuid():N}.json");
+        File.WriteAllText(resetFile, """{ "Fans": { "FutureFan": 7, "Curve": [] } }""");
+        bool keptThroughReset;
+        try { keptThroughReset = AppSettings.Load(resetFile).Describe().Contains("\"FutureFan\": 7"); }
+        finally { File.Delete(resetFile); }
         AppSettings future;
         try { future = AppSettings.Load(futureFile).With("PowerLimitPercent", "95"); }
         finally { File.Delete(futureFile); }
@@ -896,17 +902,32 @@ static class Simulate
                 using (var fs = new FileStream(hardLink, FileMode.Append, FileAccess.Write)) hardRefused = !TrustedPaths.OpenedAsNamed(fs.SafeFileHandle, hardLink);
                 File.Delete(hardLink);
                 using (var fs = new FileStream(plainFile, FileMode.Append, FileAccess.Write)) otherRefused = !TrustedPaths.OpenedAsNamed(fs.SafeFileHandle, Path.Combine(nameDir, "other.csv"));
-                Check("Log file link check: a plain file passes; a hard link or another path is refused (on the open handle)",
-                      plainOk && hardRefused && otherRefused, $"plain {plainOk}, hard link refused {hardRefused}, other path refused {otherRefused}");
+                // Through an 8.3 short folder name (a profile with a space has one): the same file, so it passes.
+                string longDir = Path.Combine(nameDir, "long folder name");
+                Directory.CreateDirectory(longDir);
+                string inLong = Path.Combine(longDir, "x.csv");
+                File.WriteAllText(inLong, "x");
+                string? shortDir = null;
+                using (var sn = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(TrustedPaths.SystemExe("cmd.exe"), $"/c for %I in (\"{longDir}\") do @echo %~sI")
+                    { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true })!)
+                { shortDir = sn.StandardOutput.ReadToEnd().Trim(); sn.WaitForExit(); }
+                bool shortTested = !string.IsNullOrEmpty(shortDir) && !string.Equals(shortDir, longDir, StringComparison.OrdinalIgnoreCase);
+                bool shortOk = true;
+                if (shortTested)
+                    using (var fs = new FileStream(Path.Combine(shortDir!, "x.csv"), FileMode.Append, FileAccess.Write))
+                        shortOk = TrustedPaths.OpenedAsNamed(fs.SafeFileHandle, Path.Combine(shortDir!, "x.csv"));
+                Check("Log file link check: a plain file passes (also by an 8.3 short name); a hard link or another path is refused (on the open handle)",
+                      plainOk && hardRefused && otherRefused && shortOk,
+                      $"plain {plainOk}, short name {(shortTested ? shortOk.ToString() : "not available on this volume")}, hard link refused {hardRefused}, other path refused {otherRefused}");
             }
             finally { Directory.Delete(nameDir, recursive: true); }
         }
 
         Check("Settings: one this build doesn't know is kept and written back",
               future.PowerLimitPercent == 95 && written.Contains("\"FutureSetting\"") && written.Contains("\"Level\": 3")
-              && written.Contains("\"FutureFan\": 7") && written.Contains("\"FutureAlert\": true"),
+              && written.Contains("\"FutureFan\": 7") && written.Contains("\"FutureAlert\": true") && keptThroughReset,
               $"top level {(written.Contains("FutureSetting") ? "kept" : "dropped")}, in Fans {(written.Contains("FutureFan") ? "kept" : "dropped")}, " +
-              $"in Alerts {(written.Contains("FutureAlert") ? "kept" : "dropped")}");
+              $"in Alerts {(written.Contains("FutureAlert") ? "kept" : "dropped")}, through a reset Fans section {(keptThroughReset ? "kept" : "dropped")}");
 
         // The Linux service following the window's settings (SettingsFollower): applies a clean change, keeps the running
         // settings for a broken or slow file (a FIFO hung the loop; a broken file applied defaults), stops when the owner goes.

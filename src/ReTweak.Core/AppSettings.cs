@@ -174,14 +174,14 @@ public sealed record AppSettings
         if (fanProblem is not null)
         {
             problems.Add($"fan settings reset to defaults: {fanProblem}");
-            fans = new FanOptions();
+            fans = new FanOptions { Unknown = fans?.Unknown }; // a newer build's fields survive a reset section too
         }
         var alerts = s.Alerts;
         string? alertProblem = alerts is null ? "missing" : Validate(alerts);
         if (alertProblem is not null)
         {
             problems.Add($"alert thresholds reset to defaults: {alertProblem}");
-            alerts = new AlertOptions();
+            alerts = new AlertOptions { Unknown = alerts?.Unknown };
         }
         string logFolder = string.IsNullOrWhiteSpace(s.LogFolder) ? new AppSettings().LogFolder : s.LogFolder;
         int powerLimit = s.PowerLimitPercent;

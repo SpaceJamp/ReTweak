@@ -25,7 +25,10 @@ public sealed class CsvLogger : IDisposable
         // Held while the file is opened: once open, the handle is the file, whatever happens to the path.
         using (TrustedPaths.HoldPlainFolder(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path))!))
         {
-            if (File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            // Not guarded by Exists: that's false for a link to a missing file, and the open below would create the target.
+            // A missing file reads as -1 here.
+            var attrs = new FileInfo(path).Attributes;
+            if ((int)attrs != -1 && (attrs & FileAttributes.ReparsePoint) != 0)
                 throw new IOException($"{path} is a link; not appending to it.");
             fresh = !File.Exists(path);
             // The check above and the open are two steps, and the folder hold doesn't hold the file: checked again on the
