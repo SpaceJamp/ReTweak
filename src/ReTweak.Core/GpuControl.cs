@@ -72,6 +72,7 @@ public sealed class GpuControl : IDisposable
         Fan = new FanController(monitor, gpu);
         Fan.Airflow.Load(AirflowStore.Load(_gpuName)); // what Auto learned about this card last time
         Fan.Thermal.Load(AirflowStore.LoadThermal(_gpuName));
+        Fan.Residual.Load(AirflowStore.LoadResidual(_gpuName));
     }
 
     /// <summary>Applies settings live: fan options and the power limit.</summary>
@@ -419,12 +420,13 @@ public sealed class GpuControl : IDisposable
         if (step.HailMary != PowerEmergency.Action.None || step.Connector != PowerEmergency.Action.None) EmergencyChanged?.Invoke();
     }
 
-    /// <summary>What Auto learned about this card (airflow table, thermal model), to airflow.json and thermal.json.</summary>
+    /// <summary>What Auto learned about this card (airflow table, thermal model, its correction), to airflow.json, thermal.json and airflow-residual.json.</summary>
     private void SaveLearned(DiagLevel level = DiagLevel.Info)
     {
         if (Fan is null) return;
         AirflowStore.Save(_gpuName, Fan.Airflow.Corrections, level);
         if (Fan.Thermal.Samples > 0) AirflowStore.SaveThermal(_gpuName, Fan.Thermal.State, level);
+        if (Fan.Residual.Corrections.Any(c => c != 0)) AirflowStore.SaveResidual(_gpuName, Fan.Residual.Corrections, level);
     }
 
     public void Dispose()

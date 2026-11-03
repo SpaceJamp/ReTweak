@@ -243,8 +243,33 @@ public sealed class ActivityClassifier
 public sealed class AirflowModel
 {
     public const int Buckets = 12;
-    private const double MaxCorrection = 30;
+    private readonly double MaxCorrection;
     private readonly double[] _correction = new double[Buckets];
+
+    /// <param name="maxCorrection">How far each bucket may move from the built-in estimate (fan %).</param>
+    public AirflowModel(double maxCorrection = 30) => MaxCorrection = maxCorrection;
+
+    /// <summary>Forgets everything learned.</summary>
+    public void Clear() => Array.Clear(_correction);
+
+    /// <summary>
+    /// Keeps <paramref name="baseAt"/> plus this correction rising with power at the bucket points, after a lesson moved
+    /// it: down (<paramref name="lowered"/>) brings the buckets below along, up raises the ones above. More power never
+    /// gets less fan, and the feed-forward reads one point instead of a maximum that jumps between buckets on bursts.
+    /// </summary>
+    public void KeepRising(Func<double, double> baseAt, bool lowered)
+    {
+        double Q(int i) => i * 1.2 / (Buckets - 1);
+        if (lowered)
+            for (int i = Buckets - 2; i >= 0; i--)
+                _correction[i] = Math.Clamp(Math.Min(_correction[i], baseAt(Q(i + 1)) + _correction[i + 1] - baseAt(Q(i))), -MaxCorrection, MaxCorrection);
+        else
+            for (int i = 1; i < Buckets; i++)
+                _correction[i] = Math.Clamp(Math.Max(_correction[i], baseAt(Q(i - 1)) + _correction[i - 1] - baseAt(Q(i))), -MaxCorrection, MaxCorrection);
+    }
+
+    /// <summary>The learned correction alone at this power (fan %), without the built-in estimate.</summary>
+    public double Correction(double powerFraction) => Interpolate(Math.Clamp(powerFraction, 0, 1.2));
 
     public IReadOnlyList<double> Corrections => _correction;
 
