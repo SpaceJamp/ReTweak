@@ -1007,6 +1007,12 @@ static class Simulate
         int? boostLower = GpuControl.WantedCap(stock with { UndervoltEnabled = true, CoreClockCapMhz = 2900 }, null, 2760);
         int? noRated = GpuControl.WantedCap(stock, null, null);
         int? turnedOff = GpuControl.WantedCap(stock with { CapAtRatedBoost = false }, null, 2760);
+        bool sources = GpuControl.CapSource(stock, null, 2760) == "rated boost"
+                       && GpuControl.CapSource(stock with { UndervoltEnabled = true, CoreClockCapMhz = 2700 }, null, 2760) == "undervolt"
+                       && GpuControl.CapSource(stock with { UndervoltEnabled = true, CoreClockCapMhz = 2900 }, null, 2760) == "rated boost"
+                       && GpuControl.CapSource(stock with { CapAtRatedBoost = false }, null, 2760) is null;
+        Check("Never above the rated boost: the dashboard names the cap that holds (rated boost or undervolt)", sources,
+              $"named right: {sources}");
         Check("Never above the rated boost: capped there by default, the lower cap with the undervolt, nothing without a rated boost or when off",
               stock.CapAtRatedBoost && boostOnly == 2760 && lowerOfTwo == 2700 && boostLower == 2760 && noRated is null && turnedOff is null,
               $"default {boostOnly}, undervolt 2700 -> {lowerOfTwo}, undervolt 2900 -> {boostLower}, no rated boost -> {noRated?.ToString() ?? "none"}, off -> {turnedOff?.ToString() ?? "none"} MHz");

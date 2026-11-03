@@ -244,6 +244,19 @@ public sealed class GpuControl : IDisposable
         return cap;
     }
 
+    /// <summary>
+    /// Which cap holds the clock, for the dashboard: "undervolt" when the undervolt's (or an activity's) is the lower one,
+    /// "rated boost" when the rated-boost cap is; null with no cap set.
+    /// </summary>
+    public static string? CapSource(AppSettings s, ActivityProfile? profile, int? ratedBoost) =>
+        WantedCap(s, profile, ratedBoost) is not int cap ? null
+        : s.UndervoltEnabled && EffectiveCap(s, profile) == cap ? "undervolt" : "rated boost";
+
+    /// <summary>The source of the cap the driver last accepted (recorded at that write, not from the settings now, which may
+    /// ask for one it refused).</summary>
+    public string? CapSourceNow => CoreClockCap is null ? null : _capSource;
+    private string? _capSource;
+
     /// <summary>The card's rated boost clock (MHz), or null where the driver won't say (Linux).</summary>
     public int? RatedBoost => _monitor.RatedCoreClocks(_gpu)?.Boost;
 
@@ -327,7 +340,7 @@ public sealed class GpuControl : IDisposable
         }
         int cap = Math.Clamp(mhz, min, max);
         string? error = _monitor.SetCoreClockCap(_gpu, min, cap);
-        if (error is null) { (_capApplied, _capSet) = (mhz, cap); RememberCap(true); }
+        if (error is null) { (_capApplied, _capSet, _capSource) = (mhz, cap, CapSource(_settings, Fan?.SmartProfile, RatedBoost)); RememberCap(true); }
         Diag.Write(error is null ? DiagLevel.Info : DiagLevel.Warn, DiagCategory.Settings,
                    error is null ? "clock cap set" : "clock cap not set",
                    new { mhz, cap, range = $"{min}-{max}", undervolt = _settings.UndervoltEnabled, boostCap = _settings.CapAtRatedBoost, error });
