@@ -86,10 +86,15 @@ public static partial class TrustedPaths
             var levels = new List<DirectoryInfo>();
             for (var d = new DirectoryInfo(Path.GetFullPath(folder)); d is not null && !string.Equals(d.FullName.TrimEnd('\\'), programData.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase); d = d.Parent)
                 levels.Insert(0, d);
+            // Each level held open (no rename, delete or replace) from before its check until the end: setting an ACL by path
+            // after a check let a folder be swapped for a junction in between, and the ACL land on its target (review,
+            // 2026-11-01). The hold refuses a link itself.
+            using var hold = new FolderHold();
             foreach (var dir in levels)
             {
                 if (dir.Exists && (dir.Attributes & FileAttributes.ReparsePoint) != 0) return false;
                 if (!dir.Exists) dir.Create();
+                HoldOne(hold, dir.FullName.TrimEnd('\\'));
                 var acl = new DirectorySecurity();
                 var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
                 var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
@@ -158,26 +163,7 @@ public static partial class TrustedPaths
                 chain.Insert(0, d.FullName.TrimEnd('\\'));
                 if (string.Equals(d.FullName.TrimEnd('\\'), profile, StringComparison.OrdinalIgnoreCase)) break;
             }
-            foreach (var dir in chain)
-            {
-                // List + read-attributes access, sharing read/write but not delete. The list access matters: Windows
-                // doesn't enforce sharing for an attributes-only open, so that alone wouldn't stop a rename (tested).
-                // OPEN_REPARSE_POINT opens a link itself instead of following it, so the attribute check below sees it.
-                var h = CreateFileW(@"\\?\" + dir, FileListDirectory | FileReadAttributes, FileShareRead | FileShareWrite, 0, OpenExisting,
-                                    FileFlagBackupSemantics | FileFlagOpenReparsePoint, 0);
-                if (h.IsInvalid)
-                {
-                    int err = Marshal.GetLastPInvokeError();
-                    h.Dispose();
-                    throw new IOException($"Couldn't hold {dir} (error {err}); not writing there as administrator.");
-                }
-                held.Handles.Add(h);
-                if (!GetFileInformationByHandleEx(h, FileAttributeTagInfoClass, out var tag, (uint)Marshal.SizeOf<AttributeTagInfo>()))
-                    throw new IOException($"Couldn't check {dir} (error {Marshal.GetLastPInvokeError()}).");
-                var attrs = (FileAttributes)tag.FileAttributes;
-                if ((attrs & FileAttributes.ReparsePoint) != 0 || (attrs & FileAttributes.Directory) == 0)
-                    throw new IOException($"{dir} is a junction, symlink or not a folder; not writing there as administrator.");
-            }
+            foreach (var dir in chain) HoldOne(held, dir);
             return held;
         }
         catch
@@ -186,6 +172,70 @@ public static partial class TrustedPaths
             throw;
         }
     }
+
+    /// <summary>Opens <paramref name="dir"/> without delete sharing into <paramref name="held"/>; throws if it's a link or not a folder.</summary>
+    private static void HoldOne(FolderHold held, string dir)
+    {
+        // List + read-attributes access, sharing read/write but not delete. The list access matters: Windows
+        // doesn't enforce sharing for an attributes-only open, so that alone wouldn't stop a rename (tested).
+        // OPEN_REPARSE_POINT opens a link itself instead of following it, so the attribute check below sees it.
+        var h = CreateFileW(@"\\?\" + dir, FileListDirectory | FileReadAttributes, FileShareRead | FileShareWrite, 0, OpenExisting,
+                            FileFlagBackupSemantics | FileFlagOpenReparsePoint, 0);
+        if (h.IsInvalid)
+        {
+            int err = Marshal.GetLastPInvokeError();
+            h.Dispose();
+            throw new IOException($"Couldn't hold {dir} (error {err}); not writing there as administrator.");
+        }
+        held.Handles.Add(h);
+        if (!GetFileInformationByHandleEx(h, FileAttributeTagInfoClass, out AttributeTagInfo tag, (uint)Marshal.SizeOf<AttributeTagInfo>()))
+            throw new IOException($"Couldn't check {dir} (error {Marshal.GetLastPInvokeError()}).");
+        var attrs = (FileAttributes)tag.FileAttributes;
+        if ((attrs & FileAttributes.ReparsePoint) != 0 || (attrs & FileAttributes.Directory) == 0)
+            throw new IOException($"{dir} is a junction, symlink or not a folder; not writing there as administrator.");
+    }
+
+    /// <summary>
+    /// The open file is the one at <paramref name="path"/> and has no other name: not a link followed to somewhere else, not a
+    /// hard link to a file elsewhere. Checked on the handle, after opening, so the path can't be swapped between check and use.
+    /// Windows only (true elsewhere).
+    /// </summary>
+    public static bool OpenedAsNamed(SafeFileHandle file, string path)
+    {
+        if (!OperatingSystem.IsWindows()) return true;
+        // By identity, not by name: the path opened without following a link (OPEN_REPARSE_POINT) must be this same file, and
+        // not a link itself. Comparing final path names refused a log under an 8.3 short folder name (review, 2026-11-03).
+        using var named = CreateFileW(@"\\?\" + Path.GetFullPath(path), FileReadAttributes, FileShareRead | FileShareWrite | FileShareDelete, 0,
+                                      OpenExisting, FileFlagBackupSemantics | FileFlagOpenReparsePoint, 0);
+        return !named.IsInvalid
+               && GetFileInformationByHandleEx(named, FileAttributeTagInfoClass, out AttributeTagInfo tag, (uint)Marshal.SizeOf<AttributeTagInfo>())
+               && ((FileAttributes)tag.FileAttributes & FileAttributes.ReparsePoint) == 0
+               && GetFileId(named, FileIdInfoClass, out FileIdInfo a, (uint)Marshal.SizeOf<FileIdInfo>())
+               && GetFileId(file, FileIdInfoClass, out FileIdInfo b, (uint)Marshal.SizeOf<FileIdInfo>())
+               && a.VolumeSerialNumber == b.VolumeSerialNumber && a.IdLow == b.IdLow && a.IdHigh == b.IdHigh
+               && GetFileStandardInfo(file, FileStandardInfoClass, out StandardInfo info, (uint)Marshal.SizeOf<StandardInfo>())
+               && info.NumberOfLinks == 1;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileIdInfo { public ulong VolumeSerialNumber, IdLow, IdHigh; }
+
+    private const int FileIdInfoClass = 18;
+    private const uint FileShareDelete = 4;
+
+    [LibraryImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetFileId(SafeFileHandle file, int infoClass, out FileIdInfo info, uint size);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct StandardInfo { public long AllocationSize, EndOfFile; public uint NumberOfLinks; public byte DeletePending, Directory; }
+
+    private const int FileStandardInfoClass = 1;
+
+
+    [LibraryImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetFileStandardInfo(SafeFileHandle file, int infoClass, out StandardInfo info, uint size);
 
     private sealed class FolderHold : IDisposable
     {

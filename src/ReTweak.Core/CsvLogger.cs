@@ -25,10 +25,21 @@ public sealed class CsvLogger : IDisposable
         // Held while the file is opened: once open, the handle is the file, whatever happens to the path.
         using (TrustedPaths.HoldPlainFolder(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path))!))
         {
-            if (File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            // Not guarded by Exists: that's false for a link to a missing file, and the open below would create the target.
+            // A missing file reads as -1 here.
+            var attrs = new FileInfo(path).Attributes;
+            if ((int)attrs != -1 && (attrs & FileAttributes.ReparsePoint) != 0)
                 throw new IOException($"{path} is a link; not appending to it.");
             fresh = !File.Exists(path);
-            _w = new StreamWriter(path, append: true) { AutoFlush = true };
+            // The check above and the open are two steps, and the folder hold doesn't hold the file: checked again on the
+            // handle before anything is written, so a file swapped for a link in between isn't appended through (review).
+            var fs = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read);
+            if (TrustedPaths.IsElevated && !TrustedPaths.OpenedAsNamed(fs.SafeFileHandle, path))
+            {
+                fs.Dispose();
+                throw new IOException($"{path} is a link; not appending to it.");
+            }
+            _w = new StreamWriter(fs) { AutoFlush = true };
         }
         if (fresh)
             _w.WriteLine("time," + string.Join(",", Enumerable.Range(1, 6).Select(i => $"v{i},a{i}")) + ",total_a,total_w");

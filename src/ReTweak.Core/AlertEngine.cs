@@ -10,6 +10,10 @@ public sealed record Alert(string Key, AlertSeverity Severity, string Title, str
 /// </summary>
 public sealed record AlertOptions
 {
+    /// <summary>Fields this build doesn't know, kept and written back unchanged (see <see cref="AppSettings.Unknown"/>).</summary>
+    [System.Text.Json.Serialization.JsonExtensionData]
+    public Dictionary<string, System.Text.Json.JsonElement>? Unknown { get; init; }
+
     public double PinWarnAmps { get; init; } = 7.6;        // 80% of 9.5 A
     public double PinCriticalAmps { get; init; } = 9.5;    // connector spec per pin
     public double WarnLowVolts { get; init; } = 11.64;     // -3%

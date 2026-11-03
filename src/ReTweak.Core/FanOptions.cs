@@ -58,6 +58,10 @@ public readonly record struct FanTemps(double? CoreC, double? HotspotC = null, d
 
 public sealed record FanOptions
 {
+    /// <summary>Fields this build doesn't know, kept and written back unchanged (see <see cref="AppSettings.Unknown"/>).</summary>
+    [System.Text.Json.Serialization.JsonExtensionData]
+    public Dictionary<string, System.Text.Json.JsonElement>? Unknown { get; init; }
+
     /// <summary>Smart (shown as "Auto") is ReTweak's own controller; Driver leaves the fans to the card's curve.</summary>
     public FanMode Mode { get; init; } = FanMode.Smart;
     public int FixedPercent { get; init; } = 60;
