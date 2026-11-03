@@ -31,7 +31,9 @@ has (the RTX 50 hotspot included), and runs **Auto**, its own fan controller.
 - **Power limit** in Settings, optionally one per activity in Auto (say 70 % on the desktop, yours in games), and an
   emergency power cut when the fans can't hold a failsafe, or (optional) on a critical connector alert.
 - **Undervolting and underclocking**, no overclocking: a core clock cap with a core offset (off until you turn it on), and
-  core and memory offsets down. ReTweak never sets a voltage.
+  core and memory offsets down. ReTweak never sets a voltage. By default the core clock never goes above the card's rated
+  boost (GPU Boost otherwise runs past it when there's headroom); Settings → Clocks turns that off. Windows only: the
+  Linux driver doesn't report the rated boost.
 - **Diagnostic log** and a one-click diagnostics bundle.
 - **Windows:** runs in the notification area (closing the window keeps monitoring; the icon shows the worst active
   alert), notifications for alerts, optional start with Windows as administrator.

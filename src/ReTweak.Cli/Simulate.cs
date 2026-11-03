@@ -999,6 +999,18 @@ static class Simulate
         Check("Efficiency: MHz per W over the last minute under load, idle left out, cleared after a minute idle",
               effTooFew && effLoad is double el && Math.Abs(el - 2500.0 / 300) < 0.01 && effIdleIgnored && effCleared && effSleep,
               $"5 s: {(effTooFew ? "none yet" : "SHOWN")}; load {effLoad * 100:N0} MHz per 100 W; 30 s idle kept: {effIdleIgnored}; 60 s idle cleared: {effCleared}");
+        // Never above the rated boost (on by default): capped there without the undervolt, the lower of the two with it,
+        // nothing where the driver won't report it (Linux), and off when you turn it off.
+        var stock = new AppSettings();
+        int? boostOnly = GpuControl.WantedCap(stock, null, 2760);
+        int? lowerOfTwo = GpuControl.WantedCap(stock with { UndervoltEnabled = true, CoreClockCapMhz = 2700 }, null, 2760);
+        int? boostLower = GpuControl.WantedCap(stock with { UndervoltEnabled = true, CoreClockCapMhz = 2900 }, null, 2760);
+        int? noRated = GpuControl.WantedCap(stock, null, null);
+        int? turnedOff = GpuControl.WantedCap(stock with { CapAtRatedBoost = false }, null, 2760);
+        Check("Never above the rated boost: capped there by default, the lower cap with the undervolt, nothing without a rated boost or when off",
+              stock.CapAtRatedBoost && boostOnly == 2760 && lowerOfTwo == 2700 && boostLower == 2760 && noRated is null && turnedOff is null,
+              $"default {boostOnly}, undervolt 2700 -> {lowerOfTwo}, undervolt 2900 -> {boostLower}, no rated boost -> {noRated?.ToString() ?? "none"}, off -> {turnedOff?.ToString() ?? "none"} MHz");
+
         // Undervolt cap per activity: the same rule as the power limit.
         var capMine = new AppSettings { CoreClockCapMhz = 2700 };
         var capDesktop = new ActivityProfile(45, SmartPriority.Quiet, 3, CoreClockCapMhz: 1800);

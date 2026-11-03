@@ -232,6 +232,11 @@ internal sealed class SettingsWindow : Window
         coreOffset.IsEnabled = memoryOffset.IsEnabled = clockOffsetInfo is not null;
         // Off until you turn it on yourself; the cap's value does nothing until then.
         var undervolt = new ToggleSwitch { Content = "Undervolt: cap the core clock (experimental)", IsChecked = current.UndervoltEnabled, IsEnabled = clockOffsetInfo is not null };
+        var boostCap = new ToggleSwitch { Content = "Never above the card's rated boost clock", IsChecked = current.CapAtRatedBoost,
+                                          IsEnabled = clockOffsetInfo is not null };
+        ToolTip.SetTip(boostCap, "GPU Boost runs the core past its rated boost when there's power and temperature headroom. This holds it " +
+                                 "at or under the rated boost the driver reports (with the undervolt on, the lower cap holds). " +
+                                 "Not on Linux: the driver doesn't report the rated boost there.");
         var clockCap = Num($"Core clock cap (MHz, {AppSettings.CoreClockCapMinMhz} to {AppSettings.CoreClockCapMaxMhz}; never above the card's own top clock)", current.CoreClockCapMhz, 15);
         clockCap.IsEnabled = current.UndervoltEnabled && undervolt.IsEnabled;
         undervolt.IsCheckedChanged += (_, _) => clockCap.IsEnabled = On(undervolt);
@@ -440,7 +445,7 @@ internal sealed class SettingsWindow : Window
             Caption((clockOffsetInfo ?? "This card's driver can't set clock offsets.") + " Shifts the clocks at full performance; " +
                     "voltages stay the driver's. The memory clock ReTweak shows is the effective rate, like GPU Tweak III's, and moves by the memory offset (-200 → 200 MHz lower). They stay set after " +
                     "ReTweak exits: set 0 here to remove them. ReTweak doesn't overclock: offsets are 0 or below, except the core offset with the undervolt on."),
-            undervolt, clockCap,
+            boostCap, undervolt, clockCap,
             Caption("The undervolt caps the core clock and lets the core offset go positive: the offset lifts the voltage-frequency curve, " +
                     "so the card reaches the cap at a lower voltage, and the cap stops it going faster. Less voltage means less heat and power " +
                     "at about the same clock. ReTweak never sets a voltage; the driver picks it. Start with a cap a little under your card's usual " +
@@ -565,6 +570,7 @@ internal sealed class SettingsWindow : Window
                 CoreClockOffsetMhz = double.IsNaN(V(coreOffset)) ? 0 : (int)Math.Round(V(coreOffset)),
                 MemoryClockOffsetMhz = double.IsNaN(V(memoryOffset)) ? 0 : (int)Math.Round(V(memoryOffset)),
                 UndervoltEnabled = On(undervolt),
+                CapAtRatedBoost = On(boostCap),
                 CoreClockCapMhz = double.IsNaN(V(clockCap)) ? current.CoreClockCapMhz : (int)Math.Round(V(clockCap)),
                 DiagnosticsLevel = Diagnostics.ForcedByArg ? current.DiagnosticsLevel
                     : diagLevel.SelectedIndex switch { 1 => DiagLevel.Info, 2 => DiagLevel.Debug, 3 => DiagLevel.Trace, _ => DiagLevel.Off },
