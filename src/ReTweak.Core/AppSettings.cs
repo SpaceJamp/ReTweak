@@ -148,12 +148,18 @@ public sealed record AppSettings
     {
         var problems = new List<string>();
         var fans = s.Fans;
-        // An activity power limit out of range drops just that limit (yours applies), not the whole fan section.
+        // An activity power limit or cap out of range drops just that value (yours applies), not the whole fan section.
         if (fans?.Activities is { } acts && acts.Any(a => a.Value.PowerLimitPercent is < PowerLimitMinPercent or > PowerLimitMaxPercent))
         {
             problems.Add("an activity power limit outside " + $"{PowerLimitMinPercent}-{PowerLimitMaxPercent} % was dropped");
             fans = fans with { Activities = acts.ToDictionary(a => a.Key, a => a.Value.PowerLimitPercent is < PowerLimitMinPercent or > PowerLimitMaxPercent
                                                                      ? a.Value with { PowerLimitPercent = null } : a.Value) };
+        }
+        if (fans?.Activities is { } acts2 && acts2.Any(a => a.Value.CoreClockCapMhz is < CoreClockCapMinMhz or > CoreClockCapMaxMhz))
+        {
+            problems.Add("an activity undervolt cap outside " + $"{CoreClockCapMinMhz}-{CoreClockCapMaxMhz} MHz was dropped");
+            fans = fans with { Activities = acts2.ToDictionary(a => a.Key, a => a.Value.CoreClockCapMhz is < CoreClockCapMinMhz or > CoreClockCapMaxMhz
+                                                                      ? a.Value with { CoreClockCapMhz = null } : a.Value) };
         }
         string? fanProblem;
         try { fanProblem = fans is null || fans.Curve is null || fans.Activities is null ? "missing" : fans.Validate(); }
