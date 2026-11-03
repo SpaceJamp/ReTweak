@@ -948,6 +948,34 @@ static class Simulate
               $"Desktop in Auto {inAuto} %, Gaming (none set) {noneSet} %, Fixed mode {fixedMode} %, adapt off {noAdapt} %; 20 %: {tooLow ?? "accepted"}; " +
               $"40 % in a file: {(onlyDropped ? "dropped alone" : "reset more")}");
 
+        // Settings export/import: round trip; this PC's disclaimer and log folder kept; a file with a section out of range is
+        // refused whole (Load would repair it quietly); garbage refused.
+        string exDir = Path.Combine(Path.GetTempPath(), $"retweak-export-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(exDir);
+        bool exportOk;
+        string exportDetail;
+        try
+        {
+            var mine = new AppSettings { PowerLimitPercent = 90, DisclaimerVersion = 1, LogFolder = "/mine" };
+            var other = new AppSettings { PowerLimitPercent = 80, DisclaimerVersion = 0, LogFolder = "/theirs", UndervoltEnabled = true, CoreClockOffsetMhz = 60 };
+            string good = Path.Combine(exDir, "good.json"), bad = Path.Combine(exDir, "bad.json"), junk = Path.Combine(exDir, "junk.json");
+            string? exportErr = other.Export(good);
+            var back = AppSettings.Import(good, mine, out string? goodWhy);
+            bool roundTrip = exportErr is null && goodWhy is null && back is { PowerLimitPercent: 80, UndervoltEnabled: true, CoreClockOffsetMhz: 60, DisclaimerVersion: 1, LogFolder: "/mine" }
+                             && back.DiagnosticsLevel == mine.DiagnosticsLevel && back.Fans.GameFolders.SequenceEqual(mine.Fans.GameFolders);
+            // A settings file that can't be read isn't exported as defaults.
+            string broken = Path.Combine(exDir, "broken-settings.json");
+            File.WriteAllText(broken, "{ broken");
+            bool unreadableRefused = AppSettings.ExportSaved(Path.Combine(exDir, "out.json"), broken) is not null && !File.Exists(Path.Combine(exDir, "out.json"));
+            File.WriteAllText(bad, File.ReadAllText(good).Replace("\"PowerLimitPercent\": 80", "\"PowerLimitPercent\": 5"));
+            bool badRefused = AppSettings.Import(bad, mine, out string? badWhy) is null && badWhy is not null;
+            File.WriteAllText(junk, "not json");
+            bool junkRefused = AppSettings.Import(junk, mine, out string? junkWhy) is null && junkWhy is not null;
+            exportOk = roundTrip && badRefused && junkRefused && unreadableRefused;
+            exportDetail = $"round trip (kept disclaimer, log folder): {roundTrip}; 5 % power: {badWhy ?? "IMPORTED"}; junk: {junkWhy ?? "IMPORTED"}; unreadable settings not exported: {unreadableRefused}";
+        }
+        finally { Directory.Delete(exDir, recursive: true); }
+        Check("Settings export/import: round trip keeps this PC's own, a bad section or junk refused whole", exportOk, exportDetail);
         // Efficiency: MHz per W over the last minute under load; idle seconds don't count, a minute without load clears it.
         var eff = new Efficiency();
         int effClock = 0;

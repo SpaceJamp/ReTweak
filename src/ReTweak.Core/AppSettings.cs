@@ -306,6 +306,56 @@ public sealed record AppSettings
     public static AppSettings Update(Func<AppSettings, AppSettings> change, AppSettings current) => Update(change, current, out _);
 
     /// <summary>
+    /// Writes these settings to <paramref name="path"/> (a backup, or for another PC). The error, or null. Through a temp
+    /// file, never through a link someone left at that name (elevated), and a failed write keeps the old file.
+    /// </summary>
+    public string? Export(string path)
+    {
+        try { TrustedPaths.WriteFileSafely(path, JsonSerializer.Serialize(this, Json)); return null; }
+        catch (Exception ex) { return ex.Message; }
+    }
+
+    /// <summary>
+    /// Exports what's saved in <paramref name="from"/> (this user's file by default): refused when it can't be read, as
+    /// defaults exported as yours would wipe your settings when restored.
+    /// </summary>
+    public static string? ExportSaved(string path, string? from = null)
+    {
+        var saved = Load(from);
+        return LoadProblems.FirstOrDefault(p => p.StartsWith("settings.json unreadable", StringComparison.Ordinal)) is { } unreadable
+            ? unreadable : saved.Export(path);
+    }
+
+    /// <summary>
+    /// Settings from an exported file, or null with why: refused whole unless every section passes (Load would repair
+    /// one quietly). This PC's own are kept: the accepted disclaimer, the Linux service prompt, the log folder, the
+    /// diagnostics level and the game folders (paths of this PC; a Linux one fails a Windows check).
+    /// </summary>
+    public static AppSettings? Import(string path, AppSettings current, out string? error)
+    {
+        if (TrustedPaths.IsElevated && !TrustedPaths.IsPlainPath(path))
+        {
+            error = $"{path} is (or is inside) a junction or symlink"; // as Load refuses: it could point at a file you can't read
+            return null;
+        }
+        AppSettings read;
+        try
+        {
+            read = Checked(JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), Json)
+                           ?? throw new JsonException("the file is empty"));
+        }
+        catch (Exception ex) { error = $"can't read it: {ex.Message}"; return null; }
+        if (LoadProblems.Count > 0) { error = string.Join("; ", LoadProblems); return null; }
+        var imported = read with
+        {
+            DisclaimerVersion = current.DisclaimerVersion, ServicePromptShown = current.ServicePromptShown, LogFolder = current.LogFolder,
+            DiagnosticsLevel = current.DiagnosticsLevel, Fans = read.Fans with { GameFolders = current.Fans.GameFolders },
+        };
+        error = imported.Problem();
+        return error is null ? imported : null;
+    }
+
+    /// <summary>
     /// The fields <paramref name="edited"/> changed from <paramref name="original"/>, put onto <paramref name="latest"/>:
     /// a window open for a while saves only what was changed in it. Nested sections (Fans, Alerts, per-activity
     /// targets) merge field by field; lists (the fan curve) are replaced whole. Not repaired: a merge that breaks a rule
