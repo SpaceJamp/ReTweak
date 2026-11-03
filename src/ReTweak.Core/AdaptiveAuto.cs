@@ -45,6 +45,9 @@ public sealed class ActivityClassifier
     private int _quietSeconds = LightAfterQuietSeconds; // a lobby you start in is light straight away
     /// <summary>Video stays Video this long after the decoder last read above 0 %.</summary>
     private const int VideoHoldSeconds = 60;
+    /// <summary>A game stays Gaming this long after it was last seen (any rule that finds a game, not this hold).</summary>
+    private const int GameHoldSeconds = 60;
+    private int _sinceGame = GameHoldSeconds;
     private int _sinceDecoder = VideoHoldSeconds + 1;
 
     /// <summary>Programs whose GPU use is long, steady work: renderers, AI, video encoders.</summary>
@@ -114,6 +117,8 @@ public sealed class ActivityClassifier
         while (_recent.Count > Window) _recent.Dequeue();
 
         var (raw, why) = Classify();
+        // Counted every second, readings or not: a stretch without them used to freeze the hold (review, 2026-11-03).
+        _sinceGame = raw == ActivityKind.Gaming && !why.StartsWith(HeldWhy, StringComparison.Ordinal) ? 0 : _sinceGame + 1;
         if (raw == _current) { _candidateFor = 0; Reason = why; return _current; }
         if (raw != _candidate) { _candidate = raw; _candidateFor = 0; }
         _candidateFor++;
@@ -128,9 +133,13 @@ public sealed class ActivityClassifier
         return _current;
     }
 
+    private const string HeldWhy = "game held: last seen ";
+
     private static int Rank(ActivityKind a) => a switch
     {
-        ActivityKind.Gaming or ActivityKind.Compute => 4,
+        // Compute above Gaming: a render started after a game takes its settings in 3 s, not 15 (review, 2026-11-03).
+        ActivityKind.Compute => 5,
+        ActivityKind.Gaming => 4,
         ActivityKind.Video => 3,
         ActivityKind.Desktop => 2,
         ActivityKind.Idle => 1,
@@ -180,11 +189,6 @@ public sealed class ActivityClassifier
         // and took Compute's settings (Hogwarts Legacy, 2026-10-27). Renders are still caught by name above.
         if (load >= 85 && swing < 0.03 && !fullscreen && _current != ActivityKind.Gaming)
             return (ActivityKind.Compute, $"steady {load:F0}% load");
-        // A game found by its load stays a game through loading screens, menus and alt-tabs until a quiet minute, as a listed
-        // game's lobby does: 37 of 63 drops to Desktop or Video lasted under 15 s, each swinging the target 65 -> 45 °C
-        // and back (log, 2026-10-31 to 11-03). Busy by load or power, as above.
-        if (_current == ActivityKind.Gaming && _quietSeconds < LightAfterQuietSeconds)
-            return (ActivityKind.Gaming, $"game held: busy {_quietSeconds} s ago");
         // Counted in seconds, not averaged: an RTX 5080 decodes YouTube at 1 % with the odd 0 % second (whole percents
         // only), and reads exactly 0 with nothing playing. A 1 % average fell short in 82 of 111 ten-second windows of a
         // real recording (2026-10-24), flipping to Desktop 13 times in 27 min; the fewest active seconds was 5 of 10.
@@ -201,6 +205,13 @@ public sealed class ActivityClassifier
         // the fans to 100 % for 10 minutes. Steady compute work is caught by the rules above.
         if (load >= 40)
             return (ActivityKind.Gaming, swing >= 0.03 ? $"{load:F0}% load, power swinging ±{swing * 100:F0}%" : $"{load:F0}% load, steady");
+        // A game stays a game through loading screens, menus and alt-tabs until a minute after it was last seen: 37 of 63
+        // drops to Desktop or Video lasted under 15 s, each swinging the target 65 -> 45 °C and back (log, 2026-10-31 to
+        // 11-03). From when a game rule last matched (10 s averages), not the last busy second: that never held after a
+        // calm lobby, and a power spike a minute held it forever. After the video rule, so a video still wins, and
+        // after the rules that find a game, or holding would hide that it is still running.
+        if (_current == ActivityKind.Gaming && _sinceGame < GameHoldSeconds)
+            return (ActivityKind.Gaming, $"{HeldWhy}{_sinceGame} s ago");
         // Held a minute after the decoder's last active second: steady playback (17 % load, 60 W throughout) read 0 % for
         // up to 48 s at a time, which dropped Video to Desktop 9 times in 15 min (log, 2026-10-28 21:57-22:13). After the
         // game rules, so it only stands in for Desktop or Idle: a game started after a video waited out the minute.

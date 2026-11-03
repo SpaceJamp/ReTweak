@@ -1591,6 +1591,21 @@ static class Simulate
               afterLoading == ActivityKind.Gaming && afterAltTab == ActivityKind.Gaming && cls.Current is ActivityKind.Desktop or ActivityKind.Idle,
               $"after loading screen: {afterLoading}; after a 40 s alt-tab: {afterAltTab}; after 80 s on the desktop: {cls.Current}");
 
+        // The hold counts from when a game was last seen, not its last busy second (review, 2026-11-03): a calm 2-minute lobby
+        // then an alt-tab still holds; a video right after a game is Video at once; a render after a game is Compute in 3 s.
+        var calmLobby = new ActivityClassifier { Games = ["robloxplayerbeta"] };
+        foreach (var s in Repeat(120, _ => S(15, 0.15, app: "RobloxPlayerBeta"))) calmLobby.Update(s);
+        foreach (var s in Repeat(40, _ => S(10, 0.1, app: "chrome"))) calmLobby.Update(s);
+        var toVideo = new ActivityClassifier();
+        foreach (var s in Repeat(30, _ => S(80, 0.7, fs: true, app: "game"))) toVideo.Update(s);
+        foreach (var s in Repeat(20, _ => S(20, 0.35, dec: 5, app: "chrome"))) toVideo.Update(s);   // a video at 35 % power
+        var toRender = new ActivityClassifier();
+        foreach (var s in Repeat(30, _ => S(80, 0.7, fs: true, app: "game"))) toRender.Update(s);
+        foreach (var s in Repeat(5, _ => S(97, 0.9, app: "blender"))) toRender.Update(s);
+        Check("Activity hold: a calm lobby then a 40 s alt-tab holds; a video after a game is Video; a render after a game is Compute in 5 s",
+              calmLobby.Current == ActivityKind.Gaming && toVideo.Current == ActivityKind.Video && toRender.Current == ActivityKind.Compute,
+              $"lobby then alt-tab: {calmLobby.Current}; game then video: {toVideo.Current}; game then render: {toRender.Current}");
+
         // ---- strategy per activity ----
         var auto = new FanOptions { Mode = FanMode.Smart };
         double gTarget = FanOptions.DefaultActivities[ActivityKind.Gaming].TargetHotspotC;
