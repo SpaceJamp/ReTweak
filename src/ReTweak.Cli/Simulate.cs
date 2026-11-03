@@ -948,6 +948,62 @@ static class Simulate
               $"Desktop in Auto {inAuto} %, Gaming (none set) {noneSet} %, Fixed mode {fixedMode} %, adapt off {noAdapt} %; 20 %: {tooLow ?? "accepted"}; " +
               $"40 % in a file: {(onlyDropped ? "dropped alone" : "reset more")}");
 
+        // Settings export/import: round trip; this PC's disclaimer and log folder kept; a file with a section out of range is
+        // refused whole (Load would repair it quietly); garbage refused.
+        string exDir = Path.Combine(Path.GetTempPath(), $"retweak-export-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(exDir);
+        bool exportOk;
+        string exportDetail;
+        try
+        {
+            var mine = new AppSettings { PowerLimitPercent = 90, DisclaimerVersion = 1, LogFolder = "/mine" };
+            var other = new AppSettings { PowerLimitPercent = 80, DisclaimerVersion = 0, LogFolder = "/theirs", UndervoltEnabled = true, CoreClockOffsetMhz = 60 };
+            string good = Path.Combine(exDir, "good.json"), bad = Path.Combine(exDir, "bad.json"), junk = Path.Combine(exDir, "junk.json");
+            string? exportErr = other.Export(good);
+            var back = AppSettings.Import(good, mine, out string? goodWhy);
+            bool roundTrip = exportErr is null && goodWhy is null && back is { PowerLimitPercent: 80, UndervoltEnabled: true, CoreClockOffsetMhz: 60, DisclaimerVersion: 1, LogFolder: "/mine" }
+                             && back.DiagnosticsLevel == mine.DiagnosticsLevel && back.Fans.GameFolders.SequenceEqual(mine.Fans.GameFolders);
+            // A settings file that can't be read isn't exported as defaults.
+            string broken = Path.Combine(exDir, "broken-settings.json");
+            File.WriteAllText(broken, "{ broken");
+            bool unreadableRefused = AppSettings.ExportSaved(Path.Combine(exDir, "out.json"), broken) is not null && !File.Exists(Path.Combine(exDir, "out.json"));
+            File.WriteAllText(bad, File.ReadAllText(good).Replace("\"PowerLimitPercent\": 80", "\"PowerLimitPercent\": 5"));
+            bool badRefused = AppSettings.Import(bad, mine, out string? badWhy) is null && badWhy is not null;
+            File.WriteAllText(junk, "not json");
+            bool junkRefused = AppSettings.Import(junk, mine, out string? junkWhy) is null && junkWhy is not null;
+            exportOk = roundTrip && badRefused && junkRefused && unreadableRefused;
+            exportDetail = $"round trip (kept disclaimer, log folder): {roundTrip}; 5 % power: {badWhy ?? "IMPORTED"}; junk: {junkWhy ?? "IMPORTED"}; unreadable settings not exported: {unreadableRefused}";
+        }
+        finally { Directory.Delete(exDir, recursive: true); }
+        Check("Settings export/import: round trip keeps this PC's own, a bad section or junk refused whole", exportOk, exportDetail);
+        // Efficiency: MHz per W over the last minute under load; idle seconds don't count, a minute without load clears it.
+        var eff = new Efficiency();
+        int effClock = 0;
+        TimeSpan Sec() => TimeSpan.FromSeconds(effClock++);
+        for (int t = 0; t < 5; t++) eff.Add(2400, 300, 98, Sec());
+        bool effTooFew = eff.MhzPerWatt is null;
+        for (int t = 0; t < 120; t++) eff.Add(t % 2 == 0 ? 2400u : 2600u, 300, 98, Sec());
+        double? effLoad = eff.MhzPerWatt;
+        for (int t = 0; t < 30; t++) eff.Add(300, 20, 2, Sec());                              // idle: left out, older load ages out
+        bool effIdleIgnored = eff.MhzPerWatt is double ei && Math.Abs(ei - 2500.0 / 300) < 0.01;
+        for (int t = 0; t < 30; t++) eff.Add(300, 20, 2, Sec());
+        bool effCleared = eff.MhzPerWatt is null;
+        eff.Add(2400, 300, 98, Sec());
+        eff.Add(2400, 300, 98, Sec() + TimeSpan.FromHours(1));                                  // a sleep: the old reading is gone
+        bool effSleep = eff.MhzPerWatt is null;
+        Check("Efficiency: MHz per W over the last minute under load, idle left out, cleared after a minute idle",
+              effTooFew && effLoad is double el && Math.Abs(el - 2500.0 / 300) < 0.01 && effIdleIgnored && effCleared && effSleep,
+              $"5 s: {(effTooFew ? "none yet" : "SHOWN")}; load {effLoad * 100:N0} MHz per 100 W; 30 s idle kept: {effIdleIgnored}; 60 s idle cleared: {effCleared}");
+        // Undervolt cap per activity: the same rule as the power limit.
+        var capMine = new AppSettings { CoreClockCapMhz = 2700 };
+        var capDesktop = new ActivityProfile(45, SmartPriority.Quiet, 3, CoreClockCapMhz: 1800);
+        int capAuto = GpuControl.EffectiveCap(capMine, capDesktop), capNone = GpuControl.EffectiveCap(capMine, plGaming);
+        int capFixed = GpuControl.EffectiveCap(capMine with { Fans = capMine.Fans with { Mode = FanMode.Fixed } }, capDesktop);
+        string? capBad = (capMine.Fans with { Activities = new Dictionary<ActivityKind, ActivityProfile>(capMine.Fans.Activities) { [ActivityKind.Desktop] = capDesktop with { CoreClockCapMhz = 100 } } }).Validate();
+        Check("Undervolt cap per activity: the activity's own in Auto, yours otherwise; out of range refused",
+              capAuto == 1800 && capNone == 2700 && capFixed == 2700 && capBad is not null,
+              $"Desktop in Auto {capAuto}, none set {capNone}, Fixed mode {capFixed} MHz; 100 MHz: {capBad ?? "accepted"}");
+
         // Clock offsets, no overclocking: 0 or below, except the core offset under the undervolt's cap. Out of range refused
         // (the same check resets a hand-edited settings.json on load).
         var undervolt = new AppSettings().With("UndervoltEnabled", "true");

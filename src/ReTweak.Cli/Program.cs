@@ -101,6 +101,33 @@ if (args.Contains("--settings"))
     return;
 }
 
+// Settings to and from a file (a backup, or another PC): Linux has no Settings window to do it from when headless.
+int exportIdx = Array.IndexOf(args, "--export-settings"), importIdx = Array.IndexOf(args, "--import-settings");
+if (exportIdx >= 0 || importIdx >= 0)
+{
+    // One at a time, each with its own file: both together exported over the file meant for import (review, 2026-11-02).
+    bool export = exportIdx >= 0;
+    int idx = export ? exportIdx : importIdx;
+    if ((exportIdx >= 0 && importIdx >= 0) || args.Contains("--set") || idx + 1 >= args.Length || args[idx + 1].StartsWith("--", StringComparison.Ordinal))
+    {
+        Console.WriteLine("Usage: --export-settings <file> or --import-settings <file>, alone");
+        Environment.ExitCode = 1;
+        return;
+    }
+    string file = args[idx + 1];
+    // The service follows the window's file once turned on from it (Linux): that's the one in use.
+    string settingsFile = (OperatingSystem.IsLinux() ? ServiceLink.FollowedSettings(out _) : null) ?? AppSettings.FilePath;
+    string? why;
+    if (export) why = AppSettings.ExportSaved(file, settingsFile);
+    else if (AppSettings.Import(file, AppSettings.Load(settingsFile), out why) is { } imported)
+        AppSettings.Update(_ => imported, imported, out why, settingsFile);
+    Console.WriteLine(why is null ? (export ? $"Exported {settingsFile} to {file}."
+                                           : $"Imported {file} into {settingsFile}. A running --run or app picks it up when restarted.")
+                                  : $"Not {(export ? "exported" : "imported")}: {why}");
+    if (why is not null) Environment.ExitCode = 1;
+    return;
+}
+
 int setIdx = Array.IndexOf(args, "--set");
 if (setIdx >= 0)
 {
