@@ -372,8 +372,9 @@ public sealed partial class MainViewModel : Observable, IDisposable
         }
         CoreClock = s.CoreClockMhz is uint c ? $"{c} MHz" : "-";
         // Above the rated boost is the card's own GPU Boost, not an overclock: said so, it read as one (2026-11-03).
+        string coreOffsetText = OffsetText(false); // from the card: also an offset another tool left
         RatedClocks = _monitor.RatedCoreClocks(_gpu) is var (rb, boost)
-            ? $"rated boost {boost} · base {rb} MHz" + (s.CoreClockMhz > boost ? " · above it: GPU Boost headroom, no offset" : "") : "";
+            ? $"rated boost {boost} · base {rb} MHz" + (s.CoreClockMhz > boost ? " · above it: GPU Boost headroom" + (coreOffsetText.Length == 0 ? ", no offset" : "") : "") : "";
         // The effective rate, as GPU Tweak III shows it: twice NVML's figure (15001 -> 30002 MHz, GDDR7's 30 Gbps on an RTX 5080).
         MemoryClock = s.MemoryClockMhz is uint m ? $"{m * 2} MHz" : "-";
         // From the card, not the settings: also shows offsets another tool (or an earlier run) left set.
