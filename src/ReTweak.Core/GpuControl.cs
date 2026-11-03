@@ -421,6 +421,23 @@ public sealed class GpuControl : IDisposable
     }
 
     /// <summary>What Auto learned about this card (airflow table, thermal model, its correction), to airflow.json, thermal.json and airflow-residual.json.</summary>
+    /// <summary>
+    /// Forgets what Auto learned about this card, here and in the saved files (Settings → Auto), say after a new cooler, a
+    /// repaste or a new case: the model and table follow slowly otherwise. The error, or null.
+    /// </summary>
+    public string? ResetLearned()
+    {
+        if (Fan is null) return "this card reports no fans";
+        if (CanWrite && !InControl) return "another ReTweak controls the fans (on Linux, the service: its own learning is root's)";
+        Fan.ResetLearning();
+        ModelAccuracy.Clear();
+        AirflowStore.Save(_gpuName, Fan.Airflow.Corrections);
+        AirflowStore.SaveThermal(_gpuName, Fan.Thermal.State);
+        AirflowStore.SaveResidual(_gpuName, Fan.Residual.Corrections);
+        Diag.Info(DiagCategory.Fan, "learning reset", new { gpu = _gpuName });
+        return null;
+    }
+
     private void SaveLearned(DiagLevel level = DiagLevel.Info)
     {
         if (Fan is null) return;

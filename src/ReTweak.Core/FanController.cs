@@ -88,6 +88,16 @@ public sealed partial class FanController : IDisposable
     /// steers, and the integral stops while the fans are pinned at their floor (log, 2026-10-31 to 11-03).
     /// </summary>
     public AirflowModel Residual { get; } = new(maxCorrection: 50);
+    /// <summary>Forgets everything Auto learned about this card: the airflow table, the thermal model and its correction.</summary>
+    public void ResetLearning()
+    {
+        Airflow.Clear();
+        Residual.Clear();
+        Thermal.Reset();
+        _modelOffset = 0;
+        _modelLastC = null;
+    }
+
     /// <summary>Off for the simulation's comparison.</summary>
     public bool LearnResidual { get; set; } = true;
     /// <summary>How fast the correction lowers the estimate while under target (fan % per second); it raises it twice as fast.</summary>

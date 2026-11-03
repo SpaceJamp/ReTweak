@@ -14,6 +14,9 @@ public sealed class ModelAccuracy
     public const double SteadySpreadC = 2; // a minute whose peak sits within this of its average counts as steady
     private readonly Queue<double> _errors = new();
 
+    /// <summary>Forgets every minute (the model they judged was reset).</summary>
+    public void Clear() => _errors.Clear();
+
     /// <summary>One model minute. Ignored when it wasn't steady or something is missing.</summary>
     public void Add(double? predictedC, double? averageC, double? maxC)
     {
@@ -58,9 +61,15 @@ public sealed class ThermalModel
     /// <summary>a (°C/s at full power), g0 and g1 (1/s): heating, passive cooling, cooling per unit of fan.</summary>
     public IReadOnlyList<double> Parameters => _theta;
 
-    public ThermalModel()
+    public ThermalModel() => Reset();
+
+    /// <summary>Back to the start: nothing learned, not trusted until <see cref="MinSamples"/> new readings.</summary>
+    public void Reset()
     {
+        (_theta[0], _theta[1], _theta[2]) = (1, 0.01, 0.05);
+        Array.Clear(_p);
         for (int i = 0; i < N; i++) _p[i, i] = 100;
+        (RoomC, Samples) = (25, 0);
     }
 
     private double[] X(double power, double tempC, double fan) => [power, -(tempC - RoomC), -fan * (tempC - RoomC)];

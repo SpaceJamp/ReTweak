@@ -342,6 +342,8 @@ public sealed partial class MainViewModel : Observable, IDisposable
 
     /// <summary>Zips logs, settings and an environment summary to the Desktop; returns the zip's path.</summary>
     public string SaveDiagnostics() => Diagnostics.SaveBundle(_monitor, _settings);
+    /// <summary>Forgets what Auto learned about this card; the error, or null.</summary>
+    public string? ResetLearning() => _control.ResetLearned();
 
     private void PollGpu()
     {
