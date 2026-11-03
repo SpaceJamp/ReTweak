@@ -1,8 +1,8 @@
 namespace ReTweak.Core;
 
 /// <summary>
-/// Core clock per board watt over the last minute under load, for the dashboard: what an undervolt gains in use, not only
-/// in the scan (a higher clock at the same power, or the same clock at less). Seconds under <see cref="MinLoadPercent"/>
+/// Core clock per board watt over the last minute under load, for the dashboard: what an undervolt gains in use (a higher
+/// clock at the same power, or the same clock at less). Seconds under <see cref="MinLoadPercent"/>
 /// load are left out: at idle a low clock over a few watts says nothing about the card. A minute without load clears it.
 /// </summary>
 public sealed class Efficiency
