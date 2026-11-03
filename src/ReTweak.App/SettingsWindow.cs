@@ -290,7 +290,7 @@ internal sealed class SettingsWindow : Window
             // Empty: your own power limit. Only Auto knows the activity, so only Auto applies these.
             // No Minimum: a cleared box could be clipped to it, and empty (yours) unreachable. The range is checked on save.
             actPower[k] = H(new NumericUpDown { Increment = 5, MinWidth = 150 }, $"{k}: power limit (%, empty or 0 = yours)");
-            // Like the power limit; only with the undervolt on, and yours during the undervolt scan.
+            // Like the power limit; only with the undervolt on (never above the rated boost while that cap is on).
             actCap[k] = H(new NumericUpDown { Increment = 15, MinWidth = 150 }, $"{k}: undervolt cap (MHz, empty or 0 = yours)");
         }
         FillActivities(f.Activities);

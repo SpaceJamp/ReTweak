@@ -533,7 +533,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         AlertRaised?.Invoke(a);
     }
 
-    private int? _serviceCap; // the Linux service's undervolt cap, from its status (shown with this window's own)
+    private int? _serviceCap; // the Linux service's clock cap (undervolt or rated boost), from its status (shown with this window's own)
 
     // The service's alerts shown last, by key, with their severity: so each is raised once, again only if it gets worse.
     private Dictionary<string, AlertSeverity> _serviceAlerts = [];
