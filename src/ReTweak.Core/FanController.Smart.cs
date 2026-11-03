@@ -236,9 +236,14 @@ public sealed partial class FanController
         var into = _usedModel ? (LearnResidual ? Residual : null) : Airflow;
         if (_stableTicks >= 20 && Math.Abs(_integral) > 0.5 && into is not null)
         {
-            // The residual at the power the feed-forward read it at, so the output doesn't move (review, 2026-11-03).
-            learned = into.Learn(_usedModel ? predicted : power, _integral * 0.02 * dt);
-            if (_usedModel && learned != 0) Residual.KeepRising(Airflow.Estimate, lowered: learned < 0);
+            // Learned at this second's power, read at the look-ahead's: what the integral gives back is what the estimate it
+            // feeds actually gained, measured, not the bucket's change (Estimate is a running maximum, KeepRising moves
+            // neighbours, and the two powers differ). Assumed, the output stepped by the difference each lesson (review,
+            // 2026-11-03). Learning at the look-ahead's power instead swung a light game's fans more (214 % vs 163 %).
+            double Read() => _usedModel ? Residual.Correction(predicted) : Airflow.Estimate(predicted);
+            double before = Read();
+            if (into.Learn(power, _integral * 0.02 * dt) is var moved && _usedModel && moved != 0) Residual.KeepRising(Airflow.Estimate, lowered: moved < 0);
+            learned = Read() - before;
             _integral -= learned; // the estimate rose by exactly this, so the output doesn't move
         }
         // Off target outside the dead band: the estimate is off at this power, and the integral may not be able to say so
