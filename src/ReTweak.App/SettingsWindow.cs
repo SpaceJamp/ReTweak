@@ -253,6 +253,7 @@ internal sealed class SettingsWindow : Window
         var actTargets = new Dictionary<ActivityKind, NumericUpDown>();
         var actStyles = new Dictionary<ActivityKind, ComboBox>();
         var actPower = new Dictionary<ActivityKind, NumericUpDown>();
+        var actCap = new Dictionary<ActivityKind, NumericUpDown>();
         void FillActivities(IReadOnlyDictionary<ActivityKind, ActivityProfile> profiles)
         {
             foreach (var k in kinds)
@@ -261,6 +262,7 @@ internal sealed class SettingsWindow : Window
                 actTargets[k].Value = (decimal)prof.TargetHotspotC;
                 actStyles[k].SelectedIndex = (int)prof.Priority;
                 actPower[k].Value = prof.PowerLimitPercent;
+                actCap[k].Value = prof.CoreClockCapMhz;
             }
         }
         foreach (var k in kinds)
@@ -270,10 +272,13 @@ internal sealed class SettingsWindow : Window
             // Empty: your own power limit. Only Auto knows the activity, so only Auto applies these.
             // No Minimum: a cleared box could be clipped to it, and empty (yours) unreachable. The range is checked on save.
             actPower[k] = H(new NumericUpDown { Increment = 5, MinWidth = 150 }, $"{k}: power limit (%, empty or 0 = yours)");
+            // Like the power limit; only with the undervolt on, and yours during the undervolt scan.
+            actCap[k] = H(new NumericUpDown { Increment = 15, MinWidth = 150 }, $"{k}: undervolt cap (MHz, empty or 0 = yours)");
         }
         FillActivities(f.Activities);
         var activityGrid = Pairs(kinds.Select(k => ((Control)actTargets[k], (Control?)actStyles[k])).ToArray());
         var activityPower = Pairs(kinds.Chunk(2).Select(c => ((Control)actPower[c[0]], c.Length > 1 ? (Control?)actPower[c[1]] : null)).ToArray());
+        var activityCap = Pairs(kinds.Chunk(2).Select(c => ((Control)actCap[c[0]], c.Length > 1 ? (Control?)actCap[c[1]] : null)).ToArray());
         var fanSource = H(new ComboBox
         {
             MinWidth = 220, SelectedIndex = (int)f.Source,
@@ -436,7 +441,7 @@ internal sealed class SettingsWindow : Window
         if (windows) items.AddRange([games, gameFolders, addGameFolder]);
         items.AddRange([
             activityGrid,
-            activityPower,
+            activityPower, activityCap,
             Caption("When Auto can't tell what you're doing (no load readings), it uses these:"),
             Pairs((smartHot, smartCore), (smartPriority, smartInput)), smartIdle, smartIdleBelow, learnedModel,
             curveFold,
@@ -509,7 +514,8 @@ internal sealed class SettingsWindow : Window
                 {
                     var old = current.Fans.Activities.TryGetValue(k, out var v) ? v : FanOptions.DefaultActivities[k];
                     return old with { TargetHotspotC = V(actTargets[k]), Priority = (SmartPriority)Math.Max(0, actStyles[k].SelectedIndex),
-                                      PowerLimitPercent = actPower[k].Value is decimal pw && pw != 0 ? (int)Math.Round(pw) : null };
+                                      PowerLimitPercent = actPower[k].Value is decimal pw && pw != 0 ? (int)Math.Round(pw) : null,
+                                      CoreClockCapMhz = actCap[k].Value is decimal cap && cap != 0 ? (int)Math.Round(cap) : null };
                 }),
                 Source = (FanSource)Math.Max(0, fanSource.SelectedIndex),
                 FixedPercent = (int)Math.Round(V(fanFixed)),
