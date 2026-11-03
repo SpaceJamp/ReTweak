@@ -17,6 +17,9 @@ public sealed class GpuControl : IDisposable
     private long _nextLearnedSave = Environment.TickCount64 + (long)LearnedSaveEvery.TotalMilliseconds;
     private ulong? _sessionEnergyFirst; // the card's energy counter at this session's first reading (mJ)
     private ulong _sessionEnergyLast;
+    private ulong _sessionEnergyBefore; // used before the driver last restarted its counter (mJ)
+    /// <summary>Energy the card used since ReTweak started (Wh), from its own counter; null when it has none.</summary>
+    public double? SessionEnergyWh => _sessionEnergyFirst is ulong first ? (_sessionEnergyBefore + _sessionEnergyLast - first) / 3.6e6 : null;
     private long _sessionStartedAt;
     private readonly FanMinute _minute = new();
     /// <summary>The learned model against the real temperature, from the model minutes (shown on the dashboard).</summary>
@@ -145,7 +148,13 @@ public sealed class GpuControl : IDisposable
         }
         if (s.EnergyMillijoules is ulong mj)
         {
-            if (_sessionEnergyFirst is null || mj < _sessionEnergyLast) (_sessionEnergyFirst, _sessionStartedAt) = (mj, Environment.TickCount64); // first, or the driver restarted
+            if (_sessionEnergyFirst is null) (_sessionEnergyFirst, _sessionStartedAt) = (mj, Environment.TickCount64);
+            else if (mj < _sessionEnergyLast)
+            {
+                // The driver restarted its counter: keep what was used before it (a reset 2 h into 3 h showed 1 h, review 2026-11-02).
+                _sessionEnergyBefore += _sessionEnergyLast - _sessionEnergyFirst.Value;
+                _sessionEnergyFirst = mj;
+            }
             _sessionEnergyLast = mj;
         }
         CheckDriverErrors(s);
@@ -430,7 +439,7 @@ public sealed class GpuControl : IDisposable
         if (_sessionEnergyFirst is ulong first)
             Diag.Info(DiagCategory.App, "session energy", new
             {
-                wh = Math.Round((_sessionEnergyLast - first) / 3.6e6, 1),
+                wh = Math.Round((_sessionEnergyBefore + _sessionEnergyLast - first) / 3.6e6, 1),
                 minutes = Math.Round((Environment.TickCount64 - _sessionStartedAt) / 60000.0, 1),
             });
         if (CanWrite && !InControl) return; // the fans are the other ReTweak's: don't hand them back under it
