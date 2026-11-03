@@ -1892,6 +1892,38 @@ static class Simulate
               && damaged.Samples == 0 && !damaged.Trusted,
               $"reloaded: {reloaded.FanFor(0.75, gTarget):F2}% vs {model.FanFor(0.75, gTarget):F2}%, {reloaded.Samples} readings; damaged: {damaged.Samples} readings");
 
+        // Reset (Settings → Auto): a learned model, table and correction are forgotten; the model isn't trusted again until it
+        // has relearned (3 minutes), and a reset model learns like a new one.
+        var resetFans = new FakeFans();
+        using var resetFc = resetFans.Make(auto with { SmartLearnedModel = true });
+        resetFc.Thermal.Load(saved);
+        resetFc.Airflow.Learn(0.5, 10);
+        resetFc.Residual.Learn(0.5, -10);
+        bool learnedBefore = resetFc.Thermal.Trusted && resetFc.Airflow.Corrections.Any(c => c != 0);
+        resetFc.ResetLearning();
+        var newModel = new ThermalModel();
+        bool forgotten = !resetFc.Thermal.Trusted && resetFc.Thermal.Samples == 0 && resetFc.Thermal.FanFor(0.75, gTarget) is null
+                         && resetFc.Airflow.Corrections.All(c => c == 0) && resetFc.Residual.Corrections.All(c => c == 0)
+                         && resetFc.Thermal.Parameters.SequenceEqual(newModel.Parameters) && resetFc.Thermal.RoomC == newModel.RoomC;
+        // Hot, over target, fans driven: a reset mid-run doesn't step them down (the bumpless start holds the output) and the
+        // old integral isn't learned into the cleared table.
+        var hotFans = new FakeFans();
+        using var hotFc = hotFans.Make(auto, range: (30, 100));
+        hotFc.Airflow.Learn(0.75, 25);
+        FanTemps Hot() => new(62, 70, null, 70, 0.75);   // on target: the output is the learned estimate
+        for (int t = 0; t < 120; t++) { hotFans.Now += TimeSpan.FromSeconds(1); hotFc.Tick(Hot()); }
+        int beforeReset = hotFans.Speed ?? -1;
+        hotFc.ResetLearning();
+        hotFans.Now += TimeSpan.FromSeconds(1);
+        hotFc.Tick(Hot());
+        int afterReset = hotFans.Speed ?? -1;
+        for (int t = 0; t < 30; t++) { hotFans.Now += TimeSpan.FromSeconds(1); hotFc.Tick(Hot()); }
+        bool noStep = Math.Abs(afterReset - beforeReset) <= 2 && hotFans.Speed >= beforeReset - 2;
+        Check("Reset what Auto learned: the table, the model and its correction are forgotten; the model starts over; hot fans don't step down",
+              learnedBefore && forgotten && noStep,
+              $"learned before: {learnedBefore}; forgotten: {forgotten} ({resetFc.Thermal.Samples} readings); " +
+              $"hot: {beforeReset}% before, {afterReset}% the tick after, {hotFans.Speed}% 30 s later");
+
         var acc = new ModelAccuracy();
         for (int i = 0; i < 4; i++) acc.Add(66, 65, 66);           // reads 1 °C warm
         acc.Add(60, 50, 58);                                       // climbing 8 °C above its average: left out

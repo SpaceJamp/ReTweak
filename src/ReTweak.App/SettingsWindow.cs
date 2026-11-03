@@ -12,7 +12,9 @@ namespace ReTweak.App;
 internal sealed class SettingsWindow : Window
 {
     /// <param name="saveDiagnostics">Writes the diagnostics zip and returns its path.</param>
-    public SettingsWindow(AppSettings current, string? activeLogPath, Func<string> saveDiagnostics, string? powerLimitInfo, string? clockOffsetInfo)
+    /// <param name="resetLearning">Forgets what Auto learned about this card; returns the error, or null.</param>
+    public SettingsWindow(AppSettings current, string? activeLogPath, Func<string> saveDiagnostics, string? powerLimitInfo, string? clockOffsetInfo,
+                          Func<string?> resetLearning)
     {
         Title = "ReTweak settings";
         Width = 640;
@@ -203,6 +205,17 @@ internal sealed class SettingsWindow : Window
         }, "Auto: favour");
         var smartIdle = new ToggleSwitch { Content = "Auto: 0 RPM at light load (idle, desktop, video)", IsChecked = f.SmartIdleStop };
         var learnedModel = new ToggleSwitch { Content = "Auto: learn a thermal model of this card (experimental)", IsChecked = f.SmartLearnedModel };
+        var resetLearned = new Button { Content = "Reset what Auto learned…" };
+        ToolTip.SetTip(resetLearned, "Forgets the airflow table, the thermal model and its correction, here and in their saved files. " +
+                                     "Use it after a new cooler, a repaste or a new case. They learn again as Auto runs (the model in about 3 minutes).");
+        resetLearned.Click += async (_, _) =>
+        {
+            if (!await Ask(this, "Reset what Auto learned?",
+                    "Auto forgets how much airflow this card needs at each power level, its thermal model and the model's correction. " +
+                    "Until it relearns, the fans start from the built-in estimate and the temperature correction, so they may run a " +
+                    "little louder or move more for a while. The model is used again after about 3 minutes of Auto.", "Reset", "Cancel")) return;
+            await Message(this, "Reset what Auto learned", resetLearning() is { } why ? $"Not reset: {why}." : "Done: Auto is learning this card from scratch.");
+        };
         ToolTip.SetTip(learnedModel, "Auto learns how fast power heats this card and how much the fans cool it, and uses that to " +
                                      "correct its starting fan speed for any target. Takes about 3 minutes of use to start, and is kept between sessions.");
         var powerLimit = Num("Power limit (% of the card's default)", current.PowerLimitPercent, 5);
@@ -443,7 +456,7 @@ internal sealed class SettingsWindow : Window
             activityGrid,
             activityPower, activityCap,
             Caption("When Auto can't tell what you're doing (no load readings), it uses these:"),
-            Pairs((smartHot, smartCore), (smartPriority, smartInput)), smartIdle, smartIdleBelow, learnedModel,
+            Pairs((smartHot, smartCore), (smartPriority, smartInput)), smartIdle, smartIdleBelow, learnedModel, resetLearned,
             curveFold,
             Section("Failsafes (all modes that write)"), Pairs((failCore, failHot), (failMem, null)),
             assistFold,
