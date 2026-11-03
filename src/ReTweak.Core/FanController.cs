@@ -81,6 +81,17 @@ public sealed partial class FanController : IDisposable
 
     /// <summary>Airflow the card needs per power level, learned in Auto; persist it with <see cref="AirflowModel.Corrections"/>.</summary>
     public AirflowModel Airflow { get; } = new();
+    /// <summary>
+    /// What the thermal model gets wrong per power level, learned on top of it while it steers (persist it with
+    /// <see cref="AirflowModel.Corrections"/>). The model fits one linear heat path; a bursty game's real card ran ~31 %
+    /// fan at a temperature the model wanted 50-73 % for, and nothing corrected it: the table doesn't learn while the model
+    /// steers, and the integral stops while the fans are pinned at their floor (log, 2026-10-31 to 11-03).
+    /// </summary>
+    public AirflowModel Residual { get; } = new(maxCorrection: 50);
+    /// <summary>Off for the simulation's comparison.</summary>
+    public bool LearnResidual { get; set; } = true;
+    /// <summary>How fast the correction lowers the estimate while under target (fan % per second); it raises it twice as fast.</summary>
+    public const double ResidualDownPerSecond = 0.05;
     /// <summary>Learned whenever Auto writes the fans, used only with <see cref="FanOptions.SmartLearnedModel"/>.</summary>
     public ThermalModel Thermal { get; } = new();
     private double? _modelLastC;     // the steering temperature at the last Auto tick, for the model's rate of change

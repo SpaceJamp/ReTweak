@@ -15,6 +15,12 @@ public static class AirflowStore
     public static void Save(string gpu, IReadOnlyList<double> corrections, DiagLevel level = DiagLevel.Info) =>
         Save("airflow.json", gpu, corrections.Select(c => Math.Round(c, 3)).ToArray(), "learned airflow", level);
 
+    /// <summary>The correction learned on top of the thermal model (<see cref="FanController.Residual"/>).</summary>
+    public static IReadOnlyList<double>? LoadResidual(string gpu) => Load<double[]>("airflow-residual.json", gpu, "learned model correction");
+
+    public static void SaveResidual(string gpu, IReadOnlyList<double> corrections, DiagLevel level = DiagLevel.Info) =>
+        Save("airflow-residual.json", gpu, corrections.Select(c => Math.Round(c, 3)).ToArray(), "learned model correction", level);
+
     public static ThermalModelState? LoadThermal(string gpu) => Load<ThermalModelState>("thermal.json", gpu, "thermal model");
 
     public static void SaveThermal(string gpu, ThermalModelState state, DiagLevel level = DiagLevel.Info) =>

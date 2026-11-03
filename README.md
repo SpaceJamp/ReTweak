@@ -186,7 +186,9 @@ each with its own tuning: Quiet, Balanced or Tight) under an **80 °C hotspot ce
   also fits a small physical model of your card while it runs: how fast power heats it and how much each % of fan cools
   it, relative to the room (recursive least squares, older readings fading over minutes). It answers "what fan holds this
   target at this power" for any target, and eases that in over 2 minutes as a correction to the airflow table, which keeps
-  the fast parts (look-ahead, holds through dips). It learns whenever Auto drives the fans, and at Auto's 0 RPM too once
+  the fast parts (look-ahead, holds through dips). Where the model is off (it reads warm at gaming power on a bursty game),
+  a slow correction per power level learns from the temperature itself, down while under target and twice as fast up
+  while over it (`airflow-residual.json`). It learns whenever Auto drives the fans, and at Auto's 0 RPM too once
   every fan reads 0 RPM (that's where it learns how the card cools with no fan). It starts after about 3 minutes of use
   and is kept between sessions, per GPU, in `thermal.json` next to `airflow.json`, saved every 10 minutes and when
   ReTweak exits (a reboot can end it without the exit). Once it's trusted, the dashboard shows what it says your fans need

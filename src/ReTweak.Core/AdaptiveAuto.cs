@@ -225,8 +225,14 @@ public sealed class ActivityClassifier
 public sealed class AirflowModel
 {
     public const int Buckets = 12;
-    private const double MaxCorrection = 30;
+    private readonly double MaxCorrection;
     private readonly double[] _correction = new double[Buckets];
+
+    /// <param name="maxCorrection">How far each bucket may move from the built-in estimate (fan %).</param>
+    public AirflowModel(double maxCorrection = 30) => MaxCorrection = maxCorrection;
+
+    /// <summary>The learned correction alone at this power (fan %), without the built-in estimate.</summary>
+    public double Correction(double powerFraction) => Interpolate(Math.Clamp(powerFraction, 0, 1.2));
 
     public IReadOnlyList<double> Corrections => _correction;
 

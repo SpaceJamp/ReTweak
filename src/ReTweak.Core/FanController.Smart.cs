@@ -188,7 +188,8 @@ public sealed partial class FanController
         // ran the fans to 99 % and undershot a new 62 °C target to 57.9 °C, average miss 1.48 -> 2.02 °C (simulation).
         _modelOffset += (gap - _modelOffset) * dt / (ModelEaseSeconds + dt);
         _usedModel = modelFan is not null;
-        double feedForward = tableFeedForward + _modelOffset;
+        double residual = _usedModel ? Residual.Correction(predicted) : 0;
+        double feedForward = tableFeedForward + _modelOffset + residual;
         double effective = Math.Abs(error) <= tune.DeadbandC ? 0 : error - Math.Sign(error) * tune.DeadbandC;
         if (!_smartRunning)
         {
@@ -219,12 +220,25 @@ public sealed partial class FanController
         _stableTicks = Math.Abs(error) <= Math.Max(tune.DeadbandC, 1.5) && !pinnedHigh && !pinnedLow && failsafe is null
                        && powerKnown && Math.Abs(slope) < 0.01 ? _stableTicks + 1 : 0;
         double learned = 0;
-        // Not while the model corrects the table: the correction would take back whatever the table learned, and the two
-        // would chase each other into the table's limits.
-        if (_stableTicks >= 20 && Math.Abs(_integral) > 0.5 && !_usedModel)
+        // Not the table while the model corrects it: the correction would take back whatever the table learned, and the two
+        // would chase each other into the table's limits. The residual on top of the model instead.
+        var into = _usedModel ? (LearnResidual ? Residual : null) : Airflow;
+        if (_stableTicks >= 20 && Math.Abs(_integral) > 0.5 && into is not null)
         {
-            learned = Airflow.Learn(power, _integral * 0.02 * dt);
+            learned = into.Learn(power, _integral * 0.02 * dt);
             _integral -= learned; // the estimate rose by exactly this, so the output doesn't move
+        }
+        // Off target outside the dead band: the estimate is off at this power, and the integral may not be able to say so
+        // (it stops while the fans are pinned, and below target while the look-ahead leads, which on a bursty game is nearly
+        // always: it sat at 0 under a 95 % estimate, simulation 2026-11-03). A slow correction at the power the estimate
+        // was made for, never frozen: down at most to the floor, up faster than down; heat on its way still meets the
+        // proportional term, the ceiling and the failsafes.
+        else if (_usedModel && LearnResidual && powerKnown && failsafe is null && effective != 0)
+        {
+            if (effective < 0 && feedForward > _range.Min)
+                learned = Residual.Learn(predicted, -Math.Min(ResidualDownPerSecond * dt, feedForward - _range.Min));
+            else if (effective > 0 && feedForward < _range.Max)
+                learned = Residual.Learn(predicted, Math.Min(2 * ResidualDownPerSecond * dt, _range.Max - feedForward));
         }
 
         // Small moves are the temperature's wobble: hold. On the uncapped demand, so full speed is left as easily as it's
@@ -245,7 +259,8 @@ public sealed partial class FanController
             model = new
             {
                 samples = Thermal.Samples, used = _usedModel, fanForTarget = modelFan is double f ? Math.Round(f, 1) : (double?)null,
-                tableFan = Math.Round(tableFeedForward, 1), offset = Math.Round(_modelOffset, 2), roomC = Math.Round(Thermal.RoomC, 1),
+                tableFan = Math.Round(tableFeedForward, 1), offset = Math.Round(_modelOffset, 2), residual = Math.Round(residual, 2),
+                roomC = Math.Round(Thermal.RoomC, 1),
                 steadyAtFanC = _applied is int a && Thermal.SteadyC(power, a) is double ss ? Math.Round(ss, 1) : (double?)null,
             },
         };
