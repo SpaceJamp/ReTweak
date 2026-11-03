@@ -60,6 +60,9 @@ public sealed partial class MainWindow : Window
             _tray = new TrayIcon();
             Notifications.Tray = _tray;
             ViewModel.StatusChanged += UpdateTray;
+            // And once a second: a change throttled away (two within 2 s) or one that isn't a status change (the connector's
+            // watts) waited for the next status change, which may not come (review).
+            ViewModel.FanChanged += UpdateTray;
             UpdateTray();
             _tray.OpenRequested += ShowFromTray;
             _tray.ExitRequested += ExitApp;

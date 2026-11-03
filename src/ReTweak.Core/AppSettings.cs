@@ -78,7 +78,7 @@ public sealed record AppSettings
 
     /// <summary>
     /// Settings this build doesn't know, kept and written back unchanged: an older build saving used to drop them (a test
-    /// build from before the disclaimer lost its accepted version, 2026-10-30). Top level only.
+    /// build from before the disclaimer lost its accepted version, 2026-10-30). Here and in Fans and Alerts.
     /// </summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Unknown { get; init; }
