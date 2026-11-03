@@ -92,6 +92,8 @@ public sealed partial class FanController : IDisposable
     public bool LearnResidual { get; set; } = true;
     /// <summary>How fast the correction lowers the estimate while under target (fan % per second); it raises it twice as fast.</summary>
     public const double ResidualDownPerSecond = 0.05;
+    private const double TempTrendSeconds = 20, ClimbingCPerSecond = 0.3; // a cold warm-up climbs ~1.5 °C/s until near steady; a game's bursts average under this
+    private double _tempTrend;       // the steering temperature's rate of change, averaged over TempTrendSeconds (°C/s)
     /// <summary>Learned whenever Auto writes the fans, used only with <see cref="FanOptions.SmartLearnedModel"/>.</summary>
     public ThermalModel Thermal { get; } = new();
     private double? _modelLastC;     // the steering temperature at the last Auto tick, for the model's rate of change
