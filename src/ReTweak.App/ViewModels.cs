@@ -374,7 +374,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         // From the card, not the settings: also shows offsets another tool (or an earlier run) left set.
         // NVML can't read the cap back: the one this window set (as administrator), or the Linux service's, never just the
         // setting (unelevated or not in control, nothing is set, and the tile said it was).
-        CoreOffset = string.Join(" · ", new[] { OffsetText(false), (_control.CoreClockCap ?? _serviceCap) is int cap ? $"undervolt cap {cap} MHz" : "" }
+        CoreOffset = string.Join(" · ", new[] { OffsetText(false), (_control.CoreClockCap ?? _serviceCap) is int cap ? $"capped at {cap} MHz" : "" }
                                          .Where(t => t.Length > 0));
         MemoryOffset = OffsetText(true);
         ClockLimit = s.ClockLimitReasons is ulong r && ClockLimits.Describe(r) is { Length: > 0 } why ? $"held back by {why}" : "";

@@ -84,14 +84,20 @@ public sealed class GpuControl : IDisposable
         // A limit an earlier run held that isn't yours (an activity's, a cut), left by a crash or End task: treat it as
         // ours, so yours goes back even at 100 %, which the start otherwise leaves alone (review, 2026-11-01).
         if (!_appliedOnce && InControl && ReadHeld() is int held) _powerLimitApplied = held;
+        // A cap an earlier run set stays on the card after exit (until a reboot): with none wanted now (the setting turned off
+        // by --set, or in Settings without ReTweak running), remove it at start instead of leaving the card capped.
+        bool capMaybeLeft = !_appliedOnce && File.Exists(CapHeldFile);
         _appliedOnce = true;
         _settings = settings;
         ApplyPowerLimit(EffectivePowerLimit(settings, Fan?.SmartProfile));
         // No overclocking, not even for a moment: the cap goes on before a positive core offset and comes off after it,
         // and a positive offset is only written under a cap that's really set (otherwise it'd raise the top clock).
-        bool capChanged = before is not null && (before.UndervoltEnabled != settings.UndervoltEnabled || before.CoreClockCapMhz != settings.CoreClockCapMhz);
-        if (settings.UndervoltEnabled) ApplyCoreClockCap(EffectiveCap(settings, Fan?.SmartProfile), capChanged);
-        int core = settings.CoreClockOffsetMhz > 0 && _capApplied is not > 0 ? 0 : settings.CoreClockOffsetMhz;
+        bool capChanged = before is not null && (before.UndervoltEnabled != settings.UndervoltEnabled || before.CoreClockCapMhz != settings.CoreClockCapMhz
+                                                 || (before.CapAtRatedBoost != settings.CapAtRatedBoost && RatedBoost is not null));
+        int? wantCap = WantedCap(settings, Fan?.SmartProfile, RatedBoost);
+        if (wantCap is int capMhz) ApplyCoreClockCap(capMhz, capChanged);
+        // The undervolt's own cap, not just any: the rated-boost cap alone doesn't make a positive offset an undervolt.
+        int core = settings.CoreClockOffsetMhz > 0 && !(settings.UndervoltEnabled && _capApplied is > 0) ? 0 : settings.CoreClockOffsetMhz;
         if (core != settings.CoreClockOffsetMhz && InControl)
             Diag.Warn(DiagCategory.Settings, "positive core offset not set: the undervolt's clock cap isn't on", new { mhz = settings.CoreClockOffsetMhz });
         // A positive offset held back for a missing cap is written as 0 even at start: one an earlier run left would run uncapped.
@@ -99,7 +105,7 @@ public sealed class GpuControl : IDisposable
                          core != settings.CoreClockOffsetMhz || before is not null && before.CoreClockOffsetMhz != settings.CoreClockOffsetMhz);
         ApplyClockOffset(memory: true, Math.Min(0, settings.MemoryClockOffsetMhz), ref _memoryOffsetApplied,
                          before is not null && before.MemoryClockOffsetMhz != settings.MemoryClockOffsetMhz);
-        if (!settings.UndervoltEnabled) ApplyCoreClockCap(0, capChanged);
+        if (wantCap is null) ApplyCoreClockCap(0, capChanged || capMaybeLeft);
         if (Fan is not null) Fan.Options = settings.Fans;
     }
 
@@ -128,16 +134,20 @@ public sealed class GpuControl : IDisposable
         if (!_cuts.Active) ApplyPowerLimit(WantedPowerLimit);
         // And its own undervolt cap: written when it changes (the cap stays set, so a positive offset stays capped).
         // At most every 10 s: a cap the card keeps refusing was written and logged every second (review, 2026-11-02).
-        if (_settings.UndervoltEnabled && Environment.TickCount64 >= _nextCapWrite)
+        if (Environment.TickCount64 >= _nextCapWrite)
         {
-            int want = EffectiveCap(_settings, Fan.SmartProfile);
+            int? want = WantedCap(_settings, Fan.SmartProfile, RatedBoost);
             bool offsetHeldBack = _settings.CoreClockOffsetMhz > 0 && _coreOffsetApplied != _settings.CoreClockOffsetMhz;
-            if (want != _capApplied || offsetHeldBack)
+            // A positive offset still on the card after it was lowered (the driver refused the write): retried, never left.
+            bool offsetLeft = _coreOffsetApplied > 0 && _coreOffsetApplied != _settings.CoreClockOffsetMhz;
+            if ((want is int w && w != _capApplied) || offsetHeldBack || offsetLeft)
             {
                 _nextCapWrite = Environment.TickCount64 + 10_000;
-                ApplyCoreClockCap(want);
+                if (want is int capNow) ApplyCoreClockCap(capNow);
                 // A positive offset held back while the cap was missing (after sleep, a driver reset) goes back on with it.
-                if (offsetHeldBack && _capApplied > 0) Apply(_settings);
+                if ((offsetHeldBack && _capApplied > 0) || offsetLeft) Apply(_settings);
+                // Refused (no clock range, or the driver says no): every 5 minutes, not 10 s, now that it's on by default.
+                if (want is int asked && _capApplied != asked) _nextCapWrite = Environment.TickCount64 + 300_000;
             }
         }
         // Saved every 10 minutes as well as at exit: a reboot or shutdown ends ReTweak without that, and the thermal model
@@ -223,6 +233,20 @@ public sealed class GpuControl : IDisposable
     /// <summary>
     /// The undervolt's clock cap to hold now (MHz): the activity's own, like <see cref="EffectivePowerLimit"/>; otherwise yours.
     /// </summary>
+    /// <summary>
+    /// The clock cap to hold now (MHz), or null for none: the undervolt's (or the activity's), and never above the rated
+    /// boost while <see cref="AppSettings.CapAtRatedBoost"/> is on and the driver reports it.
+    /// </summary>
+    public static int? WantedCap(AppSettings s, ActivityProfile? profile, int? ratedBoost)
+    {
+        int? cap = s.UndervoltEnabled ? EffectiveCap(s, profile) : null;
+        if (s.CapAtRatedBoost && ratedBoost is int boost && boost > 0) cap = cap is int c ? Math.Min(c, boost) : boost;
+        return cap;
+    }
+
+    /// <summary>The card's rated boost clock (MHz), or null where the driver won't say (Linux).</summary>
+    public int? RatedBoost => _monitor.RatedCoreClocks(_gpu)?.Boost;
+
     public static int EffectiveCap(AppSettings s, ActivityProfile? profile) =>
         s.Fans.Mode == FanMode.Smart && s.Fans.AdaptToActivity && profile?.CoreClockCapMhz is int c ? c : s.CoreClockCapMhz;
 
@@ -230,6 +254,18 @@ public sealed class GpuControl : IDisposable
 
     /// <summary>Where a limit this ReTweak holds that isn't yours is recorded (per GPU), for the next start.</summary>
     private string HeldFile => Path.Combine(AppSettings.Folder, $"power-held-{_gpu}.txt");
+    /// <summary>There while a clock cap ReTweak set may still be on the card (it outlives the process, not a reboot).</summary>
+    private string CapHeldFile => Path.Combine(AppSettings.Folder, $"clock-cap-held-{_gpu}.txt");
+
+    private void RememberCap(bool set)
+    {
+        try
+        {
+            if (set) TrustedPaths.WriteFileSafely(CapHeldFile, "1");
+            else if (File.Exists(CapHeldFile)) File.Delete(CapHeldFile);
+        }
+        catch (Exception ex) { Diag.Debug(DiagCategory.Settings, "couldn't record the clock cap", new { ex.Message }); }
+    }
 
     private void RememberHeld(int? percent)
     {
@@ -276,24 +312,25 @@ public sealed class GpuControl : IDisposable
         {
             if (_coreOffsetApplied > 0)
             {
-                Diag.Warn(DiagCategory.Settings, "undervolt cap kept: a positive core offset is still set", new { offset = _coreOffsetApplied });
+                Diag.Warn(DiagCategory.Settings, "clock cap kept: a positive core offset is still set", new { offset = _coreOffsetApplied });
                 return;
             }
             string? why = _monitor.SetCoreClockCap(_gpu, 0, null);
-            if (why is null) _capApplied = 0;
-            Diag.Write(why is null ? DiagLevel.Info : DiagLevel.Warn, DiagCategory.Settings, why is null ? "undervolt cap removed" : "undervolt cap not removed", new { error = why });
+            if (why is null) { _capApplied = 0; RememberCap(false); }
+            Diag.Write(why is null ? DiagLevel.Info : DiagLevel.Warn, DiagCategory.Settings, why is null ? "clock cap removed" : "clock cap not removed", new { error = why });
             return;
         }
         if (_monitor.CoreClockRange(_gpu) is not var (min, max))
         {
-            Diag.Warn(DiagCategory.Settings, "undervolt cap not set", new { mhz, error = "the card doesn't report its clock range" });
+            Diag.Warn(DiagCategory.Settings, "clock cap not set", new { mhz, boostCap = _settings.CapAtRatedBoost, error = "the card doesn't report its clock range" });
             return;
         }
         int cap = Math.Clamp(mhz, min, max);
         string? error = _monitor.SetCoreClockCap(_gpu, min, cap);
-        if (error is null) (_capApplied, _capSet) = (mhz, cap);
+        if (error is null) { (_capApplied, _capSet) = (mhz, cap); RememberCap(true); }
         Diag.Write(error is null ? DiagLevel.Info : DiagLevel.Warn, DiagCategory.Settings,
-                   error is null ? "undervolt cap set" : "undervolt cap not set", new { mhz, cap, range = $"{min}-{max}", error });
+                   error is null ? "clock cap set" : "clock cap not set",
+                   new { mhz, cap, range = $"{min}-{max}", undervolt = _settings.UndervoltEnabled, boostCap = _settings.CapAtRatedBoost, error });
     }
 
     private void ApplyClockOffset(bool memory, int mhz, ref int? applied, bool changed = false)

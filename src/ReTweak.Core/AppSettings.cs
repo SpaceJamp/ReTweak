@@ -57,6 +57,13 @@ public sealed record AppSettings
     /// picks it. Like the offsets, the cap stays set after ReTweak exits, until it's turned off or the PC restarts.
     /// </summary>
     public bool UndervoltEnabled { get; init; }
+
+    /// <summary>
+    /// The core clock never above the card's rated boost (2,760 MHz on an RTX 5080 Astral OC), through the same clock cap the
+    /// undervolt uses: GPU Boost otherwise runs past it when there's headroom (~2,900 MHz in games, log 2026-11-03). On by
+    /// default; with the undervolt on, the lower of the two caps holds. Needs the driver to report the rated boost (Windows).
+    /// </summary>
+    public bool CapAtRatedBoost { get; init; } = true;
     public int CoreClockCapMhz { get; init; } = 2700;
     public const int CoreClockCapMinMhz = 500, CoreClockCapMaxMhz = 4000;
 
