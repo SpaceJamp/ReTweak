@@ -180,6 +180,11 @@ public sealed class ActivityClassifier
         // and took Compute's settings (Hogwarts Legacy, 2026-10-27). Renders are still caught by name above.
         if (load >= 85 && swing < 0.03 && !fullscreen && _current != ActivityKind.Gaming)
             return (ActivityKind.Compute, $"steady {load:F0}% load");
+        // A game found by its load stays a game through loading screens, menus and alt-tabs until a quiet minute, as a listed
+        // game's lobby does: 37 of 63 drops to Desktop or Video lasted under 15 s, each swinging the target 65 -> 45 °C
+        // and back (log, 2026-10-31 to 11-03). Busy by load or power, as above.
+        if (_current == ActivityKind.Gaming && _quietSeconds < LightAfterQuietSeconds)
+            return (ActivityKind.Gaming, $"game held: busy {_quietSeconds} s ago");
         // Counted in seconds, not averaged: an RTX 5080 decodes YouTube at 1 % with the odd 0 % second (whole percents
         // only), and reads exactly 0 with nothing playing. A 1 % average fell short in 82 of 111 ten-second windows of a
         // real recording (2026-10-24), flipping to Desktop 13 times in 27 min; the fewest active seconds was 5 of 10.

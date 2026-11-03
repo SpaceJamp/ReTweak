@@ -1577,15 +1577,19 @@ static class Simulate
               $"{busyBefore}% before, peak {busyPeak}%, then down {busyFall}% towards the higher target; " +
               $"lobby {busy.HotspotC[99] - 1.33:F1} °C average against a 40 °C target");
 
-        // A loading screen in the middle of a game must not drop to Desktop; a real exit does, after 15 s.
+        // A loading screen, a menu or an alt-tab in the middle of a game must not drop to Desktop or Video (37 of 63 drops
+        // lasted under 15 s, log 2026-11-03); a real exit does, after a quiet minute and the usual 15 s.
         var cls = new ActivityClassifier();
         foreach (var s in Repeat(20, i => S(75 + i % 9, 0.62 + (i % 4) * 0.06, fs: true, app: "game"))) cls.Update(s);
         foreach (var s in Repeat(10, _ => S(8, 0.1, fs: true, app: "game"))) cls.Update(s);
         var afterLoading = cls.Current;
-        foreach (var s in Repeat(25, _ => S(6, 0.08, app: "explorer"))) cls.Update(s);
-        Check("Activity: a 10 s loading screen keeps Gaming; leaving the game drops it after a while",
-              afterLoading == ActivityKind.Gaming && cls.Current is ActivityKind.Desktop or ActivityKind.Idle,
-              $"after loading screen: {afterLoading}; after 25 s on the desktop: {cls.Current}");
+        foreach (var s in Repeat(20, i => S(60 + i % 7, 0.55, app: "game"))) cls.Update(s);
+        foreach (var s in Repeat(40, _ => S(15, 0.12, app: "chrome"))) cls.Update(s);                // alt-tab, 40 s
+        var afterAltTab = cls.Current;
+        foreach (var s in Repeat(40, _ => S(6, 0.08, app: "explorer"))) cls.Update(s);
+        Check("Activity: a loading screen or a 40 s alt-tab keeps Gaming; leaving the game drops it after a quiet minute",
+              afterLoading == ActivityKind.Gaming && afterAltTab == ActivityKind.Gaming && cls.Current is ActivityKind.Desktop or ActivityKind.Idle,
+              $"after loading screen: {afterLoading}; after a 40 s alt-tab: {afterAltTab}; after 80 s on the desktop: {cls.Current}");
 
         // ---- strategy per activity ----
         var auto = new FanOptions { Mode = FanMode.Smart };
