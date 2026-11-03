@@ -428,14 +428,17 @@ public sealed class GpuControl : IDisposable
     public string? ResetLearned()
     {
         if (Fan is null) return "this card reports no fans";
-        if (CanWrite && !InControl) return "another ReTweak controls the fans (on Linux, the service: its own learning is root's)";
+        // Only the ReTweak driving the fans: another one (an elevated --run, the Linux service with its own root files) keeps
+        // its learning in memory and saves it back over a reset made here (review, 2026-11-03).
+        if (!InControl) return CanWrite ? "another ReTweak controls the fans (on Linux, the service: its learning is root's own)"
+                                        : "this ReTweak isn't controlling the fans (run it as administrator, or root on Linux)";
         Fan.ResetLearning();
         ModelAccuracy.Clear();
-        AirflowStore.Save(_gpuName, Fan.Airflow.Corrections);
-        AirflowStore.SaveThermal(_gpuName, Fan.Thermal.State);
-        AirflowStore.SaveResidual(_gpuName, Fan.Residual.Corrections);
-        Diag.Info(DiagCategory.Fan, "learning reset", new { gpu = _gpuName });
-        return null;
+        string? error = AirflowStore.Save(_gpuName, Fan.Airflow.Corrections) ?? AirflowStore.SaveThermal(_gpuName, Fan.Thermal.State)
+                        ?? AirflowStore.SaveResidual(_gpuName, Fan.Residual.Corrections);
+        Diag.Info(DiagCategory.Fan, "learning reset", new { gpu = _gpuName, error });
+        // Forgotten here either way; the files keep the old learning until the next save (every 10 minutes and at exit).
+        return error is null ? null : $"it was reset here but not saved ({error}); the next save retries";
     }
 
     private void SaveLearned(DiagLevel level = DiagLevel.Info)

@@ -1905,8 +1905,24 @@ static class Simulate
         bool forgotten = !resetFc.Thermal.Trusted && resetFc.Thermal.Samples == 0 && resetFc.Thermal.FanFor(0.75, gTarget) is null
                          && resetFc.Airflow.Corrections.All(c => c == 0) && resetFc.Residual.Corrections.All(c => c == 0)
                          && resetFc.Thermal.Parameters.SequenceEqual(newModel.Parameters) && resetFc.Thermal.RoomC == newModel.RoomC;
-        Check("Reset what Auto learned: the table, the model and its correction are forgotten; the model starts over",
-              learnedBefore && forgotten, $"learned before: {learnedBefore}; forgotten: {forgotten} ({resetFc.Thermal.Samples} readings)");
+        // Hot, over target, fans driven: a reset mid-run doesn't step them down (the bumpless start holds the output) and the
+        // old integral isn't learned into the cleared table.
+        var hotFans = new FakeFans();
+        using var hotFc = hotFans.Make(auto, range: (30, 100));
+        hotFc.Airflow.Learn(0.75, 25);
+        FanTemps Hot() => new(62, 70, null, 70, 0.75);   // on target: the output is the learned estimate
+        for (int t = 0; t < 120; t++) { hotFans.Now += TimeSpan.FromSeconds(1); hotFc.Tick(Hot()); }
+        int beforeReset = hotFans.Speed ?? -1;
+        hotFc.ResetLearning();
+        hotFans.Now += TimeSpan.FromSeconds(1);
+        hotFc.Tick(Hot());
+        int afterReset = hotFans.Speed ?? -1;
+        for (int t = 0; t < 30; t++) { hotFans.Now += TimeSpan.FromSeconds(1); hotFc.Tick(Hot()); }
+        bool noStep = Math.Abs(afterReset - beforeReset) <= 2 && hotFans.Speed >= beforeReset - 2;
+        Check("Reset what Auto learned: the table, the model and its correction are forgotten; the model starts over; hot fans don't step down",
+              learnedBefore && forgotten && noStep,
+              $"learned before: {learnedBefore}; forgotten: {forgotten} ({resetFc.Thermal.Samples} readings); " +
+              $"hot: {beforeReset}% before, {afterReset}% the tick after, {hotFans.Speed}% 30 s later");
 
         var acc = new ModelAccuracy();
         for (int i = 0; i < 4; i++) acc.Add(66, 65, 66);           // reads 1 °C warm

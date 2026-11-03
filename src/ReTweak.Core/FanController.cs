@@ -91,11 +91,18 @@ public sealed partial class FanController : IDisposable
     /// <summary>Forgets everything Auto learned about this card: the airflow table, the thermal model and its correction.</summary>
     public void ResetLearning()
     {
-        Airflow.Clear();
-        Residual.Clear();
-        Thermal.Reset();
-        _modelOffset = 0;
-        _modelLastC = null;
+        // Under the gate: an exit on another thread saves the model, and must not save it half cleared.
+        lock (_gate)
+        {
+            Airflow.Clear();
+            Residual.Clear();
+            Thermal.Reset();
+            _modelOffset = 0;
+            _modelLastC = null;
+            // Start over as at a takeover: the bumpless start puts the integral where the fans are, so clearing the estimate
+            // doesn't step them down while the card is hot; nothing learned before is learned into the cleared table.
+            (_smartRunning, _stableTicks, _heldDemand) = (false, 0, null);
+        }
     }
 
     /// <summary>Off for the simulation's comparison.</summary>
