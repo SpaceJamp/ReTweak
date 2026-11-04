@@ -151,7 +151,9 @@ public sealed class SettingsFollower
         // the FIFO's still stuck (review, 2026-11-03).
         _blocked.RemoveAll(b => b.Read.IsCompleted);
         if (_blocked.Count(b => b.Path == path) >= MaxBlocked) return (null, true, null);
-        var read = Task.Run(() => (Settings: _load(path), Problems: AppSettings.LoadProblems));
+        // Its own thread, not the pool's: on a 2-core machine two or three stuck reads used up the pool, and the next read
+        // waited on thread injection past the timeout, so a fixed file was never applied (seen on CI, 2026-11-04).
+        var read = Task.Factory.StartNew(() => (Settings: _load(path), Problems: AppSettings.LoadProblems), TaskCreationOptions.LongRunning);
         if (!read.Wait(_timeout))
         {
             _blocked.Add((read, path));

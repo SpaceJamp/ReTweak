@@ -965,7 +965,7 @@ static class Simulate
             using var never = new ManualResetEventSlim(false);
             string stuckPath = windowFile;
             var fifo = new SettingsFollower(ownerPath, load: p => { if (p == stuckPath) { Interlocked.Increment(ref started); never.Wait(); return null; } return AppSettings.Load(p); },
-                                            timeout: TimeSpan.FromMilliseconds(500)); // room for the fixed file's real read on a slow CI runner
+                                            timeout: TimeSpan.FromMilliseconds(20));
             Write("""{ "PowerLimitPercent": 55 }""");
             for (int i = 0; i < 10; i++) fifo.Check();
             int stuck = started;
