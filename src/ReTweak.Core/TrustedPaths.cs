@@ -122,7 +122,9 @@ public static partial class TrustedPaths
     public static void WriteFileSafely(string path, string contents)
     {
         string folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
-        if (!IsPlainPath(folder)) throw new IOException($"{folder} is (or is inside) a junction or symlink; not writing there.");
+        // Elevated only: unelevated there's nothing to defend, and a symlinked home (/home -> /var/home, dotfile managers)
+        // made every save fail (review, 2026-11-03).
+        if (IsElevated && !IsPlainPath(folder)) throw new IOException($"{folder} is (or is inside) a junction or symlink; not writing there.");
         Directory.CreateDirectory(folder);
         using var hold = HoldPlainFolder(folder); // nothing can swap the folders between the check and the write
         string tmp = $"{path}.{Guid.NewGuid():N}.tmp";

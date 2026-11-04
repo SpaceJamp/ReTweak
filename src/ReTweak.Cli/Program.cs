@@ -24,7 +24,11 @@ using ReTweak.Core;
 
 // --debug: full diagnostic log (JSON lines) to %LocalAppData%\ReTweak\diagnostics, like the app's --debug.
 // --run also follows the saved DiagnosticsLevel, like the app (Settings -> Diagnostics, or --set DiagnosticsLevel Info).
-var diagLevel = args.Contains("--debug") ? DiagLevel.Trace : args.Contains("--run") ? AppSettings.Load(OperatingSystem.IsLinux() ? ServiceLink.FollowedSettings(out _) : null).DiagnosticsLevel : DiagLevel.Off;
+var diagLevel = args.Contains("--debug") ? DiagLevel.Trace : args.Contains("--run") ? RunDiagLevel() : DiagLevel.Off;
+// The followed file through the follower's timed read: a FIFO there blocked the service here, before any fan, power or
+// cut was applied (review, 2026-11-03).
+static DiagLevel RunDiagLevel() => OperatingSystem.IsLinux() && new SettingsFollower() is { FollowedPath: not null } f
+    ? f.Initial()?.DiagnosticsLevel ?? DiagLevel.Off : AppSettings.Load().DiagnosticsLevel;
 if (diagLevel != DiagLevel.Off)
 {
     // Same rule as the app: elevated, only into the admin-only %ProgramData% folder. Root on Linux: /var/log, root-only already.
@@ -181,7 +185,8 @@ if (setIdx >= 0)
     {
         var changed = AppSettings.Load().With(args[setIdx + 1], args[setIdx + 2]);
         changed.Save();
-        Console.WriteLine($"Saved {args[setIdx + 1]} = {args[setIdx + 2]} to {AppSettings.FilePath}. A running --run or app picks it up when restarted.");
+        Console.WriteLine($"Saved {args[setIdx + 1]} = {args[setIdx + 2]} to {AppSettings.FilePath}. A running --run or app picks it up when restarted " +
+                          "(the Linux service following this file: within 5 s).");
         // The service follows the window's file once turned on from it: root's own file doesn't reach it then.
         if (OperatingSystem.IsLinux() && ServiceLink.FollowedSettings(out _) is { } followed)
             Console.WriteLine($"Note: the service follows {followed} (the window's settings), not this file: change it in the window.");
@@ -301,14 +306,19 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
     // Linux service: the window's settings file when it was turned on from there (ServiceLink), else root's own.
     var follower = saved && OperatingSystem.IsLinux() ? new SettingsFollower() : null;
     string? follow = follower?.FollowedPath;
+    bool usingFollowed = false; // the followed file has been read, so the status can name it
     if (saved)
     {
         if (follower?.Refused is { } refused) Console.WriteLine($"Not following the window's settings: {refused}");
-        settings = follower?.Initial() ?? AppSettings.Load(); // root's own if the window's won't read
+        var initial = follower?.Initial();
+        settings = initial ?? AppSettings.Load(); // root's own if the window's won't read
+        usingFollowed = initial is not null;
         // Under sudo this is root's home (/root/.local/share/...), not yours: say which file, so defaults aren't a surprise.
-        string file = follow ?? AppSettings.FilePath;
-        Console.WriteLine(follow is not null ? $"Settings: following {file} (the window's; changes there apply within 5 s)"
-                          : File.Exists(file) ? $"Settings: {file}" : $"Settings: {file} not found, using defaults");
+        string own = AppSettings.FilePath;
+        Console.WriteLine(follow is not null && usingFollowed ? $"Settings: following {follow} (the window's; changes there apply within 5 s)"
+                          // Said, not claimed: it said "following" while running on root's own file (review, 2026-11-03).
+                          : follow is not null ? $"Settings: following {follow}, but it won't read now: using {(File.Exists(own) ? own : "defaults")} until it does"
+                          : File.Exists(own) ? $"Settings: {own}" : $"Settings: {own} not found, using defaults");
         foreach (var problem in AppSettings.LoadProblems) Console.WriteLine($"settings: {problem}");
     }
     else if (mode.Equals("curve", StringComparison.OrdinalIgnoreCase)) settings = new() { Fans = new() { Mode = FanMode.Curve } };
@@ -380,6 +390,7 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
             }
             else if (what == SettingsFollower.Outcome.Applied && fresh is not null)
             {
+                usingFollowed = true;
                 settings = fresh;
                 control.Apply(settings);
                 alerts.Options = settings.Alerts;
@@ -393,7 +404,7 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
         if (saved && OperatingSystem.IsLinux() && GpuControl.CanWrite && control.InControl)
             ServiceLink.WriteStatus(new(DateTime.UtcNow, BuildInfo.Display, st.Mode, st.Text,
                 control.EmergencyActive || control.ConnectorCutActive ? AlertSeverity.Critical : st.Severity,
-                settings.PowerLimitPercent, control.EmergencyActive || control.ConnectorCutActive, follow, alerts.Active, control.CoreClockCap));
+                settings.PowerLimitPercent, control.EmergencyActive || control.ConnectorCutActive, usingFollowed ? follow : null, alerts.Active, control.CoreClockCap));
         // To a terminal, every second; to a log (the systemd journal), only when the status changes.
         if (!Console.IsOutputRedirected || st.Text != lastText)
             Console.WriteLine($"{DateTime.Now:HH:mm:ss}  core {s.CoreTempC:F1} °C  fans {string.Join("/", s.FanPercents.Select(f => $"{f}%"))}  {st.Text}");

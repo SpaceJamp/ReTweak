@@ -69,6 +69,9 @@ public sealed partial class FanController
         _easedTarget = _easedTarget is double et ? et + (primaryTarget - et) * dt / (TargetEaseSeconds + dt) : primaryTarget;
         primaryTarget = _easedTarget.Value;
         double primaryLimit = targetScale ? o.FailsafeHotspotC : o.FailsafeTempC;
+        // Under the failsafe it steers to: on the core's scale (no hotspot) a high activity target (100 - 8 = 92) sat above
+        // the 88 °C core failsafe, and the votes flipped so the fans fell as it heated (review, 2026-11-03).
+        primaryTarget = Math.Min(primaryTarget, primaryLimit - 3); // 3 °C: the reading's noise grazed a 1 °C margin
         double span = primaryLimit - primaryTarget;
 
         // 2. Every sensor votes, scaled to its own headroom: 0 = at its target, span = at its limit.
@@ -145,7 +148,7 @@ public sealed partial class FanController
         double? tempRate = null; // °C/s, back-to-back Auto ticks only
         void Learn(double? fanFraction)
         {
-            if (_modelLastC is double lastC && _modelLastTick == _ticks - 1)
+            if (_modelLastC is double lastC && _modelLastTick == _ticks - 1 && dt > 0)
             {
                 tempRate = (smoothedC - lastC) / dt;
                 _tempTrend += (tempRate.Value - _tempTrend) * dt / (TempTrendSeconds + dt);
