@@ -105,7 +105,7 @@ public sealed class GpuControl : IDisposable
                          core != settings.CoreClockOffsetMhz || before is not null && before.CoreClockOffsetMhz != settings.CoreClockOffsetMhz);
         ApplyClockOffset(memory: true, Math.Min(0, settings.MemoryClockOffsetMhz), ref _memoryOffsetApplied,
                          before is not null && before.MemoryClockOffsetMhz != settings.MemoryClockOffsetMhz);
-        if (wantCap is null) ApplyCoreClockCap(0, capChanged || capMaybeLeft);
+        if (wantCap is null) ApplyCoreClockCap(0, capChanged || capMaybeLeft || (_capApplied is null && File.Exists(CapHeldFile)));
         if (Fan is not null) Fan.Options = settings.Fans;
     }
 
@@ -129,7 +129,8 @@ public sealed class GpuControl : IDisposable
             Fan.ReleaseToDriver();
             st = new(Fan.Options.Mode, null, $"Fan control error: {ex.Message}. The driver has the fans.", AlertSeverity.Warning);
         }
-        PowerGuard(st);
+        // Only the ReTweak driving the card cuts: another one's cut failed and said "couldn't be lowered" (review, 2026-11-03).
+        if (InControl) PowerGuard(st);
         // What you're doing can set its own power limit (Auto, per activity): written when it changes, never during a cut.
         if (!_cuts.Active) ApplyPowerLimit(WantedPowerLimit);
         // And its own undervolt cap: written when it changes (the cap stays set, so a positive offset stays capped).
@@ -137,13 +138,19 @@ public sealed class GpuControl : IDisposable
         if (Environment.TickCount64 >= _nextCapWrite)
         {
             int? want = WantedCap(_settings, Fan.SmartProfile, RatedBoost);
-            bool offsetHeldBack = _settings.CoreClockOffsetMhz > 0 && _coreOffsetApplied != _settings.CoreClockOffsetMhz;
+            // The offset Apply wants on the card: 0 for a positive one without the undervolt (compared with the setting, a
+            // refused write of that 0 was never retried, review 2026-11-03).
+            int wantOffset = _settings.CoreClockOffsetMhz > 0 && !_settings.UndervoltEnabled ? 0 : _settings.CoreClockOffsetMhz;
+            bool offsetHeldBack = wantOffset > 0 && _coreOffsetApplied != wantOffset;
             // A positive offset still on the card after it was lowered (the driver refused the write): retried, never left.
-            bool offsetLeft = _coreOffsetApplied > 0 && _coreOffsetApplied != _settings.CoreClockOffsetMhz;
-            if ((want is int w && w != _capApplied) || offsetHeldBack || offsetLeft)
+            bool offsetLeft = _coreOffsetApplied > 0 && _coreOffsetApplied != wantOffset;
+            // A cap to remove that the driver refused to: retried too (it stays set after exit, until a reboot).
+            bool capLeft = want is null && _capApplied > 0;
+            if ((want is int w && w != _capApplied) || offsetHeldBack || offsetLeft || capLeft)
             {
                 _nextCapWrite = Environment.TickCount64 + 10_000;
                 if (want is int capNow) ApplyCoreClockCap(capNow);
+                else if (capLeft) ApplyCoreClockCap(0, changed: true);
                 // A positive offset held back while the cap was missing (after sleep, a driver reset) goes back on with it.
                 if ((offsetHeldBack && _capApplied > 0) || offsetLeft) Apply(_settings);
                 // Refused (no clock range, or the driver says no): every 5 minutes, not 10 s, now that it's on by default.
@@ -216,6 +223,8 @@ public sealed class GpuControl : IDisposable
     {
         Diag.Info(DiagCategory.Settings, "woke from sleep: writing the power limit and clock offsets again", new { asleepSeconds = (int)asleep.TotalSeconds, cut = _cuts.Active });
         _coreOffsetApplied = _memoryOffsetApplied = _capApplied = null;
+        // The hour asleep isn't one tick of cooling: the model's next lesson starts from the next reading.
+        Fan?.ForgetLastReading();
         if (!_cuts.Active) _powerLimitApplied = null;
         else if (InControl) _monitor.SetPowerLimitPercent(_gpu, 0, out _); // 0 % clamps to the driver's minimum
         Apply(_settings);
@@ -287,7 +296,8 @@ public sealed class GpuControl : IDisposable
             if (percent is int p) TrustedPaths.WriteFileSafely(HeldFile, p.ToString(System.Globalization.CultureInfo.InvariantCulture));
             else if (File.Exists(HeldFile)) File.Delete(HeldFile);
         }
-        catch (Exception ex) { Diag.Debug(DiagCategory.Settings, "couldn't record the held power limit", new { ex.Message }); }
+        // Warn: without it, a cut left by a crash isn't undone at the next start (review, 2026-11-03).
+        catch (Exception ex) { Diag.Warn(DiagCategory.Settings, "couldn't record the held power limit", new { ex.Message }); }
     }
 
     private int? ReadHeld()
@@ -394,7 +404,9 @@ public sealed class GpuControl : IDisposable
         bool earlier = OperatingSystem.IsWindows() && !_driverChecked;
         _driverChecked = true;
         if (errors.Count == 0) return;
-        int core = _monitor.ClockOffset(_gpu, false)?.Offset ?? 0, memory = _monitor.ClockOffset(_gpu, true)?.Offset ?? 0;
+        // What ReTweak set when NVML won't say (it often fails around a driver error): read as 0 hid the offset hint.
+        int core = _monitor.ClockOffset(_gpu, false)?.Offset ?? _coreOffsetApplied ?? 0,
+            memory = _monitor.ClockOffset(_gpu, true)?.Offset ?? _memoryOffsetApplied ?? 0;
         foreach (var e in errors)
             Diag.Write(earlier ? DiagLevel.Info : DiagLevel.Error, DiagCategory.Driver, earlier ? "earlier driver error" : "driver error", new
             {
@@ -406,7 +418,9 @@ public sealed class GpuControl : IDisposable
         {
             _lastDriverNotice = tick;
             Notice?.Invoke("ReTweak: NVIDIA driver error",
-                $"The driver reported an error ({errors[^1].Source}) with clock offsets set (core {core:+0;-0}, memory {memory:+0;-0} MHz). " +
+                // The event log doesn't say which card: with several, it may be another one's.
+                $"The driver reported an error ({errors[^1].Source}{(_monitor.Gpus.Count > 1 ? ", on one of your NVIDIA cards" : "")}) " +
+                $"with clock offsets set here (core {core:+0;-0}, memory {memory:+0;-0} MHz). " +
                 "If games crash or the screen flickers, lower them in Settings → Clocks.");
         }
     }
@@ -484,8 +498,9 @@ public sealed class GpuControl : IDisposable
                                         : "this ReTweak isn't controlling the fans (run it as administrator, or root on Linux)";
         Fan.ResetLearning();
         ModelAccuracy.Clear();
-        string? error = AirflowStore.Save(_gpuName, Fan.Airflow.Corrections) ?? AirflowStore.SaveThermal(_gpuName, Fan.Thermal.State)
-                        ?? AirflowStore.SaveResidual(_gpuName, Fan.Residual.Corrections);
+        var (airflow, thermal, residual) = Fan.LearnedCopy();
+        string? error = AirflowStore.Save(_gpuName, airflow) ?? AirflowStore.SaveThermal(_gpuName, thermal)
+                        ?? AirflowStore.SaveResidual(_gpuName, residual);
         Diag.Info(DiagCategory.Fan, "learning reset", new { gpu = _gpuName, error });
         // Forgotten here either way; the files keep the old learning until the next save (every 10 minutes and at exit).
         return error is null ? null : $"it was reset here but not saved ({error}); the next save retries";
@@ -494,9 +509,11 @@ public sealed class GpuControl : IDisposable
     private void SaveLearned(DiagLevel level = DiagLevel.Info)
     {
         if (Fan is null) return;
-        AirflowStore.Save(_gpuName, Fan.Airflow.Corrections, level);
-        if (Fan.Thermal.Samples > 0) AirflowStore.SaveThermal(_gpuName, Fan.Thermal.State, level);
-        if (Fan.Residual.Corrections.Any(c => c != 0)) AirflowStore.SaveResidual(_gpuName, Fan.Residual.Corrections, level);
+        // Copies under the controller's lock: the exit save can run on another thread while a tick is mid-lesson.
+        var (airflow, thermal, residual) = Fan.LearnedCopy();
+        AirflowStore.Save(_gpuName, airflow, level);
+        if (thermal.Samples > 0) AirflowStore.SaveThermal(_gpuName, thermal, level);
+        if (residual.Any(c => c != 0)) AirflowStore.SaveResidual(_gpuName, residual, level);
     }
 
     public void Dispose()

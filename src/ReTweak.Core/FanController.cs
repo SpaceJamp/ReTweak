@@ -89,6 +89,18 @@ public sealed partial class FanController : IDisposable
     /// </summary>
     public AirflowModel Residual { get; } = new(maxCorrection: 50);
     /// <summary>Forgets everything Auto learned about this card: the airflow table, the thermal model and its correction.</summary>
+    /// <summary>The learned table, model and correction, copied under the lock (for saving while ticks run).</summary>
+    public (double[] Airflow, ThermalModelState Thermal, double[] Residual) LearnedCopy()
+    {
+        lock (_gate) return ([.. Airflow.Corrections], Thermal.State, [.. Residual.Corrections]);
+    }
+
+    /// <summary>After sleep: the next reading isn't one tick after the last, so the model doesn't learn from the gap.</summary>
+    public void ForgetLastReading()
+    {
+        lock (_gate) _modelLastC = null;
+    }
+
     public void ResetLearning()
     {
         // Under the gate: an exit on another thread saves the model, and must not save it half cleared.
@@ -102,6 +114,7 @@ public sealed partial class FanController : IDisposable
             // Start over as at a takeover: the bumpless start puts the integral where the fans are, so clearing the estimate
             // doesn't step them down while the card is hot; nothing learned before is learned into the cleared table.
             (_smartRunning, _stableTicks, _heldDemand) = (false, 0, null);
+            _tempTrend = 0;
         }
     }
 
@@ -179,6 +192,7 @@ public sealed partial class FanController : IDisposable
         if (value.Source != previous.Source) _smoothed = null; // a different input: don't average across it
         if (value.Mode != FanMode.Driver) { _assisting = false; _coolSince = null; }
         if (value.Mode != FanMode.Smart || value.SmartPriority != previous.SmartPriority) _smartRunning = false;
+        if (value.Mode != FanMode.Smart) _smartIdle = false; // back in Auto, 0 RPM is entered by its own rule (60 s guard)
         if (value.Mode != previous.Mode) (_easedTarget, _slowPower) = (null, null); // entering Auto starts afresh, not from old values
         if (value.Mode != FanMode.Smart) SmartProfile = null; // its power limit applied for a tick on coming back (review, 2026-11-01)
     }
@@ -397,6 +411,8 @@ public sealed partial class FanController : IDisposable
 
     private void ResetHeld()
     {
+        // The driver had the fans: Auto takes over again bumpless, not on a stale integral (review, 2026-11-03).
+        _smartRunning = false;
         _applied = null;
         _commanded = null;
         _lastTarget = null;

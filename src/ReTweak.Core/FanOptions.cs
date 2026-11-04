@@ -210,7 +210,8 @@ public sealed record FanOptions
         if (RampUpPerSecond is < 0 or > 100 || RampDownPerSecond is < 0 or > 100) return "Ramp rates must be 0-100 %/s.";
         if (SmoothingSeconds is < 0 or > 30) return "Temperature smoothing must be 0-30 s.";
         // A failsafe at or below a safety-net threshold is fine: full speed simply arrives first.
-        if (AssistHotspotC < 50 || AssistMemoryC < 50) return "Safety-net thresholds must be at least 50 °C.";
+        // And at most 125 °C: 300 switched the safety net's step-in off (only the failsafe was left).
+        if (AssistHotspotC is < 50 or > 125 || AssistMemoryC is < 50 or > 125) return "Safety-net thresholds must be 50-125 °C.";
         if (AssistGapC is < 5 or > 60) return "Hotspot-to-core gap must be 5-60 °C.";
         if (AssistReleaseMarginC is < 1 or > 20) return "Safety-net release margin must be 1-20 °C.";
         if (AssistHoldSeconds is < 0 or > 600) return "Safety-net hold time must be 0-600 s.";
