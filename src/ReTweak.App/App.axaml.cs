@@ -54,6 +54,12 @@ public partial class App : Application
         Diagnostics.Apply(settings.DiagnosticsLevel); // before anything else, so startup problems are logged
         Diagnostics.HookCrashes();
         foreach (var problem in AppSettings.LoadProblems) Diag.Warn(DiagCategory.Settings, problem);
+        // Said, not only logged: it ran on defaults (fan mode, cut, thresholds) with nothing on screen (review, 2026-11-03).
+        if (AppSettings.LoadProblems.FirstOrDefault(p => p.StartsWith("settings.json unreadable", StringComparison.Ordinal)) is { } unreadable)
+            Avalonia.Threading.DispatcherTimer.RunOnce(() => Notifications.ShowInfo("ReTweak: settings couldn't be read",
+                $"{unreadable}. Changes aren't saved until the file is fixed or removed" +
+                (TrustedPaths.IsElevated ? "." : " (a copy is kept as settings.json.bad).")),
+                TimeSpan.FromSeconds(3));
         if (DisclaimerTerms.Accepted(settings)) { Start(desktop, settings, minimized); return; }
         // Nothing starts (no monitoring, no fan or power writes) until "use at your own risk" is accepted, once.
         Disclaimer.Create(accepted =>

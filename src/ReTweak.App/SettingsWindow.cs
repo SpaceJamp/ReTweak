@@ -57,7 +57,7 @@ internal sealed class SettingsWindow : Window
                 "Detailed: + every sensor reading, fan decision, driver-call timing",
                 "Everything: + raw 10 Hz hotspot reads (large files)",
             },
-            SelectedIndex = current.DiagnosticsLevel switch { DiagLevel.Off => 0, DiagLevel.Info => 1, DiagLevel.Debug => 2, _ => 3 },
+            SelectedIndex = DiagIndex(current.DiagnosticsLevel),
             IsEnabled = !Diagnostics.ForcedByArg,
         }, "Diagnostic log");
         var diagNote = Caption((Diagnostics.Problem is { } problem ? problem + " " : "") +
@@ -94,7 +94,15 @@ internal sealed class SettingsWindow : Window
             runSecurity.IsEnabled = false;
             securityResults.Children.Clear();
             securityResults.Children.Add(new ProgressBar { IsIndeterminate = true, Width = 120, HorizontalAlignment = HorizontalAlignment.Left });
-            var findings = await Task.Run(() => DiagnosticsBundle.SecurityFindings(current) ?? []);
+            IReadOnlyList<SecurityFinding> findings;
+            try { findings = await Task.Run(() => DiagnosticsBundle.SecurityFindings(current) ?? []); }
+            catch (Exception ex)
+            {
+                securityResults.Children.Clear();
+                securityResults.Children.Add(Caption($"The security check couldn't run: {ex.Message}"));
+                runSecurity.IsEnabled = true;
+                return;
+            }
             securityResults.Children.Clear();
             int warn = findings.Count(x => x.Status == CheckStatus.Warn), fail = findings.Count(x => x.Status == CheckStatus.Fail);
             securityResults.Children.Add(InfoBox(fail > 0 ? Palette.Critical : warn > 0 ? Palette.Warn : Palette.Ok,
@@ -494,6 +502,7 @@ internal sealed class SettingsWindow : Window
         ]);
         foreach (var e in items) panel.Children.Add(Field(e));
 
+        Closing += (_, e) => { if (_busy) e.Cancel = true; };
         var save = new Button { Content = "Save", Classes = { "accent" }, IsDefault = true, MinWidth = 90 };
         var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 90 };
         cancel.Click += (_, _) => Close(null);
@@ -557,8 +566,7 @@ internal sealed class SettingsWindow : Window
                 {
                     var old = current.Fans.Activities.TryGetValue(k, out var v) ? v : FanOptions.DefaultActivities[k];
                     return old with { TargetHotspotC = V(actTargets[k]), Priority = (SmartPriority)Math.Max(0, actStyles[k].SelectedIndex),
-                                      PowerLimitPercent = actPower[k].Value is decimal pw && pw != 0 ? (int)Math.Round(pw) : null,
-                                      CoreClockCapMhz = actCap[k].Value is decimal cap && cap != 0 ? (int)Math.Round(cap) : null };
+                                      PowerLimitPercent = WholeOrNone(actPower[k].Value), CoreClockCapMhz = WholeOrNone(actCap[k].Value) };
                 }),
                 Source = (FanSource)Math.Max(0, fanSource.SelectedIndex),
                 FixedPercent = (int)Math.Round(V(fanFixed)),
@@ -597,27 +605,12 @@ internal sealed class SettingsWindow : Window
                 UndervoltEnabled = On(undervolt),
                 CapAtRatedBoost = On(boostCap),
                 CoreClockCapMhz = double.IsNaN(V(clockCap)) ? current.CoreClockCapMhz : (int)Math.Round(V(clockCap)),
-                DiagnosticsLevel = Diagnostics.ForcedByArg ? current.DiagnosticsLevel
+                // Unchanged in the list keeps the level as set: Warn and Error (--set) have no entry, and saved as Trace.
+                DiagnosticsLevel = Diagnostics.ForcedByArg || diagLevel.SelectedIndex == DiagIndex(current.DiagnosticsLevel) ? current.DiagnosticsLevel
                     : diagLevel.SelectedIndex switch { 1 => DiagLevel.Info, 2 => DiagLevel.Debug, 3 => DiagLevel.Trace, _ => DiagLevel.Off },
             };
 
             problem ??= updated.Problem();
-
-            bool wantStart = On(autostart);
-            if (problem is null && (wantStart != (startState != AutostartState.Off) || (wantStart && startState != AutostartState.On)))
-            {
-                // Registering the task can show a UAC prompt: wait for it off the UI thread.
-                save.IsEnabled = cancel.IsEnabled = false;
-                try
-                {
-                    string? why = await Task.Run(() => Autostart.Set(wantStart, elevate: true));
-                    if (why is not null) problem = $"{(windows ? "Start with Windows" : "Open at login")} wasn't {(wantStart ? "set up" : "turned off")}: {why}";
-                    else startState = wantStart ? AutostartState.On : AutostartState.Off;
-                }
-                catch (Exception ex) { problem = $"{(windows ? "Start with Windows" : "Open at login")} wasn't changed: {ex.Message}"; }
-                finally { save.IsEnabled = cancel.IsEnabled = true; }
-                if (!IsVisible) return; // closed (the window's X) while asking: nothing saved, as the main window applies nothing
-            }
 
             // Only what was changed here goes onto the settings as they are now: the tray, the dashboard or the CLI may
             // have changed others while this was open, and saving the copy from when it opened undid them.
@@ -627,6 +620,30 @@ internal sealed class SettingsWindow : Window
                 saved = AppSettings.Update(latest => AppSettings.Merge(latest, current, updated), current, out string? why);
                 // A rule the merge broke (something changed elsewhere meanwhile), an unreadable file or a failed save.
                 if (why is not null) problem = $"Not saved: {why}";
+            }
+
+            // The logon task after the settings are saved: before, a refused save left it changed while saying "Not saved".
+            bool wantStart = On(autostart);
+            string? startProblem = null;
+            if (problem is null && (wantStart != (startState != AutostartState.Off) || (wantStart && startState != AutostartState.On)))
+            {
+                // Registering the task can show a UAC prompt: wait for it off the UI thread.
+                save.IsEnabled = cancel.IsEnabled = false;
+                // Saved already: closing now (the X, during the UAC prompt) would hand the main window nothing, and it would run
+                // on the old settings until a restart. It closes with them once the prompt is answered (review of the fix).
+                _busy = true;
+                try
+                {
+                    string? why = await Task.Run(() => Autostart.Set(wantStart, elevate: true));
+                    if (why is not null) startProblem = $"{(windows ? "Start with Windows" : "Open at login")} wasn't {(wantStart ? "set up" : "turned off")}: {why}";
+                    else startState = wantStart ? AutostartState.On : AutostartState.Off;
+                }
+                catch (Exception ex) { startProblem = $"{(windows ? "Start with Windows" : "Open at login")} wasn't changed: {ex.Message}"; }
+                finally { save.IsEnabled = cancel.IsEnabled = true; _busy = false; }
+                // Saved either way: the main window gets them, and the start-up problem is said once the dialog has closed.
+                if (startProblem is not null) Diag.Warn(DiagCategory.Settings, "autostart not changed", new { startProblem });
+                if (startProblem is not null && Owner is Window owner)
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = Message(owner, "Settings saved", startProblem));
             }
             if (problem is not null)
             {
@@ -641,6 +658,18 @@ internal sealed class SettingsWindow : Window
             Close(saved);
         };
     }
+
+    // Warn and Error (set with --set) have no entry: shown as Events, their nearest, and kept as set unless the list changes.
+    // Shown as Everything, picking Everything kept Error instead of switching to it (review of the fix, 2026-11-03).
+    private bool _busy; // saved, waiting on the logon task's UAC prompt: not closable until it's answered
+
+    private static int DiagIndex(DiagLevel level) => level switch
+    {
+        DiagLevel.Off => 0, DiagLevel.Info or DiagLevel.Warn or DiagLevel.Error => 1, DiagLevel.Debug => 2, _ => 3,
+    };
+
+    /// <summary>A typed whole number, or null for empty or 0; clamped so a huge value is refused by the checks, not a crash.</summary>
+    private static int? WholeOrNone(decimal? v) => v is decimal d && d != 0 ? (int)Math.Clamp(Math.Round(d), int.MinValue, int.MaxValue) : null;
 
     private static TextBlock Caption(string text) =>
         new() { Text = text, FontSize = 12, Foreground = Palette.Secondary, TextWrapping = TextWrapping.Wrap };

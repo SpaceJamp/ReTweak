@@ -531,7 +531,8 @@ public sealed partial class MainWindow : Window
         var o = ViewModel.AlertOptions;
         double peak = ViewModel.PowerHistory.Count > 0 ? ViewModel.PowerHistory.Max(p => p.V) : 0;
         Draw(PowerChart, ViewModel.PowerHistory, 0, Math.Max(50, peak * 1.2), []);
-        Draw(VoltChart, ViewModel.VoltHistory, o.CriticalLowVolts - 0.2, 12.4, [o.WarnLowVolts, o.CriticalLowVolts]);
+        // Never an empty or upside-down scale: a critical-low threshold at 12.4 V or more made min reach max (divide by zero).
+        Draw(VoltChart, ViewModel.VoltHistory, o.CriticalLowVolts - 0.2, Math.Max(12.4, o.WarnLowVolts + 0.2), [o.WarnLowVolts, o.CriticalLowVolts]);
     }
 
     /// <summary>Elements of a history chart, created once per canvas and then only moved.</summary>
