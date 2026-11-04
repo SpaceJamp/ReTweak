@@ -302,7 +302,10 @@ public sealed class GpuMonitor : IDisposable
         var d = _devices[gpuIndex];
         watts = 0;
         if (d.Limits is not { } l) return "this card doesn't report its power limits";
-        watts = Math.Clamp(l.DefaultW * percent / 100.0, l.MinW, l.MaxW);
+        // Never above the default, whatever asks: the settings refuse more, and this is the one place a limit is written.
+        // Max/Min, not Clamp: odd driver figures (a default under its minimum) made Clamp throw, and a throw here lost an
+        // emergency cut. The driver's minimum wins, so 0 % is always the lowest it takes (review, 2026-11-03).
+        watts = Math.Max(l.MinW, Math.Min(Math.Min(l.MaxW, l.DefaultW), l.DefaultW * Math.Min(percent, 100) / 100.0));
         using var timer = Diag.Time("nvml.set_power_limit");
         int rc = Nvml.DeviceSetPowerManagementLimit(d.Nvml, (uint)Math.Round(watts * 1000));
         if (rc == Nvml.Success) return null;

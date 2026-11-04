@@ -28,7 +28,8 @@ has (the RTX 50 hotspot included), and runs **Auto**, its own fan controller.
   stopped or runs much slower than its sibling.
   See [alert defaults](#alert-defaults).
 - **Fan control:** [Auto](#auto), the card's own curve with a safety net, a fixed speed, or a 5-point curve.
-- **Power limit** in Settings, optionally one per activity in Auto (say 70 % on the desktop, yours in games), and an
+- **Power limit** in Settings (50-100 % of the card's default: never above it), optionally one per activity in Auto
+  (say 70 % on the desktop, yours in games), and an
   emergency power cut when the fans can't hold a failsafe, or (optional) on a critical connector alert.
 - **Undervolting and underclocking**, no overclocking: a core clock cap with a core offset (off until you turn it on), and
   core and memory offsets down. ReTweak never sets a voltage. By default the core clock never goes above the card's rated
@@ -44,6 +45,8 @@ has (the RTX 50 hotspot included), and runs **Auto**, its own fan controller.
 > **Use at your own risk.** ReTweak changes fan speeds, the power limit and clock offsets, and can cut the power on its
 > own. It comes with no warranty (GPL v3), and its author isn't responsible for any damage or other harm. The first time
 > the window opens (and again if these terms change), it asks you to accept this, and ReTweak doesn't start until you do.
+> The CLI's `--run` and `--fan` need it accepted too: in the window, or with `ReTweak.Cli --disclaimer` at a terminal
+> (type `I AGREE`).
 > Every answer is recorded in `disclaimer.log` next to `settings.json`, whatever the diagnostic log is set to.
 
 ### Windows

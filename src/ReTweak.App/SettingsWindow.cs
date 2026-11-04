@@ -226,7 +226,7 @@ internal sealed class SettingsWindow : Window
         };
         ToolTip.SetTip(learnedModel, "Auto learns how fast power heats this card and how much the fans cool it, and uses that to " +
                                      "correct its starting fan speed for any target. Takes about 3 minutes of use to start, and is kept between sessions.");
-        var powerLimit = Num("Power limit (% of the card's default)", current.PowerLimitPercent, 5);
+        var powerLimit = Num($"Power limit (% of the card's default, {AppSettings.PowerLimitMinPercent}-{AppSettings.PowerLimitMaxPercent})", current.PowerLimitPercent, 5);
         powerLimit.IsEnabled = powerLimitInfo is not null;
         ToolTip.SetTip(powerLimit, "Less power means less heat for the fans to move, for a few % of performance (often less with DLSS). " +
                                    "100 % is the card's default. The driver resets it at reboot; ReTweak sets it again when it starts.");

@@ -312,6 +312,7 @@ public sealed class GpuControl : IDisposable
     /// <returns>True when the limit is now as asked (or left alone at the start), false when it couldn't be set.</returns>
     private bool ApplyPowerLimit(int percent)
     {
+        percent = Math.Min(percent, AppSettings.PowerLimitMaxPercent); // what the driver write caps it to, so state agrees
         // During a hail-mary or connector cut, a Settings save must not put the power back early: the cut ends by itself.
         if (_cuts.Active || !InControl) return false;
         if (percent == (_powerLimitApplied ?? 100)) return true;
