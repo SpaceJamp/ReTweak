@@ -502,6 +502,7 @@ internal sealed class SettingsWindow : Window
         ]);
         foreach (var e in items) panel.Children.Add(Field(e));
 
+        Closing += (_, e) => { if (_busy) e.Cancel = true; };
         var save = new Button { Content = "Save", Classes = { "accent" }, IsDefault = true, MinWidth = 90 };
         var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 90 };
         cancel.Click += (_, _) => Close(null);
@@ -628,6 +629,9 @@ internal sealed class SettingsWindow : Window
             {
                 // Registering the task can show a UAC prompt: wait for it off the UI thread.
                 save.IsEnabled = cancel.IsEnabled = false;
+                // Saved already: closing now (the X, during the UAC prompt) would hand the main window nothing, and it would run
+                // on the old settings until a restart. It closes with them once the prompt is answered (review of the fix).
+                _busy = true;
                 try
                 {
                     string? why = await Task.Run(() => Autostart.Set(wantStart, elevate: true));
@@ -635,7 +639,7 @@ internal sealed class SettingsWindow : Window
                     else startState = wantStart ? AutostartState.On : AutostartState.Off;
                 }
                 catch (Exception ex) { startProblem = $"{(windows ? "Start with Windows" : "Open at login")} wasn't changed: {ex.Message}"; }
-                finally { save.IsEnabled = cancel.IsEnabled = true; }
+                finally { save.IsEnabled = cancel.IsEnabled = true; _busy = false; }
                 // Saved either way: the main window gets them, and the start-up problem is said once the dialog has closed.
                 if (startProblem is not null) Diag.Warn(DiagCategory.Settings, "autostart not changed", new { startProblem });
                 if (startProblem is not null && Owner is Window owner)
@@ -655,7 +659,14 @@ internal sealed class SettingsWindow : Window
         };
     }
 
-    private static int DiagIndex(DiagLevel level) => level switch { DiagLevel.Off => 0, DiagLevel.Info => 1, DiagLevel.Debug => 2, _ => 3 };
+    // Warn and Error (set with --set) have no entry: shown as Events, their nearest, and kept as set unless the list changes.
+    // Shown as Everything, picking Everything kept Error instead of switching to it (review of the fix, 2026-11-03).
+    private bool _busy; // saved, waiting on the logon task's UAC prompt: not closable until it's answered
+
+    private static int DiagIndex(DiagLevel level) => level switch
+    {
+        DiagLevel.Off => 0, DiagLevel.Info or DiagLevel.Warn or DiagLevel.Error => 1, DiagLevel.Debug => 2, _ => 3,
+    };
 
     /// <summary>A typed whole number, or null for empty or 0; clamped so a huge value is refused by the checks, not a crash.</summary>
     private static int? WholeOrNone(decimal? v) => v is decimal d && d != 0 ? (int)Math.Clamp(Math.Round(d), int.MinValue, int.MaxValue) : null;
