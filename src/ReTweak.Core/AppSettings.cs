@@ -118,6 +118,8 @@ public sealed record AppSettings
     public static IReadOnlyList<string> LoadProblems { get => _loadProblems ?? []; private set => _loadProblems = value; }
     [ThreadStatic] private static IReadOnlyList<string>? _loadProblems;
 
+    private const int MaxFileBytes = 1024 * 1024;
+
     /// <param name="path">Another settings file (the Linux service following the window's); this user's by default.</param>
     public static AppSettings Load(string? path = null)
     {
@@ -133,14 +135,18 @@ public sealed record AppSettings
         try
         {
             if (!File.Exists(path)) return new();
+            // A settings file is a few kB: root reads the window's, which its user controls (a 2 GB one, every 5 s).
+            if (new FileInfo(path).Length > MaxFileBytes) throw new IOException($"over {MaxFileBytes / 1024} kB");
             text = File.ReadAllText(path);
             return Checked(JsonSerializer.Deserialize<AppSettings>(text, Json) ?? new());
         }
         catch (Exception ex)
         {
             LoadProblems = [$"settings.json unreadable, using defaults: {ex.Message}"]; // rather than refuse to monitor
-            // Kept, so the first save of the defaults doesn't erase a file with one typo in it (audit, 2026-11-01).
-            if (text is not null)
+            // Kept, so the first save of the defaults doesn't erase a file with one typo in it (audit, 2026-11-01). Not when
+            // elevated: the file can be swapped for a link to a protected one between the check and the read, and its text
+            // would land in the user's folder (review, 2026-11-03).
+            if (text is not null && !TrustedPaths.IsElevated)
                 try { TrustedPaths.WriteFileSafely(path + ".bad", text); } catch (Exception) { /* best effort */ }
         }
         return new();

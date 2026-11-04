@@ -76,17 +76,26 @@ public static unsafe partial class Foreground
         }
     }
 
-    /// <summary>The first argument that's a path into a Steam game's folder (not Proton or the runtime), or null.</summary>
+    /// <summary>
+    /// The program, when it's in a Steam game's folder (not Proton, the runtime or SteamVR), or the .exe Proton was given: not
+    /// any argument, or an editor opening a file in there counted as the game (review, 2026-11-03).
+    /// </summary>
     private static string? SteamGamePath(string cmdlineFile)
     {
         string cmdline;
         try { cmdline = File.ReadAllText(cmdlineFile); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; } // exited, or not ours to read
-        foreach (var arg in cmdline.Split('\0', StringSplitOptions.RemoveEmptyEntries))
-            if (SteamGameName(arg) is { } name && !name.StartsWith("Proton", StringComparison.OrdinalIgnoreCase)
+        var args = cmdline.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        // The script a shell or interpreter runs counts as the program too: native games start through launch scripts
+        // (/bin/sh .../steamapps/common/Game/start.sh).
+        bool interpreter = args.Length > 1 && Path.GetFileName(args[0]) is "sh" or "bash" or "dash" or "zsh" or "python" or "python3";
+        for (int i = 0; i < args.Length; i++)
+            if ((i == 0 || (i == 1 && interpreter) || args[i].EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) && SteamGameName(args[i]) is { } name
+                && !name.StartsWith("Proton", StringComparison.OrdinalIgnoreCase)
                 && !name.StartsWith("SteamLinuxRuntime", StringComparison.OrdinalIgnoreCase)
-                && !name.StartsWith("Steamworks", StringComparison.OrdinalIgnoreCase))
-                return arg;
+                && !name.StartsWith("Steamworks", StringComparison.OrdinalIgnoreCase)
+                && !name.Equals("SteamVR", StringComparison.OrdinalIgnoreCase))
+                return args[i];
         return null;
     }
 
