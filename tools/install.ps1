@@ -52,7 +52,9 @@ function Start-Elevated([string]$arguments) {
     foreach ($t in @($tokens | Where-Object Kind -eq 'Comment' | Sort-Object { $_.Extent.StartOffset } -Descending)) {
         $code = $code.Remove($t.Extent.StartOffset, $t.Extent.EndOffset - $t.Extent.StartOffset)
     }
-    $command = "& {`n$code`n} $arguments"
+    # Modules only from PowerShell's own folder: the default path starts with your Documents\WindowsPowerShell\Modules, and
+    # a ScheduledTasks (or any auto-loaded) module planted there would run elevated (review, 2026-11-03).
+    $command = "`$env:PSModulePath = `"`$PSHOME\Modules`"`n& {`n$code`n} $arguments"
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
     # A command line holds 32767 characters: fail here, clearly, rather than inside Start-Process (24,476 at 9,011 of script).
     if ($encoded.Length -gt 32000) { throw "The installer grew too long to pass to the elevated half ($($encoded.Length) characters)." }

@@ -29,6 +29,8 @@ public static class AirflowStore
     private static T? Load<T>(string file, string gpu, string what) where T : class
     {
         string path = Path.Combine(AppSettings.Folder, file);
+        // Elevated, never through a link in your folder, as settings.json is read (review, 2026-11-03).
+        if (TrustedPaths.IsElevated && !TrustedPaths.IsPlainPath(path)) return null;
         try
         {
             if (!File.Exists(path)) return null;

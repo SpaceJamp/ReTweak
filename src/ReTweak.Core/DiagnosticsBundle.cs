@@ -118,6 +118,9 @@ public static class DiagnosticsBundle
         {
             if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return; // a link: could point anywhere
             using var src = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            // On the open handle: a hard link (or a file swapped for a link after the check above) to a file only
+            // administrators may read isn't copied into a zip you can open (review, 2026-11-03).
+            if (TrustedPaths.IsElevated && !TrustedPaths.OpenedAsNamed(src.SafeFileHandle, path)) return;
             using var dst = zip.CreateEntry(name, CompressionLevel.Optimal).Open();
             src.CopyTo(dst);
         }
