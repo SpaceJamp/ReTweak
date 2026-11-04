@@ -51,8 +51,9 @@ public sealed class GpuMonitor : IDisposable
         {
             if (Nvml.DeviceGetHandleByIndex(i, out var handle) != Nvml.Success) continue;
             if (Nvml.DeviceGetPciInfo(handle, out var pci) != Nvml.Success) pci = default;
+            // The position in _devices, which every caller indexes by: NVML's index skipped one whose handle failed.
             var info = new GpuInfo(
-                (int)i,
+                _devices.Count,
                 Nvml.GetName(handle),
                 pci.Bus,
                 (ushort)(pci.PciDeviceId >> 16),

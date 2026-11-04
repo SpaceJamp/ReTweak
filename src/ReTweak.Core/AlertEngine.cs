@@ -134,7 +134,9 @@ public sealed class AlertEngine
         {
             _readFailures++;
             var sev = _readFailures >= Options.ReadFailuresForAlert ? AlertSeverity.Warning : AlertSeverity.None;
-            Update("sensor", sev, "Connector sensor not responding", $"{_readFailures} reads failed in a row", immediate: true);
+            // A connector alert in force can't clear without readings, so a power cut holds: said, not left to guess.
+            Update("sensor", sev, "Connector sensor not responding",
+                   $"{_readFailures} reads failed in a row; connector alerts and any power cut stay until it reads again", immediate: true);
         }
     }
 

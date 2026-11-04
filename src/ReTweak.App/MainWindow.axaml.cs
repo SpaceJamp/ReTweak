@@ -198,13 +198,29 @@ public sealed partial class MainWindow : Window
         if (_exiting || !ViewModel.Settings.CloseToTray) return;
         // Closing the window shouldn't stop protecting the connector: hide to the tray instead.
         args.Cancel = true;
-        Hide();
-        if (!_toldAboutTray)
+        // Linux: only while a tray host is there to bring it back (it can go away after the start: a desktop restart, the
+        // extension turned off); without one, minimized instead (review, 2026-11-03).
+        if (OperatingSystem.IsLinux())
         {
+            Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
+            {
+                bool tray = await LinuxDesktop.HasTrayHostAsync();
+                if (tray) Hide();
+                else WindowState = WindowState.Minimized;
+                TellOnce(tray ? "It's in the tray. Choose Exit in the icon's menu to stop."
+                              : "It's minimized (there's no tray to put it in). Close it from its window menu to stop.");
+            });
+        }
+        else
+        {
+            Hide();
+            TellOnce("It's in the notification area. Right-click the icon and choose Exit to stop.");
+        }
+        void TellOnce(string where)
+        {
+            if (_toldAboutTray) return;
             _toldAboutTray = true;
-            Notifications.ShowInfo("ReTweak is still monitoring",
-                OperatingSystem.IsWindows() ? "It's in the notification area. Right-click the icon and choose Exit to stop."
-                                        : "It's in the tray. Choose Exit in the icon's menu to stop.");
+            Notifications.ShowInfo("ReTweak is still monitoring", where);
         }
     }
 
@@ -515,7 +531,8 @@ public sealed partial class MainWindow : Window
         var o = ViewModel.AlertOptions;
         double peak = ViewModel.PowerHistory.Count > 0 ? ViewModel.PowerHistory.Max(p => p.V) : 0;
         Draw(PowerChart, ViewModel.PowerHistory, 0, Math.Max(50, peak * 1.2), []);
-        Draw(VoltChart, ViewModel.VoltHistory, o.CriticalLowVolts - 0.2, 12.4, [o.WarnLowVolts, o.CriticalLowVolts]);
+        // Never an empty or upside-down scale: a critical-low threshold at 12.4 V or more made min reach max (divide by zero).
+        Draw(VoltChart, ViewModel.VoltHistory, o.CriticalLowVolts - 0.2, Math.Max(12.4, o.WarnLowVolts + 0.2), [o.WarnLowVolts, o.CriticalLowVolts]);
     }
 
     /// <summary>Elements of a history chart, created once per canvas and then only moved.</summary>

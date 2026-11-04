@@ -36,7 +36,7 @@ public sealed partial class PinViewModel(int pin) : Observable
 
     public void Update(PinReading p, AlertOptions o)
     {
-        if (!p.Valid) { Amps = "bad read"; Brush = Palette.Muted; return; }
+        if (!p.Valid) { Amps = "bad read"; Volts = "-"; BarHeight = 0; Brush = Palette.Muted; return; } // no stale volts or bar
         Volts = $"{p.Volts:F3} V";
         Amps = $"{p.Amps:F2} A";
         BarHeight = Math.Clamp(p.Amps / (o.PinCriticalAmps * 1.1), 0, 1) * BarTrackHeight;
@@ -172,10 +172,20 @@ public sealed partial class MainViewModel : Observable, IDisposable
     /// <summary>Order of the mode buttons and Settings list: Auto (smart) first, then Driver, Fixed, Curve.</summary>
     public static readonly FanMode[] FanModeOrder = [FanMode.Smart, FanMode.Driver, FanMode.Fixed, FanMode.Curve];
 
+    /// <summary>"ReTweak running as administrator" (Windows) or "root or the ReTweak service" (Linux).</summary>
+    private static string AdminWord => OperatingSystem.IsWindows() ? "ReTweak running as administrator" : "root or the ReTweak service";
+
+    /// <summary>A quick setting applied but not saved (an unreadable file): said, not silent (review, 2026-11-03).</summary>
+    private static void NotSaved(string? error)
+    {
+        if (error is not null) Notifications.ShowInfo("ReTweak: in use, not saved", error);
+    }
+
     /// <summary>The connector power cut on or off (the tray menu), saved like the other quick settings.</summary>
     public void SetConnectorPowerCut(bool on)
     {
-        Apply(AppSettings.Update(s => s with { ConnectorPowerCut = on }, _settings));
+        Apply(AppSettings.Update(s => s with { ConnectorPowerCut = on }, _settings, out string? error));
+        NotSaved(error);
     }
 
     /// <summary>Selected index of the dashboard's mode buttons (see <see cref="FanModeOrder"/>); setting it saves the mode.</summary>
@@ -186,7 +196,8 @@ public sealed partial class MainViewModel : Observable, IDisposable
         {
             if (value < 0 || value == _fanModeIndex) return;
             Set(ref _fanModeIndex, value);
-            Apply(AppSettings.Update(s => s with { Fans = s.Fans with { Mode = FanModeOrder[value] } }, _settings));
+            Apply(AppSettings.Update(s => s with { Fans = s.Fans with { Mode = FanModeOrder[value] } }, _settings, out string? error));
+            NotSaved(error);
             PollGpu(); // react now rather than in up to a second
         }
     }
@@ -202,8 +213,8 @@ public sealed partial class MainViewModel : Observable, IDisposable
         // The mode from disk unless this switches to Curve: the in-memory one may be stale (the CLI changed it meanwhile).
         Apply(AppSettings.Update(s => s with { Fans = s.Fans with { Curve = curve, Mode = switchToCurve ? FanMode.Curve : s.Fans.Mode } },
                                  _settings, out string? error));
+        PollGpu(); // react now rather than in up to a second (also when not saved: it's in force until a restart)
         if (error is not null) return error;
-        PollGpu(); // react now rather than in up to a second
         return null;
     }
 
@@ -261,37 +272,36 @@ public sealed partial class MainViewModel : Observable, IDisposable
         {
             _sampler = new ConnectorSampler(monitor, _gpu, _alerts);
             _sampler.FrameReceived += f => Dispatcher.UIThread.Post(() => OnFrame(f));
-            _sampler.Start();
         }
 
         _control = new GpuControl(monitor, _gpu) { Connector = _sampler is null ? null : _alerts };
         _control.Notice += Notifications.ShowInfo;
         _control.EmergencyChanged += RefreshStatus;
-        if (_fan is not null)
-        {
-            FanSpeedRange = $" · driver allows {_fan.Range.Min}-{_fan.Range.Max} %";
-            // A manual speed, or an emergency power cut, would outlive ReTweak: undo both however the process ends.
-            AppDomain.CurrentDomain.ProcessExit += (_, _) => _control.Dispose();
-            AppDomain.CurrentDomain.UnhandledException += (_, _) => _control.Dispose();
-        }
+        // A manual speed, or a power cut, would outlive ReTweak: undo both however the process ends. Also without fans: the
+        // connector cut runs there too (review, 2026-11-03).
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => _control.Dispose();
+        AppDomain.CurrentDomain.UnhandledException += (_, _) => _control.Dispose();
+        if (_fan is not null) FanSpeedRange = $" · driver allows {_fan.Range.Min}-{_fan.Range.Max} %";
 
         Apply(settings);
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += (_, _) => PollGpu();
         _timer.Start();
         PollGpu();
+        // Last: started before the control and Apply, a throw there left its thread reading a disposed monitor (review).
+        _sampler?.Start();
     }
 
     /// <summary>The card's power range for the Settings dialog, or null if it doesn't report one.</summary>
     public string? PowerLimitInfo => _monitor.PowerLimits(_gpu) is { } l
         ? $"default {l.DefaultW:F0} W; ReTweak sets {Math.Max(AppSettings.PowerLimitMinPercent, l.MinW / l.DefaultW * 100):F0}-{AppSettings.PowerLimitMaxPercent} % " +
           $"(the driver allows up to {l.MaxW / l.DefaultW * 100:F0} %)" +
-          (Elevation.IsAdmin ? "" : ". Needs ReTweak running as administrator.")
+          (Elevation.IsAdmin ? "" : $". Needs {AdminWord}.")
         : null;
 
     /// <summary>The clock-offset ranges this card's driver allows, or null if it can't set offsets.</summary>
     public string? ClockOffsetInfo => _monitor.ClockOffsetSummary(_gpu) is { } now
-        ? $"Now {now}." + (Elevation.IsAdmin ? "" : " Needs ReTweak running as administrator.")
+        ? $"Now {now}." + (Elevation.IsAdmin ? "" : $" Needs {AdminWord}.")
         : null;
 
     /// <summary>Applies settings live: thresholds from the next frame, logging on/off, toasts.</summary>
@@ -371,6 +381,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
             for (int i = 0; i < board.Count && i < BoardTemps.Count; i++)
                 BoardTemps[i].Value = board[i].Celsius is double bc ? $"{bc:F1} °C" : "-";
         }
+        else foreach (var bt in BoardTemps) bt.Value = "-"; // a failed read shows as one, not the last numbers
         CoreClock = s.CoreClockMhz is uint c ? $"{c} MHz" : "-";
         // Above the rated boost is the card's own GPU Boost, not an overclock: said so, it read as one (2026-11-03).
         string coreOffsetText = OffsetText(false); // from the card: also an offset another tool left
@@ -410,18 +421,30 @@ public sealed partial class MainViewModel : Observable, IDisposable
             Vram = $"{used / 1073741824.0:F1} / {total / 1073741824.0:F0} GB";
             VramPercent = (double)used / total * 100;
         }
+        else (Vram, VramPercent) = ("-", 0);
+        // The connector sensor stopped answering: its tiles say so, not the last frame's numbers (review, 2026-11-03).
+        if (_sampler is not null && _alerts.Active.Any(a => a.Key == "sensor")) (ConnectorAmps, ConnectorWatts, Imbalance) = ("-", "-", "-");
         UpdateFans(s);
     }
 
     private void UpdateFans(GpuSnapshot s)
     {
-        if (_fan is null) { _control.Tick(s); return; } // no fans: still the connector cut
+        if (_fan is null)
+        {
+            _control.Tick(s); // no fans: still the connector cut
+            // And the Linux service's alerts and cap, and the tray's refresh: they came after this return (review, 2026-11-03).
+            var svcNoFans = OperatingSystem.IsLinux() && !Elevation.IsAdmin ? ServiceLink.ReadStatus(DateTime.UtcNow) : null;
+            _serviceCap = svcNoFans?.ClockCapMhz;
+            if (OperatingSystem.IsLinux()) ShowServiceAlerts([.. ServiceLink.OnlyFromService(svcNoFans?.Alerts ?? [], windowReadsFans: false)]);
+            FanChanged?.Invoke();
+            return;
+        }
         var st = _control.Tick(s)!; // fans exist: checked above
         FanTempC = st.SourceTempC ?? s.CoreTempC;
         // Unelevated, Auto is simply the driver's curve; mention the safety net quietly instead of
         // nagging with the restart button (that's for Fixed and Curve, which can't work at all).
         bool autoUnelevated = st.Mode == FanMode.Driver && !Elevation.IsAdmin;
-        FanStatus = autoUnelevated && _fan.Options.AutoAssist ? "Automatic (driver). The safety net works when ReTweak runs as administrator." : st.Text;
+        FanStatus = autoUnelevated && _fan.Options.AutoAssist ? $"Automatic (driver). The safety net works with {AdminWord}." : st.Text;
         FanModel = ModelText(s);
         var inputs = new List<string> { "core" };
         if (s.HotspotC is not null) inputs.Add("hotspot + 4 sensors");
@@ -505,10 +528,11 @@ public sealed partial class MainViewModel : Observable, IDisposable
 
         var r = f.Smoothed;
         var valid = r.Pins.Where(p => p.Valid).ToList();
-        ConnectorAmps = $"{r.TotalAmps:F1} A";
-        ConnectorWatts = $"{r.TotalWatts:F0} W";
+        // No valid pin: "-", not 0 A and 0 W beside "bad read" pins.
+        ConnectorAmps = valid.Count > 0 ? $"{r.TotalAmps:F1} A" : "-";
+        ConnectorWatts = valid.Count > 0 ? $"{r.TotalWatts:F0} W" : "-";
         Spread = valid.Count >= 2 ? $"{(valid.Max(p => p.Volts) - valid.Min(p => p.Volts)) * 1000:F0} mV" : "-";
-        Imbalance = $"x{r.Imbalance:F2}";
+        Imbalance = valid.Count > 0 ? $"x{r.Imbalance:F2}" : "-";
         StatusChanged?.Invoke();
 
         // A frame with no valid pins would chart as 0 V / 0 W; leave a gap-free history instead.

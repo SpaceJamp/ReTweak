@@ -23,8 +23,9 @@ public static class LinuxService
     {
         // One root command, so one password prompt. Full paths: pkexec runs this as root. The file goes in as "$1", never
         // into the script text.
+        // Not following a user's file: the owner file goes, or one an earlier Enable left kept the service on it.
         string[] command = Elevation.IsAdmin || !File.Exists(settingsFile)
-            ? ["/usr/bin/systemctl", "enable", "--now", Unit]
+            ? ["/usr/bin/sh", "-c", $"/usr/bin/rm -f {OwnerFile} && exec /usr/bin/systemctl enable --now {Unit}"]
             : ["/usr/bin/sh", "-c", $"/usr/bin/install -d -m 700 {Path.GetDirectoryName(OwnerFile)} && printf '%s\\n' \"$1\" > {OwnerFile} " +
                $"&& exec /usr/bin/systemctl enable --now {Unit}", "sh", settingsFile];
         var (code, _, error) = Elevation.IsAdmin ? Run(command[0], command[1..]) : Run("pkexec", command);
