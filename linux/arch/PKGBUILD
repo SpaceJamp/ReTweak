@@ -1,13 +1,13 @@
-# ReTweak for Arch, built from this checkout (uncommitted changes included; the version then ends in .dirty):
+# ReTweak for Arch, built from this checkout (uncommitted changes included; the build then ends in .dirty):
 #   cd linux/arch && makepkg -si
 # Installs to /opt/retweak, owned by root (fans and power run as root, so only root may change the files), plus the
 # systemd service (sudo systemctl enable --now retweak), a desktop entry, and `retweak` / `retweak-cli` on PATH.
 pkgname=retweak
 _repo="$(cd "$startdir/../.." && pwd)"
-# The same numbers as the app's version: VersionPrefix and the commit count (Directory.Build.props). Worked out here,
+# The app's build number: the commit count and hash (Directory.Build.props; ReTweak has no version number). Worked out here,
 # not in pkgver(): makepkg writes pkgver()'s answer back into this file, and a changed tracked file stamps the build
 # "modified".
-pkgver="$(sed -n 's:.*<VersionPrefix>\(.*\)</VersionPrefix>.*:\1:p' "$_repo/Directory.Build.props").r$(git -C "$_repo" rev-list --count HEAD).g$(git -C "$_repo" rev-parse --short HEAD)"
+pkgver="r$(git -C "$_repo" rev-list --count HEAD).g$(git -C "$_repo" rev-parse --short HEAD)"
 pkgrel=1
 pkgdesc="GPU monitoring, connector safety and fan control for NVIDIA cards"
 arch=(x86_64)

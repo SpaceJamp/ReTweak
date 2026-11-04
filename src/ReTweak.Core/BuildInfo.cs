@@ -10,28 +10,29 @@ namespace ReTweak.Core;
 
 /// <summary>
 /// Which build this is, from the informational version Directory.Build.props stamps in at build time:
-/// "&lt;version&gt;+&lt;commits&gt;.&lt;hash&gt;" (version + commit count + short hash), with ".dirty" for uncommitted changes.
+/// "&lt;commits&gt;.&lt;hash&gt;" (commit count + short hash), with ".dirty" for uncommitted changes. No version number:
+/// the build number is the version.
 /// </summary>
 public static class BuildInfo
 {
     private static readonly string Raw =
-        typeof(BuildInfo).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0";
+        typeof(BuildInfo).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.unknown";
 
-    /// <summary>VersionPrefix from Directory.Build.props, e.g. "1.2.3".</summary>
-    public static string Version { get; } = Raw.Split('+')[0];
+    // Builds before 2026-11-03 had "<version>+" in front; never read here, but a mixed build tree shouldn't misparse.
+    private static readonly string[] Parts = (Raw.Contains('+') ? Raw[(Raw.IndexOf('+') + 1)..] : Raw).Split('.');
 
     /// <summary>Commits in the history at build time; 0 when built without git.</summary>
-    public static int Build { get; } = Raw.Split('+') is [_, var meta] && int.TryParse(meta.Split('.')[0], out int n) ? n : 0;
+    public static int Build { get; } = int.TryParse(Parts[0], out int n) ? n : 0;
 
     /// <summary>Short commit hash, or "unknown".</summary>
-    public static string Commit { get; } = Raw.Split('+') is [_, var meta] && meta.Split('.') is { Length: >= 2 } p ? p[1] : "unknown";
+    public static string Commit { get; } = Parts.Length >= 2 ? Parts[1] : "unknown";
 
     /// <summary>Built with uncommitted changes.</summary>
     public static bool Dirty { get; } = Raw.EndsWith(".dirty", StringComparison.Ordinal);
 
-    /// <summary>"&lt;version&gt; (build &lt;commits&gt;, &lt;hash&gt;)", with ", modified" for a dirty build.</summary>
-    public static string Display { get; } = $"{Version} (build {Build}, {Commit}{(Dirty ? ", modified" : "")})";
+    /// <summary>"build &lt;commits&gt; (&lt;hash&gt;)", with ", modified" for a dirty build.</summary>
+    public static string Display { get; } = $"build {Build} ({Commit}{(Dirty ? ", modified" : "")})";
 
-    /// <summary>The full string, for logs: "&lt;version&gt;+&lt;commits&gt;.&lt;hash&gt;".</summary>
+    /// <summary>The full string, for logs: "&lt;commits&gt;.&lt;hash&gt;" (".dirty").</summary>
     public static string Full => Raw;
 }
