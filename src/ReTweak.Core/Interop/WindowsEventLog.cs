@@ -22,13 +22,20 @@ public static unsafe partial class WindowsEventLog
                        $" and (Level=1 or Level=2 or Level=3) and TimeCreated[@SystemTime>'{since:yyyy-MM-ddTHH:mm:ss.fffffff}Z']]]";
         var found = new List<DriverError>();
         nint results = EvtQuery(0, "System", query, 0x1 /* EvtQueryChannelPath */);
-        if (results == 0) return found;
+        if (results == 0)
+        {
+            // Not "no errors": the query itself failed. Said, so a silent log isn't read as a clean one.
+            Diag.Debug(DiagCategory.Driver, "driver error log not readable", new { error = Marshal.GetLastPInvokeError() });
+            return found;
+        }
         try
         {
             nint evt;
             while (EvtNext(results, 1, &evt, 0, 0, out int returned) && returned == 1)
             {
+                // One event that won't parse is skipped: unguarded it threw out of every tick for a day (review, 2026-11-03).
                 try { if (Parse(Render(evt)) is { } e) found.Add(e); }
+                catch (System.Xml.XmlException ex) { Diag.Debug(DiagCategory.Driver, "driver error event skipped", new { ex.Message }); }
                 finally { EvtClose(evt); }
             }
         }
@@ -60,7 +67,7 @@ public static unsafe partial class WindowsEventLog
         return new DriverError(time, $"{provider} {id}", string.Join(" · ", data));
     }
 
-    [LibraryImport("wevtapi.dll", StringMarshalling = StringMarshalling.Utf16)]
+    [LibraryImport("wevtapi.dll", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
     private static partial nint EvtQuery(nint session, string path, string query, int flags);
 
     [LibraryImport("wevtapi.dll")]

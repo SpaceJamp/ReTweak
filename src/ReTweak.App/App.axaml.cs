@@ -57,16 +57,17 @@ public partial class App : Application
         // Said, not only logged: it ran on defaults (fan mode, cut, thresholds) with nothing on screen (review, 2026-11-03).
         if (AppSettings.LoadProblems.FirstOrDefault(p => p.StartsWith("settings.json unreadable", StringComparison.Ordinal)) is { } unreadable)
             Avalonia.Threading.DispatcherTimer.RunOnce(() => Notifications.ShowInfo("ReTweak: settings couldn't be read",
-                $"{unreadable}. Changes aren't saved until the file is fixed or removed (a copy is kept as settings.json.bad)."),
+                $"{unreadable}. Changes aren't saved until the file is fixed or removed" +
+                (TrustedPaths.IsElevated ? "." : " (a copy is kept as settings.json.bad).")),
                 TimeSpan.FromSeconds(3));
-        if (settings.DisclaimerVersion >= Disclaimer.Version) { Start(desktop, settings, minimized); return; }
+        if (DisclaimerTerms.Accepted(settings)) { Start(desktop, settings, minimized); return; }
         // Nothing starts (no monitoring, no fan or power writes) until "use at your own risk" is accepted, once.
         Disclaimer.Create(accepted =>
         {
-            Disclaimer.Record(accepted);
-            Diag.Info(DiagCategory.App, accepted ? "disclaimer accepted" : "disclaimer declined: exiting", new { version = Disclaimer.Version });
+            DisclaimerTerms.Record(accepted);
+            Diag.Info(DiagCategory.App, accepted ? "disclaimer accepted" : "disclaimer declined: exiting", new { version = DisclaimerTerms.Version });
             if (!accepted) { Diag.Shutdown(); desktop.Shutdown(); return; }
-            settings = AppSettings.Update(s => s with { DisclaimerVersion = Disclaimer.Version }, settings);
+            settings = AppSettings.Update(s => s with { DisclaimerVersion = DisclaimerTerms.Version }, settings);
             Start(desktop, settings, minimized: false); // before the disclaimer closes: the app ends with its last window
         }).Show();
     }

@@ -25,7 +25,10 @@ public static class Autostart
 
     private static string Exe => Environment.ProcessPath!;
     /// <summary>This exe is under Program Files, where only administrators can change it.</summary>
-    public static bool IsInstalledCopy => TrustedPaths.IsUnder(Exe, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles));
+    // Under Program Files and in a folder only administrators can change: a subfolder a careless installer left writable
+    // passed the prefix check, and the elevated logon task would have run an exe anyone could replace (review, 2026-11-03).
+    public static bool IsInstalledCopy => TrustedPaths.IsUnder(Exe, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles))
+                                          && Path.GetDirectoryName(Exe) is { } dir && SecurityCheck.NonAdminCanWrite(dir) is null;
 
     private static string LinuxEntry => Path.Combine(
         Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } c ? c : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config"),

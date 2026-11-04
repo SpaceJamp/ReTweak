@@ -75,7 +75,8 @@ public sealed record GpuSnapshot(
     /// Power as a fraction of the card's default limit. Not of the current limit: Auto's learned airflow is per
     /// load, and a lowered power limit must not make the same watts look like more load.
     /// </summary>
-    public double? LoadFraction => PowerWatts / (PowerDefaultLimitWatts ?? PowerLimitWatts);
+    // A limit of 0 W would give infinity (and NaN load swings in the activity classifier): none then.
+    public double? LoadFraction => (PowerDefaultLimitWatts ?? PowerLimitWatts) is double l && l > 0 ? PowerWatts / l : null;
 
     /// <summary>NVIDIA's die average (thermal channel #6), or null.</summary>
     public double? DieAverageC => ThermalChannels is { } c && c.Count > NvidiaHotspot.AverageChannel ? c[NvidiaHotspot.AverageChannel] : null;

@@ -198,13 +198,29 @@ public sealed partial class MainWindow : Window
         if (_exiting || !ViewModel.Settings.CloseToTray) return;
         // Closing the window shouldn't stop protecting the connector: hide to the tray instead.
         args.Cancel = true;
-        Hide();
-        if (!_toldAboutTray)
+        // Linux: only while a tray host is there to bring it back (it can go away after the start: a desktop restart, the
+        // extension turned off); without one, minimized instead (review, 2026-11-03).
+        if (OperatingSystem.IsLinux())
         {
+            Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
+            {
+                bool tray = await LinuxDesktop.HasTrayHostAsync();
+                if (tray) Hide();
+                else WindowState = WindowState.Minimized;
+                TellOnce(tray ? "It's in the tray. Choose Exit in the icon's menu to stop."
+                              : "It's minimized (there's no tray to put it in). Close it from its window menu to stop.");
+            });
+        }
+        else
+        {
+            Hide();
+            TellOnce("It's in the notification area. Right-click the icon and choose Exit to stop.");
+        }
+        void TellOnce(string where)
+        {
+            if (_toldAboutTray) return;
             _toldAboutTray = true;
-            Notifications.ShowInfo("ReTweak is still monitoring",
-                OperatingSystem.IsWindows() ? "It's in the notification area. Right-click the icon and choose Exit to stop."
-                                        : "It's in the tray. Choose Exit in the icon's menu to stop.");
+            Notifications.ShowInfo("ReTweak is still monitoring", where);
         }
     }
 

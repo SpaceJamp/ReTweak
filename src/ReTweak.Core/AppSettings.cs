@@ -118,6 +118,28 @@ public sealed record AppSettings
     public static IReadOnlyList<string> LoadProblems { get => _loadProblems ?? []; private set => _loadProblems = value; }
     [ThreadStatic] private static IReadOnlyList<string>? _loadProblems;
 
+    private const int MaxFrames = 10_000;
+
+    /// <summary>
+    /// The file as it was, beside it as .bad: written once per different content (every start rewrote it, so a second bad
+    /// version replaced the first, the only copy of it), the one before kept as .bad.1 (review, 2026-11-03).
+    /// </summary>
+    private static void KeepBad(string path, string text)
+    {
+        try
+        {
+            string bad = path + ".bad";
+            if (File.Exists(bad))
+            {
+                if (File.ReadAllText(bad) == text) return;
+                TrustedPaths.WriteFileSafely(bad + ".1", File.ReadAllText(bad));
+            }
+            TrustedPaths.WriteFileSafely(bad, text);
+        }
+        catch (Exception) { /* best effort */ }
+    }
+    private const int MaxFileBytes = 1024 * 1024;
+
     /// <param name="path">Another settings file (the Linux service following the window's); this user's by default.</param>
     public static AppSettings Load(string? path = null)
     {
@@ -133,15 +155,22 @@ public sealed record AppSettings
         try
         {
             if (!File.Exists(path)) return new();
+            // A settings file is a few kB: root reads the window's, which its user controls (a 2 GB one, every 5 s).
+            if (new FileInfo(path).Length > MaxFileBytes) throw new IOException($"over {MaxFileBytes / 1024} kB");
             text = File.ReadAllText(path);
-            return Checked(JsonSerializer.Deserialize<AppSettings>(text, Json) ?? new());
+            var loaded = Checked(JsonSerializer.Deserialize<AppSettings>(text, Json) ?? new());
+            // A section reset for one bad value (the fan curve, the alerts, the offsets) is written over the file at the next
+            // save: the file as it was is kept beside it, as an unreadable one is (review, 2026-11-03). Not when elevated.
+            if (LoadProblems.Count > 0 && !TrustedPaths.IsElevated) KeepBad(path, text);
+            return loaded;
         }
         catch (Exception ex)
         {
             LoadProblems = [$"settings.json unreadable, using defaults: {ex.Message}"]; // rather than refuse to monitor
-            // Kept, so the first save of the defaults doesn't erase a file with one typo in it (audit, 2026-11-01).
-            if (text is not null)
-                try { TrustedPaths.WriteFileSafely(path + ".bad", text); } catch (Exception) { /* best effort */ }
+            // Kept, so the first save of the defaults doesn't erase a file with one typo in it (audit, 2026-11-01). Not when
+            // elevated: the file can be swapped for a link to a protected one between the check and the read, and its text
+            // would land in the user's folder (review, 2026-11-03).
+            if (text is not null && !TrustedPaths.IsElevated) KeepBad(path, text);
         }
         return new();
     }
@@ -210,6 +239,10 @@ public sealed record AppSettings
     /// </summary>
     public AppSettings With(string path, string value)
     {
+        // Answers only the window or --disclaimer gives, after showing the terms: --set accepted them unread (review).
+        if (path.Split('.')[0] is var top && (top.Equals(nameof(DisclaimerVersion), StringComparison.OrdinalIgnoreCase)
+                                              || top.Equals(nameof(ServicePromptShown), StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException($"{top} is set by answering, not with --set (ReTweak.Cli --disclaimer, or the window)");
         var root = JsonSerializer.SerializeToNode(this, Json)!.AsObject();
         JsonObject parent = root;
         Type type = typeof(AppSettings);
@@ -399,9 +432,12 @@ public sealed record AppSettings
                                          ("Hotspot", o.WarnHotspotTempC, o.CriticalHotspotTempC) })
             if (w < 30 || c <= w || c > 125) return $"{name} temperature: warning must be at least 30 °C and below critical (max 125 °C).";
         // Debounce: a target of 0 counts as reached on every reading, so every alert would fire as Critical at once.
+        // And at most MaxFrames: 2 x 1073741824 frames overflowed to a negative target, so every alert went Critical at once.
+        int[] frames = [o.CriticalFrames, o.WarningFrames, o.ClearFrames, o.ReadFailuresForAlert, o.TrendMinFrames, o.TrendRecentFrames, o.TrendFrames];
         if (o.CriticalFrames < 1 || o.WarningFrames < 1 || o.ClearFrames < 1 || o.ReadFailuresForAlert < 1 || o.TrendMinFrames < 2
-            || o.TrendRecentFrames < 2 || o.TrendFrames < 1 || o.StaleAfter <= TimeSpan.Zero || o.TrendWindow <= TimeSpan.Zero || o.TrendHorizon < TimeSpan.Zero)
-            return "Alert timing: frame counts must be at least 1 (trend frames at least 2) and times above 0.";
+            || o.TrendRecentFrames < 2 || o.TrendFrames < 1 || frames.Any(f => f > MaxFrames)
+            || o.StaleAfter <= TimeSpan.Zero || o.TrendWindow <= TimeSpan.Zero || o.TrendHorizon < TimeSpan.Zero)
+            return $"Alert timing: frame counts must be 1-{MaxFrames} (trend frames at least 2) and times above 0.";
         if (o.WarnDieSpreadC < 10 || o.CriticalDieSpreadC <= o.WarnDieSpreadC || o.CriticalDieSpreadC > 100)
             return "Die spread: warning must be at least 10 °C and below critical (max 100 °C).";
         return null;

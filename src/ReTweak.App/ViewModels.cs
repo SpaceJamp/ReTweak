@@ -277,13 +277,11 @@ public sealed partial class MainViewModel : Observable, IDisposable
         _control = new GpuControl(monitor, _gpu) { Connector = _sampler is null ? null : _alerts };
         _control.Notice += Notifications.ShowInfo;
         _control.EmergencyChanged += RefreshStatus;
-        if (_fan is not null)
-        {
-            FanSpeedRange = $" · driver allows {_fan.Range.Min}-{_fan.Range.Max} %";
-            // A manual speed, or an emergency power cut, would outlive ReTweak: undo both however the process ends.
-            AppDomain.CurrentDomain.ProcessExit += (_, _) => _control.Dispose();
-            AppDomain.CurrentDomain.UnhandledException += (_, _) => _control.Dispose();
-        }
+        // A manual speed, or a power cut, would outlive ReTweak: undo both however the process ends. Also without fans: the
+        // connector cut runs there too (review, 2026-11-03).
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => _control.Dispose();
+        AppDomain.CurrentDomain.UnhandledException += (_, _) => _control.Dispose();
+        if (_fan is not null) FanSpeedRange = $" · driver allows {_fan.Range.Min}-{_fan.Range.Max} %";
 
         Apply(settings);
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };

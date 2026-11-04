@@ -241,7 +241,8 @@ public static partial class SecurityCheck
     }
 
     /// <summary>Who other than administrators/SYSTEM/TrustedInstaller can write to this folder, or null.</summary>
-    private static string? NonAdminCanWrite(string folder)
+    /// <summary>Who besides administrators and SYSTEM can modify <paramref name="folder"/>, or null when nobody can.</summary>
+    public static string? NonAdminCanWrite(string folder)
     {
         var acl = new DirectoryInfo(folder).GetAccessControl();
         const FileSystemRights write = FileSystemRights.WriteData | FileSystemRights.AppendData | FileSystemRights.Delete |
