@@ -1437,6 +1437,17 @@ static class Simulate
         Check("Auto (smart) without a hotspot holds the core at 72 °C", coreErr <= 3 && core.Statuses[^1].Text.Contains("core"),
               $"core within {coreErr:F1} °C of 72; {core.Statuses[^1].Text}");
 
+        // A high activity target on the core's scale (no hotspot, no ceiling): Gaming at 100 is a core target of 92, above the
+        // 88 °C core failsafe. Held 3 °C under it now: before, it reached the failsafe 12 s in 400 (at 420 W), now never.
+        var hotTarget = smart with { AdaptToActivity = true, Activities = new Dictionary<ActivityKind, ActivityProfile>(FanOptions.DefaultActivities)
+            { [ActivityKind.Gaming] = new(100, SmartPriority.Balanced, 5) } };
+        var hotRun = RunPlant(hotTarget, _ => 420, 600, hasHotspot: false,
+                              activity: _ => new ActivitySample(85, 30, 0, 0, 0.75, true, "game"));
+        double hotCoreMax = hotRun.HotspotC.Skip(60).Max() - 7;
+        int atFailsafe = hotRun.HotspotC.Skip(200).Count(h => h - 7 >= hotTarget.FailsafeTempC);
+        Check("Auto: a core-scale target above the core failsafe is held under it (fans don't fall as it heats)",
+              atFailsafe == 0, $"{atFailsafe} s at the {hotTarget.FailsafeTempC} °C core failsafe in 400; core peak {hotCoreMax:F1} °C; {hotRun.Statuses[^1].Text}");
+
         var quiet = RunPlant(smart with { SmartPriority = SmartPriority.Quiet }, t => 250 + 60 * Math.Sin(t / 20.0), 500);
         var tight = RunPlant(smart with { SmartPriority = SmartPriority.Tight }, t => 250 + 60 * Math.Sin(t / 20.0), 500);
         double Rms(PlantRun r) => Math.Sqrt(r.HotspotC.Skip(200).Average(h => (h - 80) * (h - 80)));
