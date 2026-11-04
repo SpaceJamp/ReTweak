@@ -139,12 +139,22 @@ public sealed class SettingsFollower
              : (Outcome.Kept, null, timedOut ? $"not read within {_timeout.TotalSeconds:0.#} s" : $"unreadable: {problems}");
     }
 
-    // shortcut: a read that never returns (a FIFO nobody writes) keeps its thread; one per change while it stays, fine
-    // until the service restarts.
+    // A read that never returns (a FIFO nobody writes) keeps its thread: at most MaxBlocked of them at once. Starting one
+    // every check (5 s) while they blocked leaked a thread each time (review, 2026-11-03); one at a time kept a read that
+    // was slow once from being retried after it got fast.
+    private const int MaxBlocked = 3;
+    private readonly List<Task> _blocked = [];
+
     private (AppSettings? Settings, bool TimedOut, string? Problems) Read(string path)
     {
+        _blocked.RemoveAll(t => t.IsCompleted);
+        if (_blocked.Count >= MaxBlocked) return (null, true, null);
         var read = Task.Run(() => (Settings: _load(path), Problems: AppSettings.LoadProblems));
-        if (!read.Wait(_timeout)) return (null, true, null);
+        if (!read.Wait(_timeout))
+        {
+            _blocked.Add(read);
+            return (null, true, null);
+        }
         var problems = read.Result.Problems.Count > 0 ? string.Join("; ", read.Result.Problems) : null;
         return (read.Result.Settings, false, problems);
     }

@@ -960,6 +960,15 @@ static class Simulate
             long hungMs = clock.ElapsedMilliseconds;
             slowNow = false;
             var retried = slow.Check(); // the file didn't change: a slow read is still tried again
+            // A read that never returns (a FIFO): at most 3 readers stuck at once, not one per check.
+            int started = 0;
+            using var never = new ManualResetEventSlim(false);
+            var fifo = new SettingsFollower(ownerPath, load: p => { Interlocked.Increment(ref started); never.Wait(); return null; },
+                                            timeout: TimeSpan.FromMilliseconds(20));
+            Write("""{ "PowerLimitPercent": 55 }""");
+            for (int i = 0; i < 10; i++) fifo.Check();
+            int stuck = started;
+            never.Set();
             File.WriteAllText(Path.Combine(followDir, "owner-missing"), Path.Combine(followDir, "gone.json"));
             var missingAtStart = new SettingsFollower(Path.Combine(followDir, "owner-missing")).Initial();
             File.Delete(ownerPath);
@@ -971,10 +980,11 @@ static class Simulate
                        && hung == SettingsFollower.Outcome.Kept && hungMs < 1500
                        && retried is { What: SettingsFollower.Outcome.Applied, Settings.PowerLimitPercent: 60 }
                        && missingAtStart is null
-                       && stopped.What == SettingsFollower.Outcome.Stopped && follower.FollowedPath is null;
+                       && stopped.What == SettingsFollower.Outcome.Stopped && follower.FollowedPath is null && stuck is >= 1 and <= 3;
             followDetail = $"start {startPower} %, then {same}, {applied.What} {applied.Settings?.PowerLimitPercent} %, broken {broken}, " +
                            $"{fixedAgain.What} {fixedAgain.Settings?.PowerLimitPercent} %, slow read {hung} in {hungMs} ms then {retried.What} {retried.Settings?.PowerLimitPercent} %, " +
-                           $"missing file at start {(missingAtStart is null ? "none (root's own used)" : "DEFAULTS")}, owner removed {stopped.What}";
+                           $"missing file at start {(missingAtStart is null ? "none (root's own used)" : "DEFAULTS")}, owner removed {stopped.What}, " +
+                           $"never-returning read: {stuck} readers in 10 checks";
         }
         finally { Directory.Delete(followDir, recursive: true); }
         Check("Linux service: follows clean changes, keeps the running settings for a broken or slow file, stops without an owner",
@@ -2188,9 +2198,11 @@ static class Simulate
             bool refused;
             try { TrustedPaths.WriteFileSafely(Path.Combine(link, "settings.json"), "{}"); refused = false; }
             catch (IOException) { refused = true; }
-            Check("Trusted paths: safe write replaces atomically and won't write through a junction",
-                  wrote && refused && !File.Exists(Path.Combine(target, "settings.json")),
-                  $"plain write ok: {wrote}; through junction: {(refused ? "refused" : "WRITTEN")}");
+            // Elevated only: unelevated there's nothing to defend, and a symlinked home broke every save (review, 2026-11-03).
+            bool rightForThis = TrustedPaths.IsElevated ? refused && !File.Exists(Path.Combine(target, "settings.json")) : !refused;
+            Check("Trusted paths: safe write replaces atomically; through a junction refused when elevated, allowed otherwise",
+                  wrote && rightForThis,
+                  $"plain write ok: {wrote}; through junction ({(TrustedPaths.IsElevated ? "elevated" : "unelevated")}): {(refused ? "refused" : "written")}");
 
             bool under = TrustedPaths.IsUnder(Path.Combine(root, "real", "x"), root) && !TrustedPaths.IsUnder(root + "-other", root);
             Check("Trusted paths: 'inside folder' check isn't fooled by a shared prefix", under, $"{under}");
