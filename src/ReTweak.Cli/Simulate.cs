@@ -1028,6 +1028,48 @@ static class Simulate
         }
         finally { Directory.Delete(exDir, recursive: true); }
         Check("Settings export/import: round trip keeps this PC's own, a bad section or junk refused whole", exportOk, exportDetail);
+        // GPU Tweak III import: the user's own export (two fans, 5 points, fan 2 lower at 45 °C) comes in at the higher speed
+        // per point by core temperature; a 3-point curve is resampled to 5; a DTD (external entities) and junk are refused.
+        string gtDir = Path.Combine(Path.GetTempPath(), $"retweak-gt-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(gtDir);
+        bool gtOk;
+        string gtDetail;
+        try
+        {
+            string Profile(string fans) => $"""<?xml version="1"?><CardProfile><Card index="0"><Profiles><UserProfile4 name="Fans" _3D_GPUClock="2760" VolOffset0="450">{fans}</UserProfile4></Profiles></Card></CardProfile>""";
+            string mine = Path.Combine(gtDir, "mine.xml"), three = Path.Combine(gtDir, "three.xml"), dtd = Path.Combine(gtDir, "dtd.xml"), junk = Path.Combine(gtDir, "junk.xml");
+            File.WriteAllText(mine, Profile("""<FanService FanNodeCounts="5" GPUTemp0="34" FanDuty0="20" GPUTemp1="35" FanDuty1="45" GPUTemp2="45" FanDuty2="60" GPUTemp3="60" FanDuty3="80" GPUTemp4="70" FanDuty4="100" /><Fan2Service FanNodeCounts="5" GPUTemp0="34" FanDuty0="20" GPUTemp1="35" FanDuty1="45" GPUTemp2="45" FanDuty2="55" GPUTemp3="60" FanDuty3="80" GPUTemp4="70" FanDuty4="100" /><Fan3Service FanNodeCounts="3" GPUTemp0="55" FanDuty0="33" GPUTemp1="61" FanDuty1="55" GPUTemp2="81" FanDuty2="100" />"""));
+            File.WriteAllText(three, Profile("""<FanService FanNodeCounts="3" GPUTemp0="40" FanDuty0="30" GPUTemp1="60" FanDuty1="50" GPUTemp2="80" FanDuty2="100" />"""));
+            File.WriteAllText(dtd, """<?xml version="1.0"?><!DOCTYPE x [<!ENTITY e SYSTEM "file:///c:/windows/win.ini">]><CardProfile>&e;</CardProfile>""");
+            File.WriteAllText(junk, "not xml");
+            // From the review: NaN refused; unsorted and repeated points read right; an empty fan 2 skipped; a dropping speed
+            // lifted; a point under 20 °C named as GT III numbers it.
+            string nan = Path.Combine(gtDir, "nan.xml"), odd = Path.Combine(gtDir, "odd.xml"), drop = Path.Combine(gtDir, "drop.xml"), cold = Path.Combine(gtDir, "cold.xml");
+            File.WriteAllText(nan, Profile("""<FanService FanNodeCounts="2" GPUTemp0="NaN" FanDuty0="30" GPUTemp1="70" FanDuty1="100" />"""));
+            File.WriteAllText(odd, Profile("""<FanService FanNodeCounts="6" GPUTemp0="60" FanDuty0="80" GPUTemp1="40" FanDuty1="30" GPUTemp2="40" FanDuty2="50" GPUTemp3="50" FanDuty3="60" GPUTemp4="70" FanDuty4="100" GPUTemp5="30" FanDuty5="30" /><Fan2Service FanNodeCounts="0" />"""));
+            File.WriteAllText(drop, Profile("""<FanService FanNodeCounts="5" GPUTemp0="40" FanDuty0="30" GPUTemp1="50" FanDuty1="60" GPUTemp2="60" FanDuty2="55" GPUTemp3="70" FanDuty3="80" GPUTemp4="80" FanDuty4="100" />"""));
+            File.WriteAllText(cold, Profile("""<FanService FanNodeCounts="2" GPUTemp0="15" FanDuty0="30" GPUTemp1="70" FanDuty1="100" />"""));
+            var g1 = GpuTweakProfile.Read(mine);
+            var g3 = GpuTweakProfile.Read(three);
+            string? GtRefused(string p) { try { GpuTweakProfile.Read(p); return null; } catch (InvalidDataException ex) { return ex.Message; } }
+            string? dtdWhy = GtRefused(dtd), junkWhy = GtRefused(junk), nanWhy = GtRefused(nan), coldWhy = GtRefused(cold);
+            var gOdd = GpuTweakProfile.Read(odd);
+            var gDrop = GpuTweakProfile.Read(drop);
+            bool reviewOk = nanWhy is not null && coldWhy is not null && coldWhy.Contains("fan 1: point 1")
+                            && gOdd.Curve.Select(p => (p.TempC, p.Percent)).SequenceEqual([(30.0, 30), (40.0, 50), (50.0, 60), (60.0, 80), (70.0, 100)])
+                            && gDrop.Curve.Select(p => (p.TempC, p.Percent)).SequenceEqual([(40.0, 30), (50.0, 60), (60.0, 60), (70.0, 80), (80.0, 100)])
+                            && gDrop.Note.Contains("dropped");
+            bool mineOk = g1.Profile == "Fans" && g1.Curve.Select(p => (p.TempC, p.Percent)).SequenceEqual([(34.0, 20), (35.0, 45), (45.0, 60), (60.0, 80), (70.0, 100)])
+                          && g1.Note.Contains("higher speed");
+            bool threeOk = g3.Curve.Select(p => (p.TempC, p.Percent)).SequenceEqual([(40.0, 30), (50.0, 40), (60.0, 50), (70.0, 75), (80.0, 100)]);
+            gtOk = mineOk && threeOk && dtdWhy is not null && junkWhy is not null && reviewOk;
+            gtDetail = $"yours: {string.Join(", ", g1.Curve.Select(p => $"{p.TempC:0}/{p.Percent}"))}; 3 points: {string.Join(", ", g3.Curve.Select(p => $"{p.TempC:0}/{p.Percent}"))}; " +
+                       $"DTD {(dtdWhy is null ? "READ" : "refused")}; junk {(junkWhy is null ? "READ" : "refused")}; NaN {(nanWhy is null ? "READ" : "refused")}; " +
+                       $"unsorted/repeated/empty fan 2: {string.Join(", ", gOdd.Curve.Select(p => $"{p.TempC:0}/{p.Percent}"))}; dropping: {string.Join(", ", gDrop.Curve.Select(p => $"{p.TempC:0}/{p.Percent}"))}; 15 °C: {coldWhy}";
+        }
+        finally { Directory.Delete(gtDir, recursive: true); }
+        Check("GPU Tweak III import: two fans at the higher speed, resampled to 5 points, DTDs and junk refused", gtOk, gtDetail);
+
         // Efficiency: MHz per W over the last minute under load; idle seconds don't count, a minute without load clears it.
         var eff = new Efficiency();
         int effClock = 0;

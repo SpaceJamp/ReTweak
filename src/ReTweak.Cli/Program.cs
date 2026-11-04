@@ -92,6 +92,31 @@ if (args.Contains("--simulate"))
     return;
 }
 
+// A GPU Tweak III profile's fan curve into the Curve (core temperature); the mode isn't changed.
+int gtIdx = Array.IndexOf(args, "--import-gputweak");
+if (gtIdx >= 0)
+{
+    // Alone: other flags beside it were silently ignored (review, 2026-11-03).
+    if (gtIdx != 0 || args.Length != 2 || args[1].StartsWith("--", StringComparison.Ordinal))
+    {
+        Console.WriteLine("Usage: --import-gputweak <GPU Tweak III profile.xml>, alone");
+        Environment.ExitCode = 1;
+        return;
+    }
+    string settingsFile = (OperatingSystem.IsLinux() ? ServiceLink.FollowedSettings(out _) : null) ?? AppSettings.FilePath;
+    try
+    {
+        var gt = GpuTweakProfile.Read(args[gtIdx + 1]);
+        AppSettings.Update(x => x with { Fans = x.Fans with { Curve = gt.Curve, Source = FanSource.Core } }, AppSettings.Load(settingsFile), out string? why, settingsFile);
+        Console.WriteLine(why is not null ? $"Not imported: {why}"
+            : $"Imported \"{gt.Profile}\" into {settingsFile}: {string.Join(", ", gt.Curve.Select(p => $"{p.TempC:0} °C {p.Percent} %"))} (core temperature)." +
+              (gt.Note.Length > 0 ? $" Note: {gt.Note}." : "") + " The fan mode is unchanged (--set Fans.Mode Curve to use it).");
+        if (why is not null) Environment.ExitCode = 1;
+    }
+    catch (InvalidDataException ex) { Console.WriteLine($"Not imported: {ex.Message}"); Environment.ExitCode = 1; }
+    return;
+}
+
 if (args.Contains("--settings"))
 {
     // As root on Linux, the service may follow the window's file instead of root's: show the one it uses.
