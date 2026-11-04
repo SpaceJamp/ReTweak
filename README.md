@@ -438,7 +438,7 @@ stamped at build time (`Directory.Build.props`): `build <commits> (<hash>)`, wit
 uncommitted changes. Settings → About, `ReTweak.Cli --version` and the security check show it in full; the title bar
 shortens it to `build <commits>` (`+` when modified). Every diagnostic log records `<commits>.<hash>` (`.dirty` when
 modified), the diagnostics zip is named `ReTweak-diagnostics-b<commits>-<date>.zip`, and the Arch package's version is
-`r<commits>.g<hash>`.
+`<commits>.g<hash>`.
 
 ## License
 
