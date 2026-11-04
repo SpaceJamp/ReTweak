@@ -92,23 +92,14 @@ if (args.Contains("--simulate"))
     return;
 }
 
-if (args.Contains("--settings"))
-{
-    // As root on Linux, the service may follow the window's file instead of root's: show the one it uses.
-    string file = (OperatingSystem.IsLinux() ? ServiceLink.FollowedSettings(out _) : null) ?? AppSettings.FilePath;
-    Console.WriteLine($"{file}{(file != AppSettings.FilePath ? " (the window's, which the service follows)" : "")}{(File.Exists(file) ? "" : " (not saved yet: defaults)")}");
-    Console.WriteLine(AppSettings.Load(file).Describe());
-    return;
-}
-
-// Settings to and from a file (a backup, or another PC): Linux has no Settings window to do it from when headless.
 // A GPU Tweak III profile's fan curve into the Curve (core temperature); the mode isn't changed.
 int gtIdx = Array.IndexOf(args, "--import-gputweak");
 if (gtIdx >= 0)
 {
-    if (gtIdx + 1 >= args.Length || args[gtIdx + 1].StartsWith("--", StringComparison.Ordinal))
+    // Alone: other flags beside it were silently ignored (review, 2026-11-03).
+    if (gtIdx != 0 || args.Length != 2 || args[1].StartsWith("--", StringComparison.Ordinal))
     {
-        Console.WriteLine("Usage: --import-gputweak <GPU Tweak III profile.xml>");
+        Console.WriteLine("Usage: --import-gputweak <GPU Tweak III profile.xml>, alone");
         Environment.ExitCode = 1;
         return;
     }
@@ -126,6 +117,16 @@ if (gtIdx >= 0)
     return;
 }
 
+if (args.Contains("--settings"))
+{
+    // As root on Linux, the service may follow the window's file instead of root's: show the one it uses.
+    string file = (OperatingSystem.IsLinux() ? ServiceLink.FollowedSettings(out _) : null) ?? AppSettings.FilePath;
+    Console.WriteLine($"{file}{(file != AppSettings.FilePath ? " (the window's, which the service follows)" : "")}{(File.Exists(file) ? "" : " (not saved yet: defaults)")}");
+    Console.WriteLine(AppSettings.Load(file).Describe());
+    return;
+}
+
+// Settings to and from a file (a backup, or another PC): Linux has no Settings window to do it from when headless.
 int exportIdx = Array.IndexOf(args, "--export-settings"), importIdx = Array.IndexOf(args, "--import-settings");
 if (exportIdx >= 0 || importIdx >= 0)
 {
