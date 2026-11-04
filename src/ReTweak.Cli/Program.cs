@@ -41,6 +41,26 @@ if (diagLevel != DiagLevel.Off)
     if (diagFolder.Length > 0) Console.WriteLine($"Diagnostic log: {diagFolder}");
 }
 
+// The disclaimer, here: the commands that drive the card refuse until it's accepted, as the window does.
+if (args.Contains("--disclaimer"))
+{
+    Console.WriteLine(DisclaimerTerms.Title);
+    Console.WriteLine();
+    foreach (var (heading, body) in DisclaimerTerms.Sections) Console.WriteLine($"{heading}\n{body}\n");
+    var current = AppSettings.Load();
+    if (DisclaimerTerms.Accepted(current)) { Console.WriteLine("Already accepted."); return; }
+    // Typed, at a terminal: never accepted by a script or a pipe.
+    if (Console.IsInputRedirected) { Console.WriteLine("Run this at a terminal to accept."); Environment.ExitCode = 1; return; }
+    Console.Write("Type I AGREE to accept, anything else to decline: ");
+    bool agreed = string.Equals(Console.ReadLine()?.Trim(), "I AGREE", StringComparison.Ordinal);
+    DisclaimerTerms.Record(agreed, via: "ReTweak.Cli");
+    if (!agreed) { Console.WriteLine("Declined: nothing changed."); Environment.ExitCode = 1; return; }
+    AppSettings.Update(s => s with { DisclaimerVersion = DisclaimerTerms.Version }, current, out string? why);
+    Console.WriteLine(why is null ? $"Accepted (saved to {AppSettings.FilePath})." : $"Accepted, but not saved: {why}");
+    if (why is not null) Environment.ExitCode = 1;
+    return;
+}
+
 if (args.Contains("--version"))
 {
     Console.WriteLine($"ReTweak {BuildInfo.Display}");
@@ -296,6 +316,13 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
     else if (int.TryParse(mode, out int pct) && pct is >= 0 and <= 100) settings = new() { Fans = new() { Mode = FanMode.Fixed, FixedPercent = pct } };
     else { Console.WriteLine("Usage: --fan <0-100> | curve | smart | auto  [--duration secs]"); return 1; }
     var options = settings.Fans;
+    // The window's rule here too: nothing is written to the card until the disclaimer is accepted (the CLI drove fans and
+    // power without it, review 2026-11-03). --run: the settings it runs on, the window's when the service follows them.
+    if (!DisclaimerTerms.Accepted(saved ? settings : AppSettings.Load()))
+    {
+        Console.WriteLine("The disclaimer hasn't been accepted: open ReTweak, or run ReTweak.Cli --disclaimer at a terminal.");
+        return 1;
+    }
 
     if (Duration(args) is not { } duration) return 1;
 

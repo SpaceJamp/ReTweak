@@ -118,6 +118,8 @@ public sealed record AppSettings
     public static IReadOnlyList<string> LoadProblems { get => _loadProblems ?? []; private set => _loadProblems = value; }
     [ThreadStatic] private static IReadOnlyList<string>? _loadProblems;
 
+    private const int MaxFrames = 10_000;
+
     /// <param name="path">Another settings file (the Linux service following the window's); this user's by default.</param>
     public static AppSettings Load(string? path = null)
     {
@@ -134,7 +136,12 @@ public sealed record AppSettings
         {
             if (!File.Exists(path)) return new();
             text = File.ReadAllText(path);
-            return Checked(JsonSerializer.Deserialize<AppSettings>(text, Json) ?? new());
+            var loaded = Checked(JsonSerializer.Deserialize<AppSettings>(text, Json) ?? new());
+            // A section reset for one bad value (the fan curve, the alerts, the offsets) is written over the file at the next
+            // save: the file as it was is kept beside it, as an unreadable one is (review, 2026-11-03). Not when elevated.
+            if (LoadProblems.Count > 0 && !TrustedPaths.IsElevated)
+                try { TrustedPaths.WriteFileSafely(path + ".bad", text); } catch (Exception) { /* best effort */ }
+            return loaded;
         }
         catch (Exception ex)
         {
@@ -210,6 +217,10 @@ public sealed record AppSettings
     /// </summary>
     public AppSettings With(string path, string value)
     {
+        // Answers only the window or --disclaimer gives, after showing the terms: --set accepted them unread (review).
+        if (path.Split('.')[0] is var top && (top.Equals(nameof(DisclaimerVersion), StringComparison.OrdinalIgnoreCase)
+                                              || top.Equals(nameof(ServicePromptShown), StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException($"{top} is set by answering, not with --set (ReTweak.Cli --disclaimer, or the window)");
         var root = JsonSerializer.SerializeToNode(this, Json)!.AsObject();
         JsonObject parent = root;
         Type type = typeof(AppSettings);
@@ -399,9 +410,12 @@ public sealed record AppSettings
                                          ("Hotspot", o.WarnHotspotTempC, o.CriticalHotspotTempC) })
             if (w < 30 || c <= w || c > 125) return $"{name} temperature: warning must be at least 30 °C and below critical (max 125 °C).";
         // Debounce: a target of 0 counts as reached on every reading, so every alert would fire as Critical at once.
+        // And at most MaxFrames: 2 x 1073741824 frames overflowed to a negative target, so every alert went Critical at once.
+        int[] frames = [o.CriticalFrames, o.WarningFrames, o.ClearFrames, o.ReadFailuresForAlert, o.TrendMinFrames, o.TrendRecentFrames, o.TrendFrames];
         if (o.CriticalFrames < 1 || o.WarningFrames < 1 || o.ClearFrames < 1 || o.ReadFailuresForAlert < 1 || o.TrendMinFrames < 2
-            || o.TrendRecentFrames < 2 || o.TrendFrames < 1 || o.StaleAfter <= TimeSpan.Zero || o.TrendWindow <= TimeSpan.Zero || o.TrendHorizon < TimeSpan.Zero)
-            return "Alert timing: frame counts must be at least 1 (trend frames at least 2) and times above 0.";
+            || o.TrendRecentFrames < 2 || o.TrendFrames < 1 || frames.Any(f => f > MaxFrames)
+            || o.StaleAfter <= TimeSpan.Zero || o.TrendWindow <= TimeSpan.Zero || o.TrendHorizon < TimeSpan.Zero)
+            return $"Alert timing: frame counts must be 1-{MaxFrames} (trend frames at least 2) and times above 0.";
         if (o.WarnDieSpreadC < 10 || o.CriticalDieSpreadC <= o.WarnDieSpreadC || o.CriticalDieSpreadC > 100)
             return "Die spread: warning must be at least 10 °C and below critical (max 100 °C).";
         return null;
