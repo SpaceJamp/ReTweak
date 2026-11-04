@@ -102,6 +102,30 @@ if (args.Contains("--settings"))
 }
 
 // Settings to and from a file (a backup, or another PC): Linux has no Settings window to do it from when headless.
+// A GPU Tweak III profile's fan curve into the Curve (core temperature); the mode isn't changed.
+int gtIdx = Array.IndexOf(args, "--import-gputweak");
+if (gtIdx >= 0)
+{
+    if (gtIdx + 1 >= args.Length || args[gtIdx + 1].StartsWith("--", StringComparison.Ordinal))
+    {
+        Console.WriteLine("Usage: --import-gputweak <GPU Tweak III profile.xml>");
+        Environment.ExitCode = 1;
+        return;
+    }
+    string settingsFile = (OperatingSystem.IsLinux() ? ServiceLink.FollowedSettings(out _) : null) ?? AppSettings.FilePath;
+    try
+    {
+        var gt = GpuTweakProfile.Read(args[gtIdx + 1]);
+        AppSettings.Update(x => x with { Fans = x.Fans with { Curve = gt.Curve, Source = FanSource.Core } }, AppSettings.Load(settingsFile), out string? why, settingsFile);
+        Console.WriteLine(why is not null ? $"Not imported: {why}"
+            : $"Imported \"{gt.Profile}\" into {settingsFile}: {string.Join(", ", gt.Curve.Select(p => $"{p.TempC:0} °C {p.Percent} %"))} (core temperature)." +
+              (gt.Note.Length > 0 ? $" Note: {gt.Note}." : "") + " The fan mode is unchanged (--set Fans.Mode Curve to use it).");
+        if (why is not null) Environment.ExitCode = 1;
+    }
+    catch (InvalidDataException ex) { Console.WriteLine($"Not imported: {ex.Message}"); Environment.ExitCode = 1; }
+    return;
+}
+
 int exportIdx = Array.IndexOf(args, "--export-settings"), importIdx = Array.IndexOf(args, "--import-settings");
 if (exportIdx >= 0 || importIdx >= 0)
 {

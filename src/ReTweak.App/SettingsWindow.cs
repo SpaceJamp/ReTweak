@@ -348,6 +348,31 @@ internal sealed class SettingsWindow : Window
             b.Click += (_, _) => FillCurve(pts);
             presetRow.Children.Add(b);
         }
+        // A GPU Tweak III profile's fan curve into the fields above (by core temperature); kept only on Save, and the mode
+        // isn't changed: switch to Curve to use it.
+        var importGt = new HyperlinkButton { Content = "Import from GPU Tweak III…" };
+        importGt.Click += async (_, _) =>
+        {
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Import a GPU Tweak III profile's fan curve",
+                FileTypeFilter = [new FilePickerFileType("GPU Tweak III profile") { Patterns = ["*.xml"] }],
+            });
+            if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path) return;
+            try
+            {
+                var gt = GpuTweakProfile.Read(path);
+                FillCurve(gt.Curve);
+                fanSource.SelectedIndex = (int)FanSource.Core;
+                Diag.Info(DiagCategory.Settings, "GPU Tweak III fan curve imported", new { path, gt.Profile, gt.Curve, gt.Note });
+                await Message(this, "Import from GPU Tweak III",
+                    $"Imported \"{gt.Profile}\": " + string.Join(", ", gt.Curve.Select(p => $"{p.TempC:0} °C {p.Percent} %")) + " (core temperature)." +
+                    (gt.Note.Length > 0 ? $" Note: {gt.Note}." : "") +
+                    " Speeds under the driver's minimum run at the minimum. Press Save to keep it, and choose Curve under Fan mode to use it.");
+            }
+            catch (InvalidDataException ex) { await Message(this, "Import from GPU Tweak III", $"Not imported: {ex.Message}."); }
+        };
+        presetRow.Children.Add(importGt);
 
         var fanNote = Caption("Fixed, Curve and the Auto safety net write to the card and need ReTweak to run as administrator" +
                               (windows ? "" : " (root on Linux)") + ". " +
