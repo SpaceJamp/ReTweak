@@ -32,7 +32,7 @@ public sealed class GpuControl : IDisposable
     public static readonly TimeSpan SleepGap = TimeSpan.FromSeconds(30);
     private DateTime? _lastTickUtc;
     private AppSettings _settings = new();
-    private bool _disposed;
+    private int _disposed; // 1 once disposing: the exit hooks run on other threads, a close on the UI thread
     private readonly Mutex? _claim;
 
     /// <summary>
@@ -501,8 +501,7 @@ public sealed class GpuControl : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
         // Exiting during a cut, or with an activity's own limit in force: give the user's limit back, or it stays until a
         // reboot (a 100 % setting is left alone at the next start).
         if (InControl && (_cuts.Active || _powerLimitApplied is int held && held != _settings.PowerLimitPercent)
