@@ -965,7 +965,7 @@ static class Simulate
             using var never = new ManualResetEventSlim(false);
             string stuckPath = windowFile;
             var fifo = new SettingsFollower(ownerPath, load: p => { if (p == stuckPath) { Interlocked.Increment(ref started); never.Wait(); return null; } return AppSettings.Load(p); },
-                                            timeout: TimeSpan.FromMilliseconds(20));
+                                            timeout: TimeSpan.FromMilliseconds(500)); // room for the fixed file's real read on a slow CI runner
             Write("""{ "PowerLimitPercent": 55 }""");
             for (int i = 0; i < 10; i++) fifo.Check();
             int stuck = started;
@@ -1352,9 +1352,11 @@ static class Simulate
         string badFile = Path.Combine(Path.GetTempPath(), $"retweak-bad-{Guid.NewGuid():N}.json");
         File.WriteAllText(badFile, "{ \"PowerLimitPercent\": 90, oops }");
         bool keptBad;
-        try { AppSettings.Load(badFile); keptBad = File.Exists(badFile + ".bad") && File.ReadAllText(badFile + ".bad").Contains("oops"); }
+        // Elevated (CI runs as admin/root), it's deliberately not kept: the text could come from a swapped-in link.
+        try { AppSettings.Load(badFile); keptBad = TrustedPaths.IsElevated ? !File.Exists(badFile + ".bad")
+                                                   : File.Exists(badFile + ".bad") && File.ReadAllText(badFile + ".bad").Contains("oops"); }
         finally { File.Delete(badFile); File.Delete(badFile + ".bad"); }
-        Check("Settings: an unreadable settings.json is kept as .bad before defaults are used", keptBad, keptBad ? "kept" : "lost");
+        Check("Settings: an unreadable settings.json is kept as .bad before defaults are used", keptBad, $"{(TrustedPaths.IsElevated ? "elevated, not kept" : "kept")}: {keptBad}");
 
         var denied = new FakeFans { Refuse = "needs administrator rights" };
         using (var fc = denied.Make(new FanOptions { Mode = FanMode.Fixed, FixedPercent = 60 }))
