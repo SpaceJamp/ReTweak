@@ -143,16 +143,18 @@ public sealed class SettingsFollower
     // every check (5 s) while they blocked leaked a thread each time (review, 2026-11-03); one at a time kept a read that
     // was slow once from being retried after it got fast.
     private const int MaxBlocked = 3;
-    private readonly List<Task> _blocked = [];
+    private readonly List<(Task Read, string Path)> _blocked = [];
 
     private (AppSettings? Settings, bool TimedOut, string? Problems) Read(string path)
     {
-        _blocked.RemoveAll(t => t.IsCompleted);
-        if (_blocked.Count >= MaxBlocked) return (null, true, null);
+        // Counted per path: once the followed file is fixed (a FIFO replaced by a file), its reads start again even with
+        // the FIFO's still stuck (review, 2026-11-03).
+        _blocked.RemoveAll(b => b.Read.IsCompleted);
+        if (_blocked.Count(b => b.Path == path) >= MaxBlocked) return (null, true, null);
         var read = Task.Run(() => (Settings: _load(path), Problems: AppSettings.LoadProblems));
         if (!read.Wait(_timeout))
         {
-            _blocked.Add(read);
+            _blocked.Add((read, path));
             return (null, true, null);
         }
         var problems = read.Result.Problems.Count > 0 ? string.Join("; ", read.Result.Problems) : null;

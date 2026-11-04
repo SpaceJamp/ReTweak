@@ -86,8 +86,11 @@ public static unsafe partial class Foreground
         try { cmdline = File.ReadAllText(cmdlineFile); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; } // exited, or not ours to read
         var args = cmdline.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        // The script a shell or interpreter runs counts as the program too: native games start through launch scripts
+        // (/bin/sh .../steamapps/common/Game/start.sh).
+        bool interpreter = args.Length > 1 && Path.GetFileName(args[0]) is "sh" or "bash" or "dash" or "zsh" or "python" or "python3";
         for (int i = 0; i < args.Length; i++)
-            if ((i == 0 || args[i].EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) && SteamGameName(args[i]) is { } name
+            if ((i == 0 || (i == 1 && interpreter) || args[i].EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) && SteamGameName(args[i]) is { } name
                 && !name.StartsWith("Proton", StringComparison.OrdinalIgnoreCase)
                 && !name.StartsWith("SteamLinuxRuntime", StringComparison.OrdinalIgnoreCase)
                 && !name.StartsWith("Steamworks", StringComparison.OrdinalIgnoreCase)

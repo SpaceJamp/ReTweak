@@ -204,17 +204,23 @@ public sealed partial class MainWindow : Window
         {
             Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
             {
-                if (await LinuxDesktop.HasTrayHostAsync()) Hide();
+                bool tray = await LinuxDesktop.HasTrayHostAsync();
+                if (tray) Hide();
                 else WindowState = WindowState.Minimized;
+                TellOnce(tray ? "It's in the tray. Choose Exit in the icon's menu to stop."
+                              : "It's minimized (there's no tray to put it in). Close it from its window menu to stop.");
             });
         }
-        else Hide();
-        if (!_toldAboutTray)
+        else
         {
+            Hide();
+            TellOnce("It's in the notification area. Right-click the icon and choose Exit to stop.");
+        }
+        void TellOnce(string where)
+        {
+            if (_toldAboutTray) return;
             _toldAboutTray = true;
-            Notifications.ShowInfo("ReTweak is still monitoring",
-                OperatingSystem.IsWindows() ? "It's in the notification area. Right-click the icon and choose Exit to stop."
-                                        : "It's in the tray. Choose Exit in the icon's menu to stop.");
+            Notifications.ShowInfo("ReTweak is still monitoring", where);
         }
     }
 
