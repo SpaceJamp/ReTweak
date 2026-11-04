@@ -120,6 +120,25 @@ public sealed record AppSettings
 
     private const int MaxFrames = 10_000;
 
+    /// <summary>
+    /// The file as it was, beside it as .bad: written once per different content (every start rewrote it, so a second bad
+    /// version replaced the first, the only copy of it), the one before kept as .bad.1 (review, 2026-11-03).
+    /// </summary>
+    private static void KeepBad(string path, string text)
+    {
+        try
+        {
+            string bad = path + ".bad";
+            if (File.Exists(bad))
+            {
+                if (File.ReadAllText(bad) == text) return;
+                TrustedPaths.WriteFileSafely(bad + ".1", File.ReadAllText(bad));
+            }
+            TrustedPaths.WriteFileSafely(bad, text);
+        }
+        catch (Exception) { /* best effort */ }
+    }
+
     /// <param name="path">Another settings file (the Linux service following the window's); this user's by default.</param>
     public static AppSettings Load(string? path = null)
     {
@@ -139,16 +158,14 @@ public sealed record AppSettings
             var loaded = Checked(JsonSerializer.Deserialize<AppSettings>(text, Json) ?? new());
             // A section reset for one bad value (the fan curve, the alerts, the offsets) is written over the file at the next
             // save: the file as it was is kept beside it, as an unreadable one is (review, 2026-11-03). Not when elevated.
-            if (LoadProblems.Count > 0 && !TrustedPaths.IsElevated)
-                try { TrustedPaths.WriteFileSafely(path + ".bad", text); } catch (Exception) { /* best effort */ }
+            if (LoadProblems.Count > 0 && !TrustedPaths.IsElevated) KeepBad(path, text);
             return loaded;
         }
         catch (Exception ex)
         {
             LoadProblems = [$"settings.json unreadable, using defaults: {ex.Message}"]; // rather than refuse to monitor
             // Kept, so the first save of the defaults doesn't erase a file with one typo in it (audit, 2026-11-01).
-            if (text is not null)
-                try { TrustedPaths.WriteFileSafely(path + ".bad", text); } catch (Exception) { /* best effort */ }
+            if (text is not null) KeepBad(path, text);
         }
         return new();
     }

@@ -317,8 +317,11 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
     else { Console.WriteLine("Usage: --fan <0-100> | curve | smart | auto  [--duration secs]"); return 1; }
     var options = settings.Fans;
     // The window's rule here too: nothing is written to the card until the disclaimer is accepted (the CLI drove fans and
-    // power without it, review 2026-11-03). --run: the settings it runs on, the window's when the service follows them.
-    if (!DisclaimerTerms.Accepted(saved ? settings : AppSettings.Load()))
+    // power without it, review 2026-11-03). --run: the settings it runs on. A service following the window's file was
+    // turned on from the window, which has its own gate: not checked against root's file when the window's won't read for
+    // a moment, or a bad byte at boot left the service refusing and systemd giving up (review of that, 2026-11-03).
+    bool followsWindow = follower?.FollowedPath is not null;
+    if (!followsWindow && !DisclaimerTerms.Accepted(saved ? settings : AppSettings.Load()))
     {
         Console.WriteLine("The disclaimer hasn't been accepted: open ReTweak, or run ReTweak.Cli --disclaimer at a terminal.");
         return 1;
