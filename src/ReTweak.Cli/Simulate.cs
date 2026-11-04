@@ -809,9 +809,9 @@ static class Simulate
               string.Join(" | ", refusals));
 
         // Never above the card's default (the user's rule): 101 % refused, in Settings and per activity.
-        bool over100Refused = new AppSettings { PowerLimitPercent = 101 }.Problem() is not null
+        bool over100Refused = new AppSettings { PowerLimitPercent = 101 }.Problem()?.StartsWith("Power limit must be 50-100 %") == true
                               && new FanOptions { Activities = new Dictionary<ActivityKind, ActivityProfile>(FanOptions.DefaultActivities)
-                                  { [ActivityKind.Gaming] = new(65, SmartPriority.Balanced, 5, PowerLimitPercent: 110) } }.Validate() is not null
+                                  { [ActivityKind.Gaming] = new(65, SmartPriority.Balanced, 5, PowerLimitPercent: 110) } }.Validate()?.Contains("power limit must be 50-100") == true
                               && new AppSettings { PowerLimitPercent = 100 }.Problem() is null;
         Check("Power limit: never above 100 % of the card's default", over100Refused, $"101 % and 110 % per activity refused, 100 % accepted: {over100Refused}");
 

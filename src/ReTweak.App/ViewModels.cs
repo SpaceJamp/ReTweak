@@ -284,7 +284,8 @@ public sealed partial class MainViewModel : Observable, IDisposable
 
     /// <summary>The card's power range for the Settings dialog, or null if it doesn't report one.</summary>
     public string? PowerLimitInfo => _monitor.PowerLimits(_gpu) is { } l
-        ? $"default {l.DefaultW:F0} W; the driver allows {l.MinW / l.DefaultW * 100:F0}-{l.MaxW / l.DefaultW * 100:F0} %" +
+        ? $"default {l.DefaultW:F0} W; ReTweak sets {Math.Max(AppSettings.PowerLimitMinPercent, l.MinW / l.DefaultW * 100):F0}-{AppSettings.PowerLimitMaxPercent} % " +
+          $"(the driver allows up to {l.MaxW / l.DefaultW * 100:F0} %)" +
           (Elevation.IsAdmin ? "" : ". Needs ReTweak running as administrator.")
         : null;
 
