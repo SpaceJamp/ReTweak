@@ -370,6 +370,9 @@ public sealed partial class FanController : IDisposable
             _blockedByPermission = error.Contains("administrator");
             _blockedAt = _clock();
             ResetHeld();
+            // Refused: Auto takes over again bumpless when it can write, not on a stale integral (review, 2026-11-03). Not on
+            // a short gap in readings: there the integral is still right, and restarting dropped hot fans (review of that).
+            _smartRunning = false;
             _assisting = false;
             _restore(); // a multi-fan write can fail halfway; undo the fans that did change
             return Status = o.Mode == FanMode.Driver
@@ -411,8 +414,6 @@ public sealed partial class FanController : IDisposable
 
     private void ResetHeld()
     {
-        // The driver had the fans: Auto takes over again bumpless, not on a stale integral (review, 2026-11-03).
-        _smartRunning = false;
         _applied = null;
         _commanded = null;
         _lastTarget = null;

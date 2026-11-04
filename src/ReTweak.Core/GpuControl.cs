@@ -129,8 +129,9 @@ public sealed class GpuControl : IDisposable
             Fan.ReleaseToDriver();
             st = new(Fan.Options.Mode, null, $"Fan control error: {ex.Message}. The driver has the fans.", AlertSeverity.Warning);
         }
-        // Only the ReTweak driving the card cuts: another one's cut failed and said "couldn't be lowered" (review, 2026-11-03).
-        if (InControl) PowerGuard(st);
+        // The ReTweak driving the card cuts. One without admin rights still runs it when nothing else drives the card, so you
+        // hear that a cut was needed and couldn't be made; not beside another ReTweak, whose cut that is (review, 2026-11-03).
+        if (InControl || (!CanWrite && !OtherControls())) PowerGuard(st);
         // What you're doing can set its own power limit (Auto, per activity): written when it changes, never during a cut.
         if (!_cuts.Active) ApplyPowerLimit(WantedPowerLimit);
         // And its own undervolt cap: written when it changes (the cap stays set, so a positive offset stays capped).
@@ -154,7 +155,7 @@ public sealed class GpuControl : IDisposable
                 // A positive offset held back while the cap was missing (after sleep, a driver reset) goes back on with it.
                 if ((offsetHeldBack && _capApplied > 0) || offsetLeft) Apply(_settings);
                 // Refused (no clock range, or the driver says no): every 5 minutes, not 10 s, now that it's on by default.
-                if (want is int asked && _capApplied != asked) _nextCapWrite = Environment.TickCount64 + 300_000;
+                if ((want is int asked && _capApplied != asked) || (want is null && _capApplied > 0)) _nextCapWrite = Environment.TickCount64 + 300_000;
             }
         }
         // Saved every 10 minutes as well as at exit: a reboot or shutdown ends ReTweak without that, and the thermal model
@@ -291,6 +292,7 @@ public sealed class GpuControl : IDisposable
 
     private void RememberHeld(int? percent)
     {
+        if (!InControl) return; // the marker belongs to the ReTweak that set the limit
         try
         {
             if (percent is int p) TrustedPaths.WriteFileSafely(HeldFile, p.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -543,6 +545,18 @@ public sealed class GpuControl : IDisposable
     }
 
     /// <summary>The control claim, or null if another process holds it. Public for the simulation.</summary>
+    /// <summary>Another process holds the control claim (checked without taking it).</summary>
+    private static bool OtherControls()
+    {
+        try
+        {
+            if (!Mutex.TryOpenExisting(ClaimName, out var m)) return false;
+            m.Dispose();
+            return true;
+        }
+        catch (Exception) { return true; } // exists but not ours to open: someone controls
+    }
+
     public static Mutex? TryClaim(string name)
     {
         Mutex m;
