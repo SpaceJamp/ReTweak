@@ -433,11 +433,12 @@ Arch Linux, in the official `archlinux` container with Arch's own .NET package
 | `research/` | Reverse-engineering scripts used to recover the sensor protocol |
 | `docs/` | Protocol and measurement notes |
 
-**Version:** set in `Directory.Build.props` (`VersionPrefix`). Each build adds a build number (the git commit count)
-and the short commit hash: `<version> (build <commits>, <hash>)`, with ", modified" when built with uncommitted changes.
-Settings → About, `ReTweak.Cli --version` and the security check show it in full; the title bar shortens it to
-`v<version> · build <commits>` (`+` when modified). Every diagnostic log records `<version>+<commits>.<hash>` (`.dirty`
-when modified), and the diagnostics zip is named `ReTweak-diagnostics-<version>-b<commits>-<date>.zip`.
+**Build number:** ReTweak has no version number, only a build number: the git commit count and the short commit hash,
+stamped at build time (`Directory.Build.props`): `build <commits> (<hash>)`, with ", modified" when built with
+uncommitted changes. Settings → About, `ReTweak.Cli --version` and the security check show it in full; the title bar
+shortens it to `build <commits>` (`+` when modified). Every diagnostic log records `<commits>.<hash>` (`.dirty` when
+modified), the diagnostics zip is named `ReTweak-diagnostics-b<commits>-<date>.zip`, and the Arch package's version is
+`<commits>.g<hash>`.
 
 ## License
 

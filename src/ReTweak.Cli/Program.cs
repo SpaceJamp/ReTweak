@@ -16,7 +16,7 @@ using ReTweak.Core;
 // ReTweak.Cli --set <setting> <value>   change one, checked like the Settings dialog: --set Fans.Mode Smart
 //                                         (under sudo this is root's settings, the ones the service uses)
 // add --debug to any of these for a full diagnostic log
-// ReTweak.Cli --version          version and build number
+// ReTweak.Cli --version          build number and commit
 // ReTweak.Cli --security-check   audit ReTweak's files, autostart, PawnIO, data folders and Windows protections
 // ReTweak.Cli --diagnostics-bundle [folder]   zip the logs, settings, connector CSVs and an environment summary
 //                                         (to the Desktop, or your home folder without one), as the app's "Save diagnostics"

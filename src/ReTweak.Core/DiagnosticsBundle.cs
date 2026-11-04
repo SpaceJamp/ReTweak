@@ -79,7 +79,7 @@ public static class DiagnosticsBundle
         // it's a plain folder in the user's profile. The zip itself is created new (never through an existing file or link).
         if (!TrustedPaths.IsAllowedUserFolder(folder))
             throw new UnauthorizedAccessException($"{folder} isn't a plain folder in your profile; not writing there as administrator.");
-        string zipPath = Path.Combine(folder, $"ReTweak-diagnostics-{BuildInfo.Version}-b{BuildInfo.Build}-{DateTime.Now:yyyyMMdd-HHmmss}.zip");
+        string zipPath = Path.Combine(folder, $"ReTweak-diagnostics-b{BuildInfo.Build}-{DateTime.Now:yyyyMMdd-HHmmss}.zip");
         ZipArchive zip;
         // CreateNew: refused if the name exists (a planted file or link), never written through; ZipFile.Open(Create)
         // truncated and followed one (audit, 2026-11-01).

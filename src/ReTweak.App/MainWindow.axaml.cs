@@ -82,8 +82,8 @@ public sealed partial class MainWindow : Window
         };
     }
 
-    /// <summary>"v0.9.0 · build 36" in the title bar; Settings → About has the commit.</summary>
-    public static string VersionText { get; } = $"v{BuildInfo.Version} · build {BuildInfo.Build}{(BuildInfo.Dirty ? "+" : "")}";
+    /// <summary>"build 285" in the title bar ("+" when modified); Settings → About has the commit.</summary>
+    public static string VersionText { get; } = $"build {BuildInfo.Build}{(BuildInfo.Dirty ? "+" : "")}";
 
     /// <summary>Fallback window when no NVIDIA driver/GPU is available.</summary>
     public static Window ForError(string message) => new()
