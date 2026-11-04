@@ -37,7 +37,9 @@ public sealed record AppSettings
     /// </summary>
     public bool ConnectorPowerCut { get; init; }
     /// <summary>The range accepted on load and in the Settings dialog (the driver's own range applies on top).</summary>
-    public const int PowerLimitMinPercent = 50, PowerLimitMaxPercent = 150;
+    // Never above the card's default: more power is overclocking, and more current through the 12V-2x6 connector ReTweak
+    // watches. The user's rule (2026-11-03); 150 was the driver's range.
+    public const int PowerLimitMinPercent = 50, PowerLimitMaxPercent = 100;
 
     /// <summary>
     /// Core and memory clock offsets at full performance (MHz; 0 = leave the card alone). They shift the clocks'
@@ -95,7 +97,7 @@ public sealed record AppSettings
         try
         {
             return PowerLimitPercent is < PowerLimitMinPercent or > PowerLimitMaxPercent
-                ? $"Power limit must be {PowerLimitMinPercent}-{PowerLimitMaxPercent} % (the driver's own range applies on top)."
+                ? $"Power limit must be {PowerLimitMinPercent}-{PowerLimitMaxPercent} %: ReTweak doesn't raise it above the card's default."
                 : ClockOffsetProblem() ?? Fans?.Validate() ?? (Alerts is null ? null : Validate(Alerts));
         }
         catch (Exception ex) { return ex.Message; } // a section in a shape Validate didn't expect

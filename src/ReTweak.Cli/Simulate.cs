@@ -808,11 +808,18 @@ static class Simulate
         Check("--set refuses unknown names, bad values and settings the checks would reset", !refusals.Contains("accepted"),
               string.Join(" | ", refusals));
 
+        // Never above the card's default (the user's rule): 101 % refused, in Settings and per activity.
+        bool over100Refused = new AppSettings { PowerLimitPercent = 101 }.Problem() is not null
+                              && new FanOptions { Activities = new Dictionary<ActivityKind, ActivityProfile>(FanOptions.DefaultActivities)
+                                  { [ActivityKind.Gaming] = new(65, SmartPriority.Balanced, 5, PowerLimitPercent: 110) } }.Validate() is not null
+                              && new AppSettings { PowerLimitPercent = 100 }.Problem() is null;
+        Check("Power limit: never above 100 % of the card's default", over100Refused, $"101 % and 110 % per activity refused, 100 % accepted: {over100Refused}");
+
         // One check for the dialog and --set: fine as is, and the dialog's words for each kind of problem.
         string? ok = new AppSettings().Problem(), power = new AppSettings { PowerLimitPercent = 300 }.Problem(),
                 offset = new AppSettings { CoreClockOffsetMhz = 5000 }.Problem(), fan = new AppSettings { Fans = new FanOptions { FailsafeTempC = 1000 } }.Problem();
         Check("Settings: one Problem() check, with the dialog's words",
-              ok is null && power?.StartsWith("Power limit must be 50-150 %") == true && offset?.StartsWith("Core clock offset") == true && fan is not null,
+              ok is null && power?.StartsWith("Power limit must be 50-100 %") == true && offset?.StartsWith("Core clock offset") == true && fan is not null,
               $"defaults: {ok ?? "fine"} | {power} | {offset} | {fan}");
 
         // The diagnostics bundle (now Core, for the CLI and the Linux service): a zip with the environment summary, and the
