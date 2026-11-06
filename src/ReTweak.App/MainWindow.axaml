@@ -74,8 +74,8 @@
                     <StackPanel>
                         <TextBlock Text="Core clock" Classes="label" />
                         <TextBlock Text="{Binding CoreClock}" Classes="value" />
-                        <TextBlock Text="{Binding RatedClocks}" Classes="caption" IsVisible="{Binding RatedClocks, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                        <TextBlock Text="{Binding CoreOffset}" Classes="caption" IsVisible="{Binding CoreOffset, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                        <TextBlock Text="{Binding RatedClocks}" Classes="caption" TextWrapping="Wrap" IsVisible="{Binding RatedClocks, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                        <TextBlock Text="{Binding CoreOffset}" Classes="caption" TextWrapping="Wrap" IsVisible="{Binding CoreOffset, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                         <TextBlock Text="{Binding ClockLimit}" Classes="caption" TextWrapping="Wrap"
                                    IsVisible="{Binding ClockLimit, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                     </StackPanel>

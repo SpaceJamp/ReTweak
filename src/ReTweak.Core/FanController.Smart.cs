@@ -215,6 +215,7 @@ public sealed partial class FanController
             double bumpless = now0 - feedForward - tune.Kp * effective;
             _integral = bumpless * effective < 0 ? 0 : Math.Clamp(bumpless, -60, 60);
             _smartRunning = true;
+            _stableTicks = 0; // that integral is the gap from whatever ran before, not a lesson about this load
             _heldDemand = null;
             _ceilingEnv = null;
         }

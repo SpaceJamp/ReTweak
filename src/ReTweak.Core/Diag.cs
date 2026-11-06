@@ -68,6 +68,10 @@ public static class Diag
             StopLocked();
             _level = level;
             Directory.CreateDirectory(folder);
+            // Root's logs name your games and carry the command line: not for every local user, as the default umask left them.
+            if (OperatingSystem.IsLinux() && TrustedPaths.IsElevated)
+                try { File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* logging matters more */ }
             _folder = folder;
             _queue = Channel.CreateBounded<string>(new BoundedChannelOptions(20_000)
             {

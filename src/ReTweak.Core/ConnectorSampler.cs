@@ -97,7 +97,10 @@ public sealed class ConnectorSampler : IDisposable
         if (_lastRaw is not null && raw.Pins.SequenceEqual(_lastRaw.Pins))
         {
             // Reads succeed but the chip hasn't published anything new.
-            Alerts.NoNewData(uptime, uptime - _lastChange);
+            // A chip at idle repeats itself: an RTX 5080 showed gaps of 10-24 s under 120 W, 66 against 1 under load (logs, 2026-11-05).
+            var quiet = uptime - _lastChange;
+            if (_lastRaw.TotalAmps < Alerts.Options.MinLoadAmpsForBalance && quiet < TimeSpan.FromSeconds(60)) quiet = TimeSpan.Zero;
+            Alerts.NoNewData(uptime, quiet);
             return;
         }
 
@@ -116,7 +119,13 @@ public sealed class ConnectorSampler : IDisposable
         if (Diag.IsOn(DiagLevel.Info) && _minute.Add(frame, Alerts.Options.MinLoadAmpsForBalance) is { } summary)
             Diag.Info(DiagCategory.Connector, "connector minute", summary);
         Alerts.Process(frame);
-        Volatile.Read(ref _log)?.Write(frame);
+        // A full disk ends the log, not the live readings.
+        try { Volatile.Read(ref _log)?.Write(frame); }
+        catch (Exception ex)
+        {
+            Diag.Warn(DiagCategory.Connector, "connector log stopped", new { ex.Message });
+            SetLog(null);
+        }
         FrameReceived?.Invoke(frame);
     }
 

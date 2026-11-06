@@ -320,10 +320,12 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
                           : follow is not null ? $"Settings: following {follow}, but it won't read now: using {(File.Exists(own) ? own : "defaults")} until it does"
                           : File.Exists(own) ? $"Settings: {own}" : $"Settings: {own} not found, using defaults");
         foreach (var problem in AppSettings.LoadProblems) Console.WriteLine($"settings: {problem}");
+        if (usingFollowed && follower!.InitialProblems is { } followProblems) Console.WriteLine($"settings: {followProblems}");
     }
-    else if (mode.Equals("curve", StringComparison.OrdinalIgnoreCase)) settings = new() { Fans = new() { Mode = FanMode.Curve } };
-    else if (mode.Equals("smart", StringComparison.OrdinalIgnoreCase)) settings = new() { Fans = new() { Mode = FanMode.Smart } };
-    else if (int.TryParse(mode, out int pct) && pct is >= 0 and <= 100) settings = new() { Fans = new() { Mode = FanMode.Fixed, FixedPercent = pct } };
+    // Your choice about the boost cap stands in a test: the defaults wrote it even with it turned off.
+    else if (mode.Equals("curve", StringComparison.OrdinalIgnoreCase)) settings = new() { Fans = new() { Mode = FanMode.Curve }, CapAtRatedBoost = AppSettings.Load().CapAtRatedBoost };
+    else if (mode.Equals("smart", StringComparison.OrdinalIgnoreCase)) settings = new() { Fans = new() { Mode = FanMode.Smart }, CapAtRatedBoost = AppSettings.Load().CapAtRatedBoost };
+    else if (int.TryParse(mode, out int pct) && pct is >= 0 and <= 100) settings = new() { Fans = new() { Mode = FanMode.Fixed, FixedPercent = pct }, CapAtRatedBoost = AppSettings.Load().CapAtRatedBoost };
     else { Console.WriteLine("Usage: --fan <0-100> | curve | smart | auto  [--duration secs]"); return 1; }
     var options = settings.Fans;
     // The window's rule here too: nothing is written to the card until the disclaimer is accepted (the CLI drove fans and

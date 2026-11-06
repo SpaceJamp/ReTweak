@@ -113,13 +113,15 @@ public sealed class GpuControl : IDisposable
     /// <summary>One control step. Null when the card has no fans.</summary>
     public FanStatus? Tick(GpuSnapshot s)
     {
+        // The exit hooks dispose from other threads: no writes after that. A status, not null: callers read null as no fans.
+        if (Volatile.Read(ref _disposed) == 1) return Fan is null ? null : new(Fan.Options.Mode, null, "ReTweak is closing.");
         // No fans (or the driver wouldn't say how many): no fan control, but the connector cut still guards the card.
         if (Fan is null) { if (InControl) PowerGuard(null); return null; }
         var nowUtc = DateTime.UtcNow;
         if (_lastTickUtc is DateTime lastUtc && nowUtc - lastUtc > SleepGap) ReapplyAfterSleep(nowUtc - lastUtc);
         _lastTickUtc = nowUtc;
         if (CanWrite && !InControl)
-            return new(Fan.Options.Mode, null, "Another ReTweak is controlling the fans and power; this one only reads.", AlertSeverity.Warning);
+            return new(Fan.Options.Mode, null, "Another ReTweak is controlling the fans and power; this one only reads. Restart it after that one stops to take over.", AlertSeverity.Warning);
         var fg = Fan.Options.UseForegroundApp ? Foreground.Read() : ForegroundApp.None;
         FanStatus st;
         try { st = Fan.Tick(FanTemps.From(s, fg)); }

@@ -25,6 +25,9 @@ public sealed partial class FanController : IDisposable
 
     private readonly Func<int, string?> _set;
     private readonly Func<string?> _restore;
+    private bool _restorePending; // the driver refused to take the fans back: they may still be at ReTweak's speed
+    private TimeSpan _restoreRefusedAt;
+    private const string NotBackYet = "The driver hasn't taken the fans back: they may still be at ReTweak's last speed.";
     private readonly Func<int?> _readTarget;
     private readonly Func<TimeSpan> _clock;
     private readonly (int Min, int Max) _range;
@@ -193,7 +196,11 @@ public sealed partial class FanController : IDisposable
         if (value.Mode != FanMode.Driver) { _assisting = false; _coolSince = null; }
         if (value.Mode != FanMode.Smart || value.SmartPriority != previous.SmartPriority) _smartRunning = false;
         if (value.Mode != FanMode.Smart) _smartIdle = false; // back in Auto, 0 RPM is entered by its own rule (60 s guard)
-        if (value.Mode != previous.Mode) (_easedTarget, _slowPower) = (null, null); // entering Auto starts afresh, not from old values
+        if (value.Mode != previous.Mode) // entering Auto starts afresh, not from old values: a game's envelope and look-ahead ran the fans high for 20-40 s
+        {
+            (_easedTarget, _slowPower, _envelope, _leadHold) = (null, null, null, 0);
+            _powerTrend.Clear();
+        }
         if (value.Mode != FanMode.Smart) SmartProfile = null; // its power limit applied for a tick on coming back (review, 2026-11-01)
     }
 
@@ -260,10 +267,12 @@ public sealed partial class FanController : IDisposable
         string? failsafe = Failsafe(o, temps);
         FailsafeActive = failsafe is not null;
 
+        // Before anything that returns early: a fan left at ReTweak's speed is put right whatever else is going on.
+        if (_restorePending && _applied is null) Release();
         if (o.Mode == FanMode.Driver && !o.AutoAssist)
         {
             Release();
-            return Status = new(FanMode.Driver, null, "Automatic (driver)");
+            return Status = _restorePending ? new(FanMode.Driver, null, NotBackYet, AlertSeverity.Warning) : new(FanMode.Driver, null, "Automatic (driver)");
         }
         // A failsafe retries at once: waiting out the 30 s after a failed write kept the fans off full speed (audit, 2026-11-01).
         if (_blocked is not null && !_blockedByPermission && (now - _blockedAt >= BlockedRetry || failsafe is not null))
@@ -272,9 +281,11 @@ public sealed partial class FanController : IDisposable
             _blocked = null;
         }
         if (_blocked is not null)
+        {
             return Status = o.Mode == FanMode.Driver
                 ? new(FanMode.Driver, null, $"Automatic (driver). Safety net off: {_blocked}.", AlertSeverity.None, _blockedByPermission)
-                : new(o.Mode, null, $"Can't set fan speed: {_blocked}. Fans are on automatic.", AlertSeverity.Warning, _blockedByPermission);
+                : new(o.Mode, null, $"Can't set fan speed: {_blocked}. {(_restorePending ? NotBackYet : "Fans are on automatic.")}", AlertSeverity.Warning, _blockedByPermission);
+        }
 
         var (source, sourceName) = o.Mode == FanMode.Smart ? SmartSource(o, temps) : SourceTemp(o, temps);
         if (o.Mode == FanMode.Smart && sourceName != _smartInput)
@@ -374,12 +385,14 @@ public sealed partial class FanController : IDisposable
             // a short gap in readings: there the integral is still right, and restarting dropped hot fans (review of that).
             _smartRunning = false;
             _assisting = false;
-            _restore(); // a multi-fan write can fail halfway; undo the fans that did change
+            _restorePending = _restore() is not null; // a multi-fan write can fail halfway; undo the fans that did change
+            if (_restorePending) _restoreRefusedAt = _clock();
             return Status = o.Mode == FanMode.Driver
                 ? new(FanMode.Driver, null, $"Automatic (driver). Safety net off: {error}.", AlertSeverity.None, _blockedByPermission)
-                : new(o.Mode, null, $"Can't set fan speed: {error}. Fans are on automatic.", AlertSeverity.Warning, _blockedByPermission);
+                : new(o.Mode, null, $"Can't set fan speed: {error}. {(_restorePending ? NotBackYet : "Fans are on automatic.")}", AlertSeverity.Warning, _blockedByPermission);
         }
         _applied = write;
+        _restorePending = false; // the write landed: the fans are ours again
         return null;
     }
 
@@ -422,11 +435,15 @@ public sealed partial class FanController : IDisposable
     }
 
     /// <summary>Gives the fans back to the driver if ReTweak holds them.</summary>
-    private void Release()
+    private void Release(bool now = false)
     {
-        bool held = _applied is not null;
+        // Refused (a driver reset, say): tried again every BlockedRetry, or a 60 % fan just stayed there. A refused one is
+        // not asked again each tick, except at exit (now) when it's the last chance.
+        bool held = _applied is not null || (_restorePending && (now || _clock() - _restoreRefusedAt >= BlockedRetry));
         ResetHeld();
-        if (held) _restore();
+        if (!held) return;
+        _restorePending = _restore() is not null;
+        if (_restorePending) _restoreRefusedAt = _clock();
     }
 
     public void Dispose()
@@ -435,7 +452,7 @@ public sealed partial class FanController : IDisposable
         {
             if (_disposed) return;
             _disposed = true;
-            Release();
+            Release(now: true);
         }
     }
 }

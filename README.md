@@ -196,8 +196,8 @@ Video at once).
   or 30 % of the power limit (so a game drawing real power counts even at low load), and light again only after a
   minute under 35 % load and 22 % of the limit, so a game alternating busy and calm scenes stays busy.
 - **Games on Linux:** Wayland doesn't say which window is in front, so there a Steam game counts while it's running at
-  all: any process started from a `steamapps/common` folder, native or through Proton (Proton and the Steam runtime
-  themselves don't count). The games list and game folders are Windows-only.
+  all, even minimized, and it outranks video and renders: any process started from a `steamapps/common` folder, native
+  or through Proton (Proton and the Steam runtime themselves don't count). The games list and game folders are Windows-only.
 - **Steady speed:** Auto holds a speed through the temperature's normal wobble and moves once the change needed is 5 %
   or more.
 - **Look-ahead:** a rising load is projected a few seconds ahead (per activity; off for idle, desktop and video). On the

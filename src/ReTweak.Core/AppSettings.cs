@@ -13,7 +13,7 @@ public sealed record AppSettings
     public static string Folder { get; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "ReTweak");
     public static string FilePath =>Path.Combine(Folder, "settings.json");
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
 
     public AlertOptions Alerts { get; init; } = new();
     public FanOptions Fans { get; init; } = new();
@@ -133,14 +133,32 @@ public sealed record AppSettings
             string bad = path + ".bad";
             if (File.Exists(bad))
             {
-                if (File.ReadAllText(bad) == text) return;
-                TrustedPaths.WriteFileSafely(bad + ".1", File.ReadAllText(bad));
+                string before = ReadChecked(bad); // a planted link there must not be copied to .bad.1 by an elevated ReTweak
+                if (before == text) return;
+                TrustedPaths.WriteFileSafely(bad + ".1", before);
             }
             TrustedPaths.WriteFileSafely(bad, text);
         }
         catch (Exception) { /* best effort */ }
     }
     private const int MaxFileBytes = 1024 * 1024;
+
+    /// <summary>
+    /// A copy of a broken file is kept beside it, unless elevated where the read can't be tied to the file checked (Linux,
+    /// for now): swapped for a link, a protected file's text would land in the user's folder.
+    /// </summary>
+    public static bool KeepsBadCopy => !TrustedPaths.IsElevated || OperatingSystem.IsWindows();
+
+    private static string ReadChecked(string path)
+    {
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        // On the open file, not the name: root reads the window's, which its user controls (a 2 GB one, every 5 s).
+        if (file.Length > MaxFileBytes) throw new IOException($"over {MaxFileBytes / 1024} kB");
+        if (TrustedPaths.IsElevated && !TrustedPaths.OpenedAsNamed(file.SafeFileHandle, path))
+            throw new IOException($"{path} is a link; not reading it as administrator.");
+        using var reader = new StreamReader(file);
+        return reader.ReadToEnd();
+    }
 
     /// <param name="path">Another settings file (the Linux service following the window's); this user's by default.</param>
     public static AppSettings Load(string? path = null)
@@ -157,22 +175,18 @@ public sealed record AppSettings
         try
         {
             if (!File.Exists(path)) return new();
-            // A settings file is a few kB: root reads the window's, which its user controls (a 2 GB one, every 5 s).
-            if (new FileInfo(path).Length > MaxFileBytes) throw new IOException($"over {MaxFileBytes / 1024} kB");
-            text = File.ReadAllText(path);
+            text = ReadChecked(path);
             var loaded = Checked(JsonSerializer.Deserialize<AppSettings>(text, Json) ?? new());
             // A section reset for one bad value (the fan curve, the alerts, the offsets) is written over the file at the next
-            // save: the file as it was is kept beside it, as an unreadable one is (review, 2026-11-03). Not when elevated.
-            if (LoadProblems.Count > 0 && !TrustedPaths.IsElevated) KeepBad(path, text);
+            // save: the file as it was is kept beside it, as an unreadable one is (review, 2026-11-03).
+            if (LoadProblems.Count > 0 && KeepsBadCopy) KeepBad(path, text);
             return loaded;
         }
         catch (Exception ex)
         {
             LoadProblems = [$"settings.json unreadable, using defaults: {ex.Message}"]; // rather than refuse to monitor
-            // Kept, so the first save of the defaults doesn't erase a file with one typo in it (audit, 2026-11-01). Not when
-            // elevated: the file can be swapped for a link to a protected one between the check and the read, and its text
-            // would land in the user's folder (review, 2026-11-03).
-            if (text is not null && !TrustedPaths.IsElevated) KeepBad(path, text);
+            // Kept, so the first save of the defaults doesn't erase a file with one typo in it (audit, 2026-11-01).
+            if (text is not null && KeepsBadCopy) KeepBad(path, text);
         }
         return new();
     }
@@ -218,8 +232,10 @@ public sealed record AppSettings
         int powerLimit = s.PowerLimitPercent;
         if (powerLimit < PowerLimitMinPercent || powerLimit > PowerLimitMaxPercent)
         {
-            problems.Add($"power limit {powerLimit}% reset to 100%");
-            powerLimit = 100;
+            // The nearest allowed, not 100 %: a limit set low for the connector shouldn't come back as full power.
+            int allowed = Math.Clamp(powerLimit, PowerLimitMinPercent, PowerLimitMaxPercent);
+            problems.Add($"power limit {powerLimit}% reset to {allowed}%");
+            powerLimit = allowed;
         }
         var (coreOffset, memoryOffset) = (s.CoreClockOffsetMhz, s.MemoryClockOffsetMhz);
         if (s.ClockOffsetProblem() is { } offsetProblem)
@@ -297,7 +313,8 @@ public sealed record AppSettings
         if (t == typeof(string)) return JsonValue.Create(value);
         // JSON stores a TimeSpan as a string ("00:00:20"); take it bare instead of making people quote it.
         if (t == typeof(TimeSpan))
-            return TimeSpan.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var span)
+            // Colon required: a bare 5 parses as 5 days.
+            return value.Contains(':') && TimeSpan.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var span)
                 ? JsonValue.Create(span.ToString("c"))
                 : throw new ArgumentException($"'{value}' isn't a time; use hours:minutes:seconds, e.g. 00:00:20.");
         try { return JsonNode.Parse(value); }
