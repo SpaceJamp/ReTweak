@@ -72,7 +72,8 @@ public sealed class GpuControl : IDisposable
         Fan = new FanController(monitor, gpu);
         Fan.Airflow.Load(AirflowStore.Load(_gpuName)); // what Auto learned about this card last time
         Fan.Thermal.Load(AirflowStore.LoadThermal(_gpuName));
-        Fan.Residual.Load(AirflowStore.LoadResidual(_gpuName));
+        // The correction belongs to the model it corrected: a model that wasn't loaded (a new fan curve) relearns without it.
+        if (Fan.Thermal.Samples > 0) Fan.Residual.Load(AirflowStore.LoadResidual(_gpuName));
     }
 
     /// <summary>Applies settings live: fan options and the power limit.</summary>
@@ -511,12 +512,16 @@ public sealed class GpuControl : IDisposable
 
     private void SaveLearned(DiagLevel level = DiagLevel.Info)
     {
-        if (Fan is null) return;
+        // Only the ReTweak driving the fans: an unelevated window put its stale copy back over the other's learning, and
+        // over a reset (review, 2026-11-05).
+        if (Fan is null || !InControl) return;
         // Copies under the controller's lock: the exit save can run on another thread while a tick is mid-lesson.
         var (airflow, thermal, residual) = Fan.LearnedCopy();
         AirflowStore.Save(_gpuName, airflow, level);
-        if (thermal.Samples > 0) AirflowStore.SaveThermal(_gpuName, thermal, level);
-        if (residual.Any(c => c != 0)) AirflowStore.SaveResidual(_gpuName, residual, level);
+        // All of it, empty too: skipping an empty one left the old file to come back at the next start, after a reset whose
+        // save failed, or a correction learned against a model that was dropped (review, 2026-11-05).
+        AirflowStore.SaveThermal(_gpuName, thermal, level);
+        AirflowStore.SaveResidual(_gpuName, residual, level);
     }
 
     public void Dispose()

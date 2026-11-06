@@ -205,8 +205,9 @@ Video at once).
   so a few seconds' burst doesn't swing the fans.
 - **Learning:** Auto learns how much airflow your card needs at each power level, per GPU.
 - **Learned thermal model (experimental, off by default; Settings → Auto, or `--set Fans.SmartLearnedModel true`):** Auto
-  also fits a small physical model of your card while it runs: how fast power heats it and how much each % of fan cools
-  it, relative to the room (recursive least squares, older readings fading over minutes). It answers "what fan holds this
+  also fits a small physical model of your card while it runs: how fast power heats it and how much the fans cool it,
+  relative to the room, with cooling growing faster than the fan % (fan^1.5, fixed; recursive least squares, older readings
+  fading over minutes). It answers "what fan holds this
   target at this power" for any target, and eases that in over 2 minutes as a correction to the airflow table, which keeps
   the fast parts (look-ahead, holds through dips). Where the model is off (it reads warm at gaming power on a bursty game),
   a slow correction per power level learns from the temperature itself, down while under target and twice as fast up

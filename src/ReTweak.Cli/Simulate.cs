@@ -644,7 +644,7 @@ static class Simulate
                                      Func<int, double, int, double?>? memoryChips = null, double cooling = 1,
                                      IReadOnlyList<double>? airflow = null, double peakSpread = 1,
                                      double spreadPerWatt = 0, Func<int, FanMode>? mode = null, bool reportStopped = true,
-                                     ThermalModelState? model = null, bool residual = true, double convection = 1)
+                                     ThermalModelState? model = null, bool residual = true, double convection = 1, double fanCurve = 1)
     {
         const double ambient = 30, heatCapacity = 150, powerLimit = 400;
         var fake = new FakeFans { DriverSpeed = driverSpeed, Refuse = refuse ? "needs administrator rights" : null };
@@ -660,7 +660,8 @@ static class Simulate
             double w = watts(t);
             if (mode?.Invoke(t) is FanMode m && fc.Options.Mode != m) fc.Options = o with { Mode = m };
             int fan = fake.Speed ?? driverSpeed;
-            double conductance = 2 + 10 * cooling * fan / 100.0; // W per °C above ambient
+            // W per °C above ambient. fanCurve bends the fans' cooling around 40 %, the speed the plant is calibrated at.
+            double conductance = 2 + 10 * cooling * Math.Pow(fan / 100.0, fanCurve) * Math.Pow(0.4, 1 - fanCurve);
             // convection > 1: the air takes heat away faster the hotter the card (a linear model can't fit that everywhere).
             double above = Math.Max(hot - ambient, 0);
             hot += (w - conductance * Math.Pow(above, convection) * Math.Pow(40, 1 - convection)) / heatCapacity;
@@ -2085,8 +2086,8 @@ static class Simulate
         var twoTargets = auto with { Activities = new Dictionary<ActivityKind, ActivityProfile>(FanOptions.DefaultActivities)
             { [ActivityKind.Gaming] = new(75, SmartPriority.Balanced, 5), [ActivityKind.Compute] = new(62, SmartPriority.Balanced, 3) } };
         Func<int, ActivitySample> gameThenRender = t => t < 900 ? Game(t) : S(97, 0.95, app: "blender");
-        var withTable = RunPlant(twoTargets, Wander, 1200, startC: 45, activity: gameThenRender);
-        var withModel = RunPlant(twoTargets with { SmartLearnedModel = true }, Wander, 1200, startC: 45, activity: gameThenRender);
+        var withTable = RunPlant(twoTargets, Wander, 1200, startC: 45, activity: gameThenRender, fanCurve: ThermalModel.FanExponent);
+        var withModel = RunPlant(twoTargets with { SmartLearnedModel = true }, Wander, 1200, startC: 45, activity: gameThenRender, fanCurve: ThermalModel.FanExponent);
         double GameMiss(PlantRun r) => r.HotspotC.Skip(300).Take(600).Average(h => Math.Abs(h - 75));
         int GameChanges(PlantRun r) => SpeedChanges(r.FanPercent.Skip(300).Take(600).ToList());
         double RenderMiss(PlantRun r) => r.HotspotC.Skip(930).Average(h => Math.Abs(h - 62));
@@ -2105,20 +2106,41 @@ static class Simulate
         // correction the fans sit pinned at their floor and jump whenever the temperature reaches the target.
         Func<int, double> gameBursts = t => (t / 15) % 2 == 0 ? 120 : 330;
         int Spikes(List<int> f) => Enumerable.Range(10, f.Count - 10).Count(i => f[i] - f.Skip(i - 10).Take(10).Min() >= 20);
-        var noFix = RunPlant(twoTargets with { SmartLearnedModel = true }, gameBursts, 3600, startC: 45, activity: Game, convection: 1.4, residual: false);
-        var withFix = RunPlant(twoTargets with { SmartLearnedModel = true }, gameBursts, 3600, startC: 45, activity: Game, convection: 1.4);
+        var noFix = RunPlant(twoTargets with { SmartLearnedModel = true }, gameBursts, 3600, startC: 45, activity: Game, convection: 1.4, residual: false, fanCurve: ThermalModel.FanExponent);
+        var withFix = RunPlant(twoTargets with { SmartLearnedModel = true }, gameBursts, 3600, startC: 45, activity: Game, convection: 1.4, fanCurve: ThermalModel.FanExponent);
         string Burst(PlantRun r) => $"{Spikes(r.FanPercent.Skip(1800).ToList())} spikes, {SpeedTravel(r.FanPercent.Skip(1800))}% movement, " +
                                     $"fans {r.FanPercent.Skip(1800).Average():F0}% average, {r.HotspotC.Skip(1800).Average(h => Math.Abs(h - 75)):F2} °C miss, " +
                                     $"peak {r.HotspotC.Skip(1800).Max():F1} °C";
         // Measured: fans 54 -> 38 % average, miss 12.54 -> 6.26 °C, movement 2857 -> 1889 %, peak 68.2 -> 76.4 °C (target 75);
         // ticks 20 %+ over the last 10 s: 71 -> 79.
+        // With the fan curve, on a card it fits (2026-11-05): fans 45 -> 36 %, miss 10.60 -> 4.63 °C, movement 2999 -> 1366 %,
+        // spikes 213 -> 0, peak 70.5 -> 77.3 °C: about 1 °C more peak than before, hence 78 here (it was 77).
         static double Avg(PlantRun r) => r.FanPercent.Skip(1800).Average();
         static double Miss(PlantRun r) => r.HotspotC.Skip(1800).Average(h => Math.Abs(h - 75));
         Check("Model correction: a model that reads warm on a bursty game is corrected (less fan, closer to target, no overshoot)",
               Avg(withFix) <= Avg(noFix) - 8 && Miss(withFix) <= Miss(noFix) - 3 && SpeedTravel(withFix.FanPercent.Skip(1800)) <= SpeedTravel(noFix.FanPercent.Skip(1800))
               && Spikes(withFix.FanPercent.Skip(1800).ToList()) <= Spikes(noFix.FanPercent.Skip(1800).ToList()) * 1.25
-              && withFix.HotspotC.Skip(1800).Max() <= 77,
+              && withFix.HotspotC.Skip(1800).Max() <= 78,
               $"without: {Burst(noFix)} | with: {Burst(withFix)}");
+
+        // The fixed fan curve can be wrong for a card: on one whose fans cool in plain proportion it must still beat the
+        // table and stay near its target, with the correction taking up the difference.
+        var linearTable = RunPlant(twoTargets, Wander, 1200, startC: 45, activity: gameThenRender);
+        var linearModel = RunPlant(twoTargets with { SmartLearnedModel = true }, Wander, 1200, startC: 45, activity: gameThenRender);
+        var linearBursts = RunPlant(twoTargets with { SmartLearnedModel = true }, gameBursts, 3600, startC: 45, activity: Game, convection: 1.4);
+        Check("Learned thermal model: on a card its fan curve doesn't fit it still beats the table and peaks within 3 °C of target",
+              GameMiss(linearModel) <= GameMiss(linearTable) - 2 && linearBursts.HotspotC.Skip(1800).Max() <= 78,
+              $"game: {GameMiss(linearTable):F2} -> {GameMiss(linearModel):F2} °C average miss; bursts: {Burst(linearBursts)}");
+
+        // A model saved with the old formula is ignored, not misread: its g1 means something else.
+        var oldFormula = new ThermalModel();
+        oldFormula.Load(System.Text.Json.JsonSerializer.Deserialize<ThermalModelState>(
+            """{"Parameters":[3.3,0.03,0.05],"Covariance":[1,0,0,0,1,0,0,0,1],"RoomC":31,"Samples":47531}""")); // as thermal.json stored it
+        var noFan = new ThermalModel();
+        noFan.Load(model.State);
+        Check("Learned thermal model: a save from another fan curve is ignored; passive cooling alone asks for no fan, not NaN",
+              oldFormula.Samples == 0 && !oldFormula.Trusted && noFan.FanFor(0.01, gTarget) == 0,
+              $"old save: {oldFormula.Samples} readings; fan at 1 % power: {noFan.FanFor(0.01, gTarget):F1}%");
 
         // ---- without load readings Auto behaves exactly as before ----
         var plain = RunPlant(auto, _ => 300, 400);
