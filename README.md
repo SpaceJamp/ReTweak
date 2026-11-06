@@ -302,6 +302,8 @@ headless with your saved settings (fans, power limit, emergency cut, alerts). Wr
 - **What it's doing:** the service writes its status to `/run/retweak/status.json` every second, and the window's fan
   card shows it ("The ReTweak service controls the fans: ..."). Its connector alerts (the pins are read as root, so only
   the service sees them) show on the dashboard and as desktop notifications, like the window's own temperature alerts.
+- **One controller:** the service, `--run` and `--fan` take a lock on root's `/run/retweak-control.lock`, so a second one is
+  refused, from any shell. The kernel frees it however the holder ends.
 - **The window** (Avalonia, the same as on Windows) monitors as your user, with settings in
   `~/.local/share/ReTweak`. It has a tray icon when your desktop has a tray (KDE, or GNOME with the AppIndicator
   extension; Wayland can't place the styled menu, so the tray uses your desktop's own menu), desktop notifications for

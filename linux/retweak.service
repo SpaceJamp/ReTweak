@@ -13,7 +13,7 @@ RuntimeDirectory=retweak
 ExecStart=/opt/retweak/ReTweak.Cli --run
 # Runs however ReTweak ended (stopped, crashed, killed): a manual fan speed would otherwise outlive it. Only the fans:
 # killed outright during a power cut, the power limit stays at the cut until reboot. Skipped while another ReTweak
-# controls the fans.
+# controls the fans (the claim: /run/retweak-control.lock).
 ExecStopPost=/opt/retweak/ReTweak.Cli --fan auto
 Restart=on-failure
 RestartSec=5
