@@ -1187,16 +1187,29 @@ static class Simulate
               $"StaleAfter {stale}; " + string.Join(" | ", timing));
 
         // One controller at a time: a second claim (here another thread; across processes the OS does the same) is refused.
-        string name = (OperatingSystem.IsWindows() ? @"Local\" : @"Global\") + $"ReTweak.Test.{Guid.NewGuid():N}";
+        string name = OperatingSystem.IsWindows() ? $@"Local\ReTweak.Test.{Guid.NewGuid():N}" : Path.Combine(Path.GetTempPath(), $"retweak-claim-{Guid.NewGuid():N}");
         var first = GpuControl.TryClaim(name);
-        Mutex? Elsewhere() { Mutex? m = null; var t = new Thread(() => m = GpuControl.TryClaim(name)); t.Start(); t.Join(); return m; }
+        IDisposable? Elsewhere() { IDisposable? m = null; var t = new Thread(() => m = GpuControl.TryClaim(name)); t.Start(); t.Join(); return m; }
         var second = Elsewhere();
-        first?.ReleaseMutex();
+        // Root's alone: with read access, any user could hold a shared lock and keep the service from claiming.
+        bool rootOnly = OperatingSystem.IsWindows() || File.GetUnixFileMode(name) == (UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        if (!OperatingSystem.IsWindows())
+        {
+            // A lock file left with loose permissions is tightened by the claim, not trusted as it is.
+            string loose = name + ".loose";
+            File.WriteAllText(loose, "");
+            File.SetUnixFileMode(loose, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+            GpuControl.TryClaim(loose)?.Dispose();
+            rootOnly &= File.GetUnixFileMode(loose) == (UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            File.Delete(loose);
+        }
         first?.Dispose();
         var after = Elsewhere();
-        Check("Only one ReTweak controls the fans; the claim frees when its holder stops", first is not null && second is null && after is not null,
-              $"first {first is not null}, second while held {second is not null}, after release {after is not null}");
-        after?.Dispose(); // its thread has ended, so the next claimer sees it abandoned, which counts as free
+        Check("Only one ReTweak controls the fans; the claim frees when its holder stops, and on Linux only root can touch the lock",
+              first is not null && second is null && after is not null && rootOnly,
+              $"first {first is not null}, second while held {second is not null}, after release {after is not null}, root-only {rootOnly}");
+        after?.Dispose();
+        if (!OperatingSystem.IsWindows()) File.Delete(name);
     }
 
     /// <summary>The hail mary: power cut only when full fans can't hold a failsafe, and given back once cool.</summary>

@@ -33,14 +33,17 @@ public sealed class GpuControl : IDisposable
     private DateTime? _lastTickUtc;
     private AppSettings _settings = new();
     private int _disposed; // 1 once disposing: the exit hooks run on other threads, a close on the UI thread
-    private readonly Mutex? _claim;
+    private readonly IDisposable? _claim;
 
     /// <summary>
     /// Held by the one ReTweak that controls the fans and power (the app, or the CLI's --run / --fan), so two never
-    /// fight over them. Per session on Windows, like the app's single-instance lock; system-wide on Linux, where the
-    /// service has no session.
+    /// fight over them. Per session on Windows, like the app's single-instance lock. System-wide on Linux, where the service
+    /// has no session: a lock on a root-only file. A .NET named mutex there is per user and per XDG_RUNTIME_DIR, so a root
+    /// shell could claim beside the service (probed, 2026-11-05). In /run itself, because systemd deletes /run/retweak when
+    /// the service stops, and the next claim would make a new file beside a holder's. Root-only, or anyone could block the
+    /// service by holding a shared lock on it.
     /// </summary>
-    public static readonly string ClaimName = OperatingSystem.IsWindows() ? @"Local\ReTweak.Control" : @"Global\ReTweak.Control";
+    public static readonly string ClaimName = OperatingSystem.IsWindows() ? @"Local\ReTweak.Control" : "/run/retweak-control.lock";
 
     /// <summary>Null if the card reports no fans.</summary>
     public FanController? Fan { get; }
@@ -541,12 +544,7 @@ public sealed class GpuControl : IDisposable
         if (CanWrite && !InControl) return; // the fans are the other ReTweak's: don't hand them back under it
         SaveLearned();
         Fan?.Dispose(); // back to the driver's curve before NVML shuts down
-        if (_claim is not null)
-        {
-            try { _claim.ReleaseMutex(); }
-            catch (ApplicationException) { } // disposed from another thread (ProcessExit): the exit releases it
-            _claim.Dispose();
-        }
+        _claim?.Dispose();
     }
 
     /// <summary>The control claim, or null if another process holds it. Public for the simulation.</summary>
@@ -555,6 +553,8 @@ public sealed class GpuControl : IDisposable
     {
         try
         {
+            // The Linux lock is root's: the window can't test it, but whoever holds it writes the status every second.
+            if (!OperatingSystem.IsWindows()) return ServiceLink.ReadStatus(DateTime.UtcNow) is not null;
             if (!Mutex.TryOpenExisting(ClaimName, out var m)) return false;
             m.Dispose();
             return true;
@@ -562,17 +562,42 @@ public sealed class GpuControl : IDisposable
         catch (Exception) { return true; } // exists but not ours to open: someone controls
     }
 
-    public static Mutex? TryClaim(string name)
+    /// <param name="name">A mutex name on Windows, the lock file's path elsewhere.</param>
+    public static IDisposable? TryClaim(string name)
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            // FileShare.None is flock(LOCK_EX | LOCK_NB) on this handle: the kernel lets go when the process ends, however it ends.
+            const UnixFileMode rootOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            try
+            {
+                if (File.Exists(name)) File.SetUnixFileMode(name, rootOnly); // UnixCreateMode only applies to a new file
+                return new FileStream(name, new FileStreamOptions
+                {
+                    Mode = FileMode.OpenOrCreate, Access = FileAccess.ReadWrite, Share = FileShare.None, UnixCreateMode = rootOnly,
+                });
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        }
         Mutex m;
         try { m = new Mutex(false, name); }
         catch (UnauthorizedAccessException) { return null; } // held by a process with rights we lack
         try
         {
-            if (m.WaitOne(0)) return m;
+            if (m.WaitOne(0)) return new MutexClaim(m);
         }
-        catch (AbandonedMutexException) { return m; } // its holder died without letting go: ours now
+        catch (AbandonedMutexException) { return new MutexClaim(m); } // its holder died without letting go: ours now
         m.Dispose();
         return null;
+    }
+
+    private sealed class MutexClaim(Mutex mutex) : IDisposable
+    {
+        public void Dispose()
+        {
+            try { mutex.ReleaseMutex(); }
+            catch (ApplicationException) { } // disposed from another thread (ProcessExit): the exit releases it
+            mutex.Dispose();
+        }
     }
 }
