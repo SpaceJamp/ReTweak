@@ -1,7 +1,7 @@
 namespace ReTweak.Core;
 
-/// <summary>A saved <see cref="ThermalModel"/>: a, g0, g1; the fit's 3×3 covariance, row by row; the room; the readings so far.</summary>
-public sealed record ThermalModelState(double[] Parameters, double[] Covariance, double RoomC, int Samples);
+/// <summary>A saved <see cref="ThermalModel"/>: a, g0, g1; the fit's 3×3 covariance, row by row; the room; the readings so far; the fan curve it was fitted with.</summary>
+public sealed record ThermalModelState(double[] Parameters, double[] Covariance, double RoomC, int Samples, double FanExponent = 1);
 
 /// <summary>
 /// How far the model's steady temperature (at the minute's power and fan) sits from the real minute average, over the
@@ -35,9 +35,9 @@ public sealed class ModelAccuracy
 /// <summary>
 /// A small physical model of this card in its case, learned while Auto runs. One heat store; power heats it and the air
 /// takes heat away in proportion to how far it sits above the room, more with more fan:
-///   dT/dt = a·P − (g0 + g1·f)·(T − Ta)
+///   dT/dt = a·P − (g0 + g1·f^FanExponent)·(T − Ta)
 /// with P the power fraction, T the temperature, f the fan fraction and Ta the room (the air the card breathes). For a
-/// known Ta that's linear in a, g0, g1, so recursive least squares fits them one reading at a time; old readings fade
+/// known Ta and a fixed exponent that's linear in a, g0, g1, so recursive least squares fits them one reading at a time; old readings fade
 /// (Forget), so it follows dust and case changes. Ta is learned alongside, slowly, from what the fit can't explain.
 /// Solving dT/dt = 0 gives the fan that holds any target at any power, which the airflow table (one curve, learned at
 /// whatever target was running) can't.
@@ -51,6 +51,9 @@ public sealed class ThermalModel
     private const double MaxTrace = 1e6;   // forgetting with steady readings inflates P; cap it instead of letting it blow up
     private const double RoomStep = 0.002; // share of the room error moved per reading: a time constant of ~8 minutes
     public const int MinSamples = 180;     // three minutes before the model may steer
+    // Fans cool less than in proportion at the low end. Fixed, not learned: 7.8 h of an RTX 5080's logs (2026-11-05) gave
+    // 1.36-1.52 in 7 of 8 held-out fits, but 88 % of it sat at 30 % fan, too little for the live fit to find it.
+    public const double FanExponent = 1.5;
 
     private readonly double[] _theta = [1, 0.01, 0.05]; // a, g0, g1: a mild start, replaced by the data within minutes
     private readonly double[,] _p = new double[N, N];
@@ -72,7 +75,9 @@ public sealed class ThermalModel
         (RoomC, Samples) = (25, 0);
     }
 
-    private double[] X(double power, double tempC, double fan) => [power, -(tempC - RoomC), -fan * (tempC - RoomC)];
+    private static double Curve(double fan) => Math.Pow(Math.Max(fan, 0), FanExponent);
+
+    private double[] X(double power, double tempC, double fan) => [power, -(tempC - RoomC), -Curve(fan) * (tempC - RoomC)];
 
     /// <summary>One reading: power fraction, temperature, fan fraction (0-1) and how fast the temperature moved (°C/s).</summary>
     public void Update(double power, double tempC, double fan, double degreesPerSecond)
@@ -99,22 +104,23 @@ public sealed class ThermalModel
         // Warming the fit can't explain means the room is warmer than assumed (cooling is overestimated), and the other
         // way round: err/cooling is the room error that would explain it, taken a small step at a time so the
         // temperature's noise averages out. Kept within a sane indoor range.
-        double cooling = _theta[1] + _theta[2] * fan;
+        double cooling = _theta[1] + _theta[2] * Curve(fan);
         if (cooling > 0.001) RoomC = Math.Clamp(RoomC + RoomStep * err / cooling, 10, 45);
         Samples++;
     }
 
     /// <summary>Everything the model learned, for saving between sessions (ThermalStore).</summary>
     public ThermalModelState State =>
-        new([.. _theta], [.. Enumerable.Range(0, N * N).Select(k => _p[k / N, k % N])], RoomC, Samples);
+        new([.. _theta], [.. Enumerable.Range(0, N * N).Select(k => _p[k / N, k % N])], RoomC, Samples, FanExponent);
 
     /// <summary>
     /// Picks up where a saved session left off. A damaged state (wrong sizes, NaN, ∞, a non-positive diagonal) is ignored
-    /// and the model starts fresh: a bad fit must not steer the fans.
+    /// and the model starts fresh: a bad fit must not steer the fans. So is one fitted with another fan curve: its g1 means
+    /// something else.
     /// </summary>
     public void Load(ThermalModelState? s)
     {
-        if (s?.Parameters is not { Length: N } theta || s.Covariance is not { Length: N * N } p || s.Samples < 0
+        if (s?.Parameters is not { Length: N } theta || s.Covariance is not { Length: N * N } p || s.Samples < 0 || s.FanExponent != FanExponent
             || !theta.Concat(p).Append(s.RoomC).All(double.IsFinite) || Enumerable.Range(0, N).Any(i => p[i * N + i] <= 0)) return;
         theta.CopyTo(_theta, 0);
         for (int k = 0; k < N * N; k++) _p[k / N, k % N] = p[k];
@@ -132,7 +138,9 @@ public sealed class ThermalModel
     public double? FanFor(double power, double targetC)
     {
         if (!Trusted || targetC <= RoomC + 1) return null;
-        double fan = (_theta[0] * power / (targetC - RoomC) - _theta[1]) / _theta[2];
+        double curve = (_theta[0] * power / (targetC - RoomC) - _theta[1]) / _theta[2];
+        if (curve <= 0) return 0; // passive cooling alone holds it: no root to take
+        double fan = Math.Pow(curve, 1 / FanExponent);
         return double.IsFinite(fan) ? fan * 100 : null;
     }
 
@@ -140,7 +148,7 @@ public sealed class ThermalModel
     public double? SteadyC(double power, double fanPercent)
     {
         if (!Trusted) return null;
-        double cooling = _theta[1] + _theta[2] * fanPercent / 100;
+        double cooling = _theta[1] + _theta[2] * Curve(fanPercent / 100);
         return cooling > 0 ? RoomC + _theta[0] * power / cooling : null;
     }
 }
