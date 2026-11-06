@@ -114,11 +114,14 @@ public sealed class NvidiaHotspot : IDisposable
         if (pawnIo is null) { reason = error!; return null; }
 
         var hotspot = new NvidiaHotspot(pawnIo, bus, device, function);
-        if (hotspot.ReadChannels() is not { } channels)
+        // One refused read at start cost the hotspot for the whole session, with Auto steering on the core.
+        var read = hotspot.ReadChannels();
+        for (int i = 0; i < 2 && read is null; i++) { Thread.Sleep(200); read = hotspot.ReadChannels(); }
+        if (read is not { } channels)
         {
             hotspot.Dispose();
             availability = HotspotAvailability.Unsupported;
-            reason = "this GPU doesn't expose the register (GB202-GB207 only)";
+            reason = "the temperature register didn't answer (GB202-GB207 only; on one of those, restart ReTweak)";
             return null;
         }
         // The register answered. A sample without the valid bit (just after boot or a power-state change)

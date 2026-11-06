@@ -1360,11 +1360,43 @@ static class Simulate
         string badFile = Path.Combine(Path.GetTempPath(), $"retweak-bad-{Guid.NewGuid():N}.json");
         File.WriteAllText(badFile, "{ \"PowerLimitPercent\": 90, oops }");
         bool keptBad;
-        // Elevated (CI runs as admin/root), it's deliberately not kept: the text could come from a swapped-in link.
-        try { AppSettings.Load(badFile); keptBad = TrustedPaths.IsElevated ? !File.Exists(badFile + ".bad")
+        // Root on Linux (CI) doesn't keep it: the text could come from a swapped-in link. Windows checks the handle, so it can.
+        try { AppSettings.Load(badFile); keptBad = !AppSettings.KeepsBadCopy ? !File.Exists(badFile + ".bad")
                                                    : File.Exists(badFile + ".bad") && File.ReadAllText(badFile + ".bad").Contains("oops"); }
         finally { File.Delete(badFile); File.Delete(badFile + ".bad"); }
-        Check("Settings: an unreadable settings.json is kept as .bad before defaults are used", keptBad, $"{(TrustedPaths.IsElevated ? "elevated, not kept" : "kept")}: {keptBad}");
+        Check("Settings: an unreadable settings.json is kept as .bad before defaults are used", keptBad, $"{(AppSettings.KeepsBadCopy ? "kept" : "elevated on Linux, not kept")}: {keptBad}");
+
+        // The bug pass's fixes: a refused restore is retried, a hand-edited name in any case counts, a limit out of range goes
+        // to the nearest allowed, and a bare number isn't taken as days.
+        int restores = 0, restoreRefusals = 1;
+        var restoreClock = TimeSpan.Zero;
+        using (var stuck = new FanController(_ => null, () => { restores++; return restoreRefusals-- > 0 ? "GPU is lost" : null; }, () => 30, (0, 100), () => restoreClock)
+               { Options = new FanOptions { Mode = FanMode.Fixed, FixedPercent = 60, RampUpPerSecond = 0, RampDownPerSecond = 0 } })
+        {
+            stuck.Tick(new FanTemps(50, null, null));
+            stuck.Options = stuck.Options with { Mode = FanMode.Driver, AutoAssist = false };
+            var refused = stuck.Tick(new FanTemps(50, null, null)); // refused, and it says so
+            restoreClock += TimeSpan.FromSeconds(1);
+            stuck.Tick(new FanTemps(50, null, null));               // not asked again each tick
+            int soon = restores;
+            restoreClock += TimeSpan.FromSeconds(60);
+            var back = stuck.Tick(new FanTemps(50, null, null));    // retried, taken
+            stuck.Tick(new FanTemps(50, null, null));               // nothing left to restore
+            Check("A refused fan restore is tried again until the driver takes the fans, and the status doesn't claim otherwise",
+                  soon == 1 && restores == 2 && refused.Text.Contains("hasn't taken") && back.Text == "Automatic (driver)",
+                  $"{soon} call(s) right away, {restores} after a minute; \"{refused.Text}\" then \"{back.Text}\"");
+        }
+        string caseFile = Path.Combine(Path.GetTempPath(), $"retweak-case-{Guid.NewGuid():N}.json");
+        File.WriteAllText(caseFile, "{ \"powerLimitPercent\": 85 }");
+        int lowerCase = AppSettings.Load(caseFile).PowerLimitPercent;
+        File.WriteAllText(caseFile, "{ \"PowerLimitPercent\": 40 }");
+        int tooLow = AppSettings.Load(caseFile).PowerLimitPercent;
+        File.Delete(caseFile); File.Delete(caseFile + ".bad");
+        bool bareTime = false;
+        try { new AppSettings().With("Alerts.StaleAfter", "5"); } catch (ArgumentException) { bareTime = true; }
+        bareTime &= new AppSettings().With("Alerts.StaleAfter", "00:00:05").Alerts.StaleAfter == TimeSpan.FromSeconds(5);
+        Check("Settings: names ignore case, a limit too low goes to 50 %, a bare number isn't a time", lowerCase == 85 && tooLow == 50 && bareTime,
+              $"lowercase key: {lowerCase} %; 40 % in the file: {tooLow} %; --set Alerts.StaleAfter 5 refused: {bareTime}");
 
         var denied = new FakeFans { Refuse = "needs administrator rights" };
         using (var fc = denied.Make(new FanOptions { Mode = FanMode.Fixed, FixedPercent = 60 }))

@@ -51,8 +51,13 @@ public static class Diagnostics
     }
 
     /// <summary>"Save diagnostics to Desktop": the bundle (DiagnosticsBundle) on the user's Desktop.</summary>
-    public static string SaveBundle(GpuMonitor? monitor, AppSettings settings) =>
-        DiagnosticsBundle.Save(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), monitor, settings);
+    public static string SaveBundle(GpuMonitor? monitor, AppSettings settings)
+    {
+        // A Desktop moved out of the profile (D:\Desktop) is refused as administrator: the profile then, not no bundle at all.
+        string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        return DiagnosticsBundle.Save(TrustedPaths.IsAllowedUserFolder(desktop) ? desktop : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                                      monitor, settings);
+    }
 
     /// <summary>Opens Explorer with the file selected (full path to explorer.exe, no ShellExecute). Windows only.</summary>
     public static void Reveal(string path)

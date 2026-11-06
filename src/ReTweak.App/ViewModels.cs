@@ -34,6 +34,9 @@ public sealed partial class PinViewModel(int pin) : Observable
     public double BarHeight { get => _barHeight; private set => Set(ref _barHeight, value); }
     public IBrush Brush { get => _brush; private set => Set(ref _brush, value); }
 
+    /// <summary>The sensor stopped answering: no last frame's numbers, bar or colour.</summary>
+    public void Clear() { Volts = Amps = "-"; BarHeight = 0; Brush = Palette.Muted; }
+
     public void Update(PinReading p, AlertOptions o)
     {
         if (!p.Valid) { Amps = "bad read"; Volts = "-"; BarHeight = 0; Brush = Palette.Muted; return; } // no stale volts or bar
@@ -423,7 +426,11 @@ public sealed partial class MainViewModel : Observable, IDisposable
         }
         else (Vram, VramPercent) = ("-", 0);
         // The connector sensor stopped answering: its tiles say so, not the last frame's numbers (review, 2026-11-03).
-        if (_sampler is not null && _alerts.Active.Any(a => a.Key == "sensor")) (ConnectorAmps, ConnectorWatts, Imbalance) = ("-", "-", "-");
+        if (_sampler is not null && _alerts.Active.Any(a => a.Key == "sensor")) 
+        {
+            (ConnectorAmps, ConnectorWatts, Imbalance, Spread) = ("-", "-", "-", "-");
+            foreach (var pin in Pins) pin.Clear();
+        }
         UpdateFans(s);
     }
 
@@ -577,10 +584,10 @@ public sealed partial class MainViewModel : Observable, IDisposable
     private void ShowServiceAlerts(IReadOnlyList<Alert> active)
     {
         var now = active.ToDictionary(a => "service:" + a.Key, a => a.Severity);
+        _serviceActive = active; // before OnAlert: the status it refreshes reads this, and said "All clear" under a critical card
         foreach (var a in active)
             if (!_serviceAlerts.TryGetValue("service:" + a.Key, out var was) || was != a.Severity) // worse or better: the card's colour follows
                 OnAlert(a with { Key = "service:" + a.Key });
-        _serviceActive = active;
         foreach (var key in _serviceAlerts.Keys.Except(now.Keys)) OnCleared(key);
         _serviceAlerts = now;
     }

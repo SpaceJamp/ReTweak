@@ -104,11 +104,14 @@ public sealed class SettingsFollower
         _stamp = Stamp(FollowedPath);
     }
 
+    /// <summary>What <see cref="Initial"/> reported about the file (a section reset for a bad value), or null.</summary>
+    public string? InitialProblems { get; private set; }
+
     /// <summary>The followed settings for the start, or null when nothing is followed or the file won't read.</summary>
     public AppSettings? Initial()
     {
         if (FollowedPath is null) return null;
-        var (settings, _, _) = Read(FollowedPath);
+        (var settings, _, InitialProblems) = Read(FollowedPath); // read on another thread: LoadProblems doesn't reach the caller
         if (settings is null) _stamp = null; // try again at the next check, not only after the next save
         return settings;
     }

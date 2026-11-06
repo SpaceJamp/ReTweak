@@ -65,15 +65,19 @@ internal sealed class SettingsWindow : Window
                                (Diag.CurrentFile is { } f0 ? $"Writing {f0}" : $"Files go to {Diagnostics.Folder} (10 MB each, the newest 100 MB kept)."));
         var saveDiag = new Button { Content = "Save diagnostics to Desktop" };
         var openDiag = new HyperlinkButton { Content = "Open log folder", IsVisible = windows };
-        saveDiag.Click += (_, _) =>
+        saveDiag.Click += async (_, _) =>
         {
+            saveDiag.IsEnabled = false;
+            diagNote.Text = "Saving diagnostics...";
             try
             {
-                string zip = saveDiagnostics();
+                // Off the UI thread: fan control and the power guard tick on it, and the zip can hold 100 MB of logs.
+                string zip = await Task.Run(saveDiagnostics);
                 if (windows) Diagnostics.Reveal(zip);
                 else diagNote.Text = $"Saved {zip}";
             }
             catch (Exception ex) { diagNote.Text = $"Couldn't save diagnostics: {ex.Message}"; }
+            finally { saveDiag.IsEnabled = true; }
         };
         openDiag.Click += (_, _) =>
         {
@@ -392,6 +396,7 @@ internal sealed class SettingsWindow : Window
         fanReset.Click += (_, _) =>
         {
             var d = new FanOptions();
+            learnedModel.IsChecked = d.SmartLearnedModel;
             fanSource.SelectedIndex = (int)d.Source;
             smartHot.Value = (decimal)d.SmartTargetHotspotC; smartCore.Value = (decimal)d.SmartTargetCoreC;
             smartPriority.SelectedIndex = (int)d.SmartPriority; smartIdle.IsChecked = d.SmartIdleStop; smartIdleBelow.Value = (decimal)d.SmartIdleStopBelowC;
@@ -472,8 +477,8 @@ internal sealed class SettingsWindow : Window
         items.AddRange([
             Section("Alert thresholds"), grid, reset,
             Section("Power"), powerLimit, Caption(powerLimitInfo ?? "This card doesn't report its power limits."), connectorCut,
-            // Folded like Curve: out of the way unless something here is set, so a value in it is never hidden.
-            Fold("Clocks", current.CoreClockOffsetMhz != 0 || current.MemoryClockOffsetMhz != 0 || current.UndervoltEnabled,
+            // Folded like Curve: out of the way unless something here differs from the default, so a choice in it is never hidden.
+            Fold("Clocks", current.CoreClockOffsetMhz != 0 || current.MemoryClockOffsetMhz != 0 || current.UndervoltEnabled || !current.CapAtRatedBoost,
                 Pairs((coreOffset, memoryOffset)),
             Caption((clockOffsetInfo ?? "This card's driver can't set clock offsets.") + " Shifts the clocks at full performance; " +
                     "voltages stay the driver's. The memory clock ReTweak shows is the effective rate, like GPU Tweak III's, and moves by the memory offset (-200 → 200 MHz lower). They stay set after " +
