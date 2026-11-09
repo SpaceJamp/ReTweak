@@ -352,7 +352,8 @@ public sealed class GpuControl : IDisposable
             Diag.Write(why is null ? DiagLevel.Info : DiagLevel.Warn, DiagCategory.Settings, why is null ? "clock cap removed" : "clock cap not removed", new { error = why });
             return;
         }
-        if (_monitor.CoreClockRange(_gpu) is not var (min, max))
+        // An inverted range (top clock under the lowest) made Math.Clamp throw out of Tick: treated as no range.
+        if (_monitor.CoreClockRange(_gpu) is not var (min, max) || min > max)
         {
             Diag.Warn(DiagCategory.Settings, "clock cap not set", new { mhz, boostCap = _settings.CapAtRatedBoost, error = "the card doesn't report its clock range" });
             return;
@@ -369,7 +370,7 @@ public sealed class GpuControl : IDisposable
     {
         if (!InControl || mhz == applied || (applied is null && mhz == 0 && !changed)) return;
         string clock = memory ? "memory" : "core";
-        if (_monitor.ClockOffset(_gpu, memory) is not var (_, min, max))
+        if (_monitor.ClockOffset(_gpu, memory) is not var (_, min, max) || min > max) // inverted: Math.Clamp would throw
         {
             Diag.Warn(DiagCategory.Settings, "clock offset not set", new { clock, mhz, error = "not supported on this card" });
             return;

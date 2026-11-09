@@ -194,6 +194,8 @@ public sealed partial class FanController : IDisposable
         _recentOverrides.Clear();
         if (value.Source != previous.Source) _smoothed = null; // a different input: don't average across it
         if (value.Mode != FanMode.Driver) { _assisting = false; _coolSince = null; }
+        // 0 RPM's hysteresis state belongs to the mode that set it: back in Curve at 52 °C it kept the fans off until 53 °C.
+        if (value.Mode != previous.Mode || value.ZeroRpm != previous.ZeroRpm) _inZeroRpm = false;
         if (value.Mode != FanMode.Smart || value.SmartPriority != previous.SmartPriority) _smartRunning = false;
         if (value.Mode != FanMode.Smart) _smartIdle = false; // back in Auto, 0 RPM is entered by its own rule (60 s guard)
         if (value.Mode != previous.Mode) // entering Auto starts afresh, not from old values: a game's envelope and look-ahead ran the fans high for 20-40 s
@@ -312,7 +314,9 @@ public sealed partial class FanController : IDisposable
             return Status = new(o.Mode, null, "No temperature reading, so the driver has the fans until it's back.", AlertSeverity.Warning);
         }
         _missedTemps = 0;
-        double smoothing = o.Mode == FanMode.Smart ? FanOptions.SmartTuning.For(o.SmartPriority).SmoothingSeconds : o.SmoothingSeconds;
+        // Auto smooths as its active profile is tuned (Idle's Quiet: 4 s), not as the global priority; that profile is
+        // chosen in SmartTick, so this tick uses the last one.
+        double smoothing = o.Mode == FanMode.Smart ? FanOptions.SmartTuning.For(SmartProfile?.Priority ?? o.SmartPriority).SmoothingSeconds : o.SmoothingSeconds;
         double smooth = _smoothed is double s && smoothing > 0 ? s + (raw - s) * dt / (smoothing + dt) : raw;
         _smoothed = smooth;
 

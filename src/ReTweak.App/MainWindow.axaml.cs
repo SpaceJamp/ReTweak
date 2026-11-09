@@ -306,7 +306,9 @@ public sealed partial class MainWindow : Window
         double maxC = i < _dragCurve.Count - 1 ? _dragCurve[i + 1].TempC - 1 : FanChartMaxC;
         int minPct = i > 0 ? _dragCurve[i - 1].Percent : 0;
         int maxPct = i < _dragCurve.Count - 1 ? _dragCurve[i + 1].Percent : 100;
-        double c = Math.Clamp(Math.Round(FanChartMinC + (pos.X - PlotLeft) / w * (FanChartMaxC - FanChartMinC)), minC, maxC);
+        // Neighbours under 2 °C apart (40 / 40.5 / 41 is a valid saved curve) leave no room: the temperature stays put.
+        double c = minC <= maxC ? Math.Clamp(Math.Round(FanChartMinC + (pos.X - PlotLeft) / w * (FanChartMaxC - FanChartMinC)), minC, maxC)
+                 : _dragCurve[i].TempC;
         int pct = Math.Clamp((int)Math.Round((PlotTop + h - pos.Y) / h * 100), minPct, maxPct);
         _dragCurve[i] = new FanPoint(c, pct);
         e.Handled = true;

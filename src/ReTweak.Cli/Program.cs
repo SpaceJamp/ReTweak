@@ -106,7 +106,12 @@ int replayIdx = Array.IndexOf(args, "--replay");
 if (replayIdx >= 0 && replayIdx + 1 >= args.Length) { Console.WriteLine("Usage: --replay <connector log.csv>"); Environment.ExitCode = 1; return; }
 if (replayIdx >= 0)
 {
-    Environment.ExitCode = Simulate.Replay(args[replayIdx + 1]) > 0 ? 1 : 0;
+    try { Environment.ExitCode = Simulate.Replay(args[replayIdx + 1]) > 0 ? 1 : 0; }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or IndexOutOfRangeException
+                                  or ArgumentException or NotSupportedException) // "" or a :stream path
+    {
+        Console.WriteLine($"Can't replay {args[replayIdx + 1]}: {ex.Message}"); Environment.ExitCode = 1;
+    }
     return;
 }
 
@@ -183,8 +188,10 @@ if (setIdx >= 0)
     if (setIdx + 2 >= args.Length) { Console.WriteLine("Usage: --set <setting> <value>, e.g. --set PowerLimitPercent 85 or --set Fans.Mode Smart"); Environment.ExitCode = 1; return; }
     try
     {
-        var changed = AppSettings.Load().With(args[setIdx + 1], args[setIdx + 2]);
-        changed.Save();
+        // Through Update: a settings.json that won't parse is left alone, not overwritten with defaults plus this one change.
+        var current = AppSettings.Load();
+        AppSettings.Update(s => s.With(args[setIdx + 1], args[setIdx + 2]), current, out string? why);
+        if (why is not null) { Console.WriteLine($"Not saved: {why}"); Environment.ExitCode = 1; return; }
         Console.WriteLine($"Saved {args[setIdx + 1]} = {args[setIdx + 2]} to {AppSettings.FilePath}. A running --run or app picks it up when restarted " +
                           "(the Linux service following this file: within 5 s).");
         // The service follows the window's file once turned on from it: root's own file doesn't reach it then.

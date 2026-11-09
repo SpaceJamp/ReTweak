@@ -116,8 +116,9 @@ def main():
 
         # Noise: frame-to-frame change per pin while load is steady (total within 5% of previous)
         deltas_a, deltas_v = [], []
+        loaded_set = set(loaded)  # a list made this O(n^2) on long logs
         for i in loaded:
-            if i > 0 and i - 1 in loaded and abs(totals[i] - totals[i - 1]) < 0.05 * totals[i]:
+            if i > 0 and i - 1 in loaded_set and abs(totals[i] - totals[i - 1]) < 0.05 * totals[i]:
                 deltas_a += [frames[i][2][p] - frames[i - 1][2][p] for p in range(6)]
                 deltas_v += [frames[i][1][p] - frames[i - 1][1][p] for p in range(6)]
         if len(deltas_a) > 10:
@@ -152,7 +153,7 @@ def main():
                   f"(over {len(diffs)} loaded seconds)")
         peak = max(gpu, key=lambda r: r[1])
         print(f"   driver peak board power {peak[1]:.0f} W of {peak[2]['limit_w']} W limit, "
-              f"max temp {max(int(r[2]['temp_c'] or 0) for r in gpu)} C")
+              f"max temp {max(float(r[2]['temp_c'] or 0) for r in gpu):.0f} C")
 
     txt = base.with_suffix(".txt")
     if txt.exists():

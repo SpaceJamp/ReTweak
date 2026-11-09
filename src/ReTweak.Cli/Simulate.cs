@@ -151,8 +151,10 @@ static class Simulate
             var c = line.Split(',');
             t = DateTime.Parse(c[0], inv, System.Globalization.DateTimeStyles.RoundtripKind);
             first ??= t;
+            // Column 16 (bad_pins) lists pins with a bad read; logs from before it was added have none.
+            var bad = c.Length > 15 ? c[15].Split(';', StringSplitOptions.RemoveEmptyEntries) : [];
             var pins = Enumerable.Range(0, 6)
-                .Select(i => new PinReading(i + 1, double.Parse(c[1 + 2 * i], inv), double.Parse(c[2 + 2 * i], inv), true))
+                .Select(i => new PinReading(i + 1, double.Parse(c[1 + 2 * i], inv), double.Parse(c[2 + 2 * i], inv), !bad.Contains($"{i + 1}")))
                 .ToList();
             var r = new ConnectorReading(pins);
             engine.Process(new ConnectorFrame(t, t - first.Value, r, r));
@@ -1368,6 +1370,26 @@ static class Simulate
         }
         finally { File.Delete(updFile); File.Delete(updFile + ".bad"); }
         Check("Settings: Update keeps the settings in force for an unreadable file and refuses a rule-breaking merge", updOk, updDetail);
+
+        // A file deleted while running loads as defaults: Update builds on the settings in force, not on those (review, 2026-11-09).
+        // And one bad fan value resets the fan section but keeps your games and game folders.
+        string goneFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), $"retweak-gone-{Guid.NewGuid():N}.json");
+        try
+        {
+            var gone = AppSettings.Update(s => s with { Toasts = false }, new AppSettings { PowerLimitPercent = 85, ConnectorPowerCut = true }, out string? goneWhy, goneFile);
+            bool goneOk = goneWhy is null && gone is { PowerLimitPercent: 85, ConnectorPowerCut: true, Toasts: false }
+                          && AppSettings.Load(goneFile) is { PowerLimitPercent: 85, ConnectorPowerCut: true };
+            Check("Settings: a change after settings.json was deleted keeps the settings in force", goneOk,
+                  $"power {gone.PowerLimitPercent} %, cut {gone.ConnectorPowerCut}, error {goneWhy ?? "none"}");
+
+            string folder = OperatingSystem.IsWindows() ? @"D:\MyGames" : "/games";
+            new AppSettings { Fans = new FanOptions { Games = ["mygame"], GameFolders = [folder], Curve = [new FanPoint(50, 10)] } }.Save(goneFile);
+            var reset = AppSettings.Load(goneFile).Fans;
+            Check("Settings: a fan section reset for one bad value keeps the games and game folders",
+                  reset.Curve.Count == new FanOptions().Curve.Count && reset.Games is ["mygame"] && reset.GameFolders.SequenceEqual([folder]),
+                  $"curve {reset.Curve.Count} points, games {string.Join(",", reset.Games)}, folders {string.Join(",", reset.GameFolders)}");
+        }
+        finally { File.Delete(goneFile); File.Delete(goneFile + ".bad"); }
 
         // A settings.json that won't parse is kept as settings.json.bad: the first save of the defaults used to erase it.
         string badFile = Path.Combine(Path.GetTempPath(), $"retweak-bad-{Guid.NewGuid():N}.json");

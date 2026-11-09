@@ -39,7 +39,7 @@ public sealed class ConnectorMinute
         var summary = new ConnectorMinuteSummary(_frames, Math.Round(_maxAmps, 2), _maxAmpsPin, Math.Round(_minVolts, 3), _minVoltsPin,
             _maxImbalance is double i ? Math.Round(i, 3) : null, _maxSpread is double s ? Math.Round(s * 1000) : null,
             Math.Round(_wattSum / _frames, 1), Math.Round(_maxWatts, 1));
-        (_start, _frames, _maxAmps, _minVolts, _wattSum, _maxWatts, _maxImbalance, _maxSpread) = (null, 0, 0, double.MaxValue, 0, 0, null, null);
+        (_start, _frames, _maxAmps, _maxAmpsPin, _minVolts, _wattSum, _maxWatts, _maxImbalance, _maxSpread) = (null, 0, 0, 0, double.MaxValue, 0, 0, null, null);
         return summary;
     }
 }
