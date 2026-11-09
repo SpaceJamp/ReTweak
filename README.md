@@ -164,7 +164,7 @@ Every mode that writes goes to full speed at a core, hotspot or memory **failsaf
 ### Auto
 
 Auto works out what you're doing (idle, desktop, video, gaming, rendering/AI/encoding) from GPU, video-engine and
-memory load, how power swings, and the program in front. It holds a target per activity (60-70 °C hotspot by default,
+memory load, how power swings, and the program in front. Each activity has a target (60-70 °C hotspot by default,
 each with its own tuning: Quiet, Balanced or Tight) under an **80 °C hotspot ceiling**. A game stays a game through
 loading screens, menus and alt-tabs: it drops to Desktop a minute after the game was last seen (a video still counts as
 Video at once).
@@ -186,7 +186,7 @@ controller below):
 - The dashboard shows the activity's curve, the target (dashed) and where the card is now. The curves are kept per GPU
   in `fan-curves.json` next to `airflow.json`; **Reset what Auto learned** resets them too.
 - To fine-tune: the diagnostic log (Events or more) has a **curve minute** a minute (the curve, fan average and changes,
-  input against target, how long a limit added fan, and every reason a window couldn't learn) and a **curve learned** /
+  input against target, how long a limit was over its target, and every reason a window couldn't learn) and a **curve learned** /
   **curve kept** line per window. `ReTweak.Cli --curve-report` sums them up per activity.
 
 **Auto style: Target** (Auto until 2026-11) holds each activity's target with the controller described below.

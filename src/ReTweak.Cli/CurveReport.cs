@@ -77,7 +77,7 @@ public static class CurveReport
         {
             w.WriteLine();
             w.WriteLine($"{r.Activity}: {r.Minutes} min, input {r.InputAvgC:F1} °C against {r.TargetC:0} °C, fan {r.FanAvg?.ToString("F0") ?? "-"} %, " +
-                        $"{r.FanChangesPerMinute:F1} fan changes a minute, a limit adding fan in {r.LimitMinutes} min");
+                        $"{r.FanChangesPerMinute:F1} fan changes a minute, a limit over its target in {r.LimitMinutes} min");
             w.WriteLine($"  tuning: {r.StepsDown} down, {r.StepsUp} up, {r.Kept} kept in the band");
             if (r.TopBlocked.Count > 0) w.WriteLine($"  blocked most by: {string.Join(", ", r.TopBlocked.Select(b => $"{b.Reason} ({b.Ticks} s)"))}");
             if (r.LatestCurve.Length > 0) w.WriteLine($"  curve now: {string.Join(" ", r.LatestCurve.Select(p => $"{p,3:0}"))}");
