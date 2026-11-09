@@ -182,7 +182,7 @@ try {
     New-Item -ItemType Directory -Path $staging | Out-Null
     Assert-AdminOnly $staging # inherited from Program Files; refused if that root lets others in
     Write-Host "Checking the build..."
-    & "$env:SystemRoot\System32\robocopy.exe" $Source $staging /E /NJH /NJS /NP /NFL /NDL | Out-Null
+    & "$env:SystemRoot\System32\robocopy.exe" $Source $staging /E /R:5 /W:2 /NJH /NJS /NP /NFL /NDL | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "Copy failed (robocopy $LASTEXITCODE)." }
     $stagedManifest = Join-Path $staging $manifestName
     if (-not $ManifestHash -or -not (Test-Path $stagedManifest) -or (Get-FileHash $stagedManifest -Algorithm SHA256).Hash -ne $ManifestHash) {
@@ -195,7 +195,7 @@ try {
     if ($expected.Count -eq 0 -or (Compare-Object $expected $actual)) { throw "The build changed after it was built; not installing." }
 
     Write-Host "Copying..."
-    & "$env:SystemRoot\System32\robocopy.exe" $staging $target /MIR /XF $manifestName /NJH /NJS /NP /NFL /NDL | Out-Null
+    & "$env:SystemRoot\System32\robocopy.exe" $staging $target /MIR /XF $manifestName /R:5 /W:2 /NJH /NJS /NP /NFL /NDL | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "Copy failed (robocopy $LASTEXITCODE)." }
     Remove-Item $staging -Recurse -Force
 

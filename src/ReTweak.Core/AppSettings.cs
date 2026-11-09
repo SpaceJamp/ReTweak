@@ -200,6 +200,17 @@ public sealed record AppSettings
     {
         var problems = new List<string>();
         var fans = s.Fans;
+        // "Gaming": null in a hand-edited file threw below, and the catch in Load put the whole file to defaults (power
+        // 100 %, offsets 0): that activity goes back to its default instead, or is dropped if it has none (review, 2026-11-09).
+        if (fans?.Activities is { } withNulls && withNulls.Any(a => a.Value is null))
+        {
+            problems.Add("an empty activity was reset to its defaults");
+            fans = fans with
+            {
+                Activities = withNulls.Select(a => (a.Key, Value: a.Value ?? FanOptions.DefaultActivities.GetValueOrDefault(a.Key)))
+                                      .Where(a => a.Value is not null).ToDictionary(a => a.Key, a => a.Value!),
+            };
+        }
         // An activity power limit or cap out of range drops just that value (yours applies), not the whole fan section.
         if (fans?.Activities is { } acts && acts.Any(a => a.Value.PowerLimitPercent is < PowerLimitMinPercent or > PowerLimitMaxPercent))
         {

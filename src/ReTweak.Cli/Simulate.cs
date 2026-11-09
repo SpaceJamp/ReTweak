@@ -62,6 +62,7 @@ static class Simulate
         AdaptiveCheck();
         TrustedPathsCheck();
         LinuxHotspotCheck();
+        BugScan2Check();
 
         Console.WriteLine(_failures == 0 ? "\nAll scenarios passed." : $"\n{_failures} scenario(s) FAILED.");
         return _failures;
@@ -347,6 +348,91 @@ static class Simulate
     }
 
     /// <summary>A fake card for <see cref="FanController"/>: records writes, can refuse them or be overridden.</summary>
+    /// <summary>
+    /// The second bug scan's fixes (2026-11-09), one check each so they can't come back. Each was run against the code
+    /// without its fix and failed there.
+    /// </summary>
+    private static void BugScan2Check()
+    {
+        // Logs, 2026-11-09: an idle connector chip went quiet for 60 and 65 s (236 s on 11-07) and "readings frozen" fired.
+        var idleAmps = 2.4; var minLoad = new AlertOptions().MinLoadAmpsForBalance;
+        Check("Connector: a chip quiet at idle for up to 5 minutes isn't 'frozen'; under load 10 s still is",
+              ConnectorSampler.StaleQuiet(idleAmps, 18, TimeSpan.FromSeconds(236), minLoad) == TimeSpan.Zero
+              && ConnectorSampler.StaleQuiet(idleAmps, 18, TimeSpan.FromSeconds(301), minLoad) == TimeSpan.FromSeconds(301)
+              && ConnectorSampler.StaleQuiet(20, 240, TimeSpan.FromSeconds(11), minLoad) == TimeSpan.FromSeconds(11)
+              // Frozen at idle amps while the card draws 300 W: under load, so 10 s counts.
+              && ConnectorSampler.StaleQuiet(idleAmps, 300, TimeSpan.FromSeconds(11), minLoad) == TimeSpan.FromSeconds(11),
+              $"idle 236 s counts as {ConnectorSampler.StaleQuiet(idleAmps, 18, TimeSpan.FromSeconds(236), minLoad).TotalSeconds:F0} s, " +
+              $"frozen at idle amps under 300 W: {ConnectorSampler.StaleQuiet(idleAmps, 300, TimeSpan.FromSeconds(11), minLoad).TotalSeconds:F0} s");
+
+        // Without #5, the hottest sensor stands in only when all four read: one invalid can be the hottest.
+        double?[] hottestMissing = [37.1, null, 35.3, 38.0, null, 35.6];
+        Check("Hotspot: without #5 and with a sensor missing, no hotspot rather than a cooler one",
+              NvidiaHotspot.Hotspot(hottestMissing) is null, $"hotspot {NvidiaHotspot.Hotspot(hottestMissing)?.ToString("F1") ?? "none"}");
+
+        // Auto's output hold let a ceiling demand of 101.5 % sit at a held 97 % for good.
+        Check("Auto: the output hold doesn't keep the fans off 100 % (or the minimum) when the demand is past it",
+              !FanController.Holds(101.5, 97, (30, 100)) && FanController.Holds(99, 97, (30, 100)) && !FanController.Holds(28, 33, (30, 100)),
+              $"101.5 against 97: {(FanController.Holds(101.5, 97, (30, 100)) ? "held" : "moves")}");
+
+        // Driver's safety net with only a core reading: after a core failsafe it handed back at 74 °C 30 s later.
+        var coreOnly = new FakeFans();
+        var netOpts = new FanOptions { Mode = FanMode.Driver, AutoAssist = true, FailsafeTempC = 75, AssistReleaseMarginC = 5, AssistHoldSeconds = 30 };
+        using (var fc = coreOnly.Make(netOpts))
+        {
+            for (int t = 0; t < 5; t++) coreOnly.Tick(fc, 80);
+            int? atFailsafe = coreOnly.Speed;
+            for (int t = 0; t < 45; t++) coreOnly.Tick(fc, 74);
+            int? stillWarm = coreOnly.Speed;
+            for (int t = 0; t < 40; t++) coreOnly.Tick(fc, 60);
+            Check("Driver safety net with only the core: held until the core is 5 °C under the failsafe, then handed back",
+                  atFailsafe == 100 && stillWarm is not null && coreOnly.Speed is null,
+                  $"{atFailsafe?.ToString() ?? "driver"} % at 80 °C, {stillWarm?.ToString() ?? "driver"} after 45 s at 74 °C, {coreOnly.Speed?.ToString() ?? "driver"} after 40 s at 60 °C");
+        }
+
+        // An assist cut short by turning the safety net off came back with its old target when turned on again.
+        var toggled = new FakeFans();
+        using (var fc = toggled.Make(netOpts))
+        {
+            for (int t = 0; t < 3; t++) toggled.Tick(fc, 60, hotspot: 100);
+            int? assisting = toggled.Speed;
+            fc.Options = fc.Options with { AutoAssist = false };
+            toggled.Tick(fc, 60, hotspot: 100);
+            fc.Options = fc.Options with { AutoAssist = true };
+            toggled.Tick(fc, 50, hotspot: 60);
+            Check("Driver safety net: turned off mid-assist and back on while cool, the driver keeps the fans",
+                  assisting is not null && toggled.Speed is null, $"assisting at {assisting?.ToString() ?? "none"} %, then {toggled.Speed?.ToString() ?? "driver"}");
+        }
+
+        // A lobby's "light game" stayed on a non-game app at 40-44 % load and gave it Desktop's profile.
+        var lobby = new ActivityClassifier { Games = ["robloxplayerbeta.exe"] };
+        for (int t = 0; t < 75; t++) lobby.Update(new ActivitySample(10, 5, 0, 0, 0.05, false, "RobloxPlayerBeta"));
+        bool lightInLobby = lobby.LightListedGame;
+        for (int t = 0; t < 20; t++) lobby.Update(new ActivitySample(42, 5, 0, 0, 0.2, false, "SomeTool"));
+        Check("Activity: another app at 42 % after a Roblox lobby is busy Gaming, not the lobby's light profile",
+              lightInLobby && lobby.Current == ActivityKind.Gaming && !lobby.LightListedGame,
+              $"lobby light {lightInLobby}; then {lobby.Current}, light {lobby.LightListedGame}");
+
+        // "Gaming": null in settings.json threw and put the whole file to defaults (power limit 100 %).
+        string nullFile = Path.Combine(Path.GetTempPath(), $"retweak-null-{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(nullFile, "{ \"PowerLimitPercent\": 85, \"Fans\": { \"Activities\": { \"Gaming\": null } } }");
+            var loaded = AppSettings.Load(nullFile);
+            bool kept = loaded.PowerLimitPercent == 85 && loaded.Fans.Activities.TryGetValue(ActivityKind.Gaming, out var g)
+                        && g == FanOptions.DefaultActivities[ActivityKind.Gaming];
+            Check("Settings: an activity set to null goes back to its defaults; the rest of the file stays",
+                  kept, $"power {loaded.PowerLimitPercent} %, problems: {string.Join("; ", AppSettings.LoadProblems)}");
+        }
+        finally { File.Delete(nullFile); File.Delete(nullFile + ".bad"); }
+
+        // Linux: the service's owner file is root's whoever asks (sudo -E kept the user's HOME and looked in theirs).
+        // Shows only when run as a user other than root on Linux: elsewhere both paths agree or don't apply.
+        Check("Linux: the service-owner file is root's, whatever HOME says",
+              !OperatingSystem.IsLinux() || ServiceLink.OwnerFile == ServiceLink.RootOwnerFile,
+              OperatingSystem.IsLinux() ? ServiceLink.OwnerFile : "n/a: Linux only");
+    }
+
     private sealed class FakeFans
     {
         public int? Speed;            // null = driver's automatic curve

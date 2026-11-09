@@ -15,9 +15,10 @@ arch=(x86_64)
 url="https://github.com/SpaceJamp/ReTweak"
 license=(GPL-3.0-only)
 # The libraries the self-contained build loads (NVML, then the window's Skia, Wayland and EGL); .NET itself is bundled.
-depends=(glibc gcc-libs icu nvidia-utils fontconfig wayland libxkbcommon libglvnd libdrm mesa glib2)
+depends=(glibc gcc-libs icu nvidia-utils fontconfig wayland libxkbcommon libglvnd libdrm mesa glib2 polkit) # polkit: pkexec, which the window turns the service on with
 makedepends=(dotnet-sdk-10.0 git)
-optdepends=('dkms: the RTX 50 hotspot kernel module in linux/retweak-hotspot')
+# Not shipped in /usr/src: a copy made by hand per its README would then clash with the package's files on upgrade.
+optdepends=('dkms: to build the RTX 50 hotspot kernel module yourself (linux/retweak-hotspot/README.md in the source)')
 options=(!strip !debug) # stripping breaks .NET's self-contained native files
 
 build() {

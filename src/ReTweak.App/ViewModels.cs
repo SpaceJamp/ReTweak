@@ -364,6 +364,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
     private void PollGpu()
     {
         var s = _monitor.Sample(_gpu, includeConnector: false);
+        if (_sampler is not null) _sampler.BoardWatts = s.PowerWatts; // idle or not, for a frozen-connector check
         _alerts.ProcessGpu(s);
 
         Temperature = s.CoreTempC is double t ? $"{t:F1} °C" : "-";
@@ -559,7 +560,9 @@ public sealed partial class MainViewModel : Observable, IDisposable
         if (recent > 0) list.RemoveRange(0, recent);
     }
 
-    private void OnAlert(Alert a)
+    private void OnAlert(Alert a) => OnAlert(a, notify: true);
+
+    private void OnAlert(Alert a, bool notify)
     {
         Diag.Write(a.Severity >= AlertSeverity.Warning ? DiagLevel.Warn : DiagLevel.Info, DiagCategory.Alert, "alert",
                    new { a.Key, severity = a.Severity.ToString(), a.Title, a.Detail, a.Since });
@@ -568,7 +571,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         if (existing is not null) Alerts[Alerts.IndexOf(existing)] = vm;
         else Alerts.Insert(0, vm);
         RefreshStatus();
-        AlertRaised?.Invoke(a);
+        if (notify) AlertRaised?.Invoke(a);
     }
 
     private int? _serviceCap; // the Linux service's clock cap (undervolt or rated boost), from its status (shown with this window's own)
@@ -587,7 +590,8 @@ public sealed partial class MainViewModel : Observable, IDisposable
         _serviceActive = active; // before OnAlert: the status it refreshes reads this, and said "All clear" under a critical card
         foreach (var a in active)
             if (!_serviceAlerts.TryGetValue("service:" + a.Key, out var was) || was != a.Severity) // worse or better: the card's colour follows
-                OnAlert(a with { Key = "service:" + a.Key });
+                // Notified only when new or worse: a Critical easing to Warning toasted again, every 30 s on a flapping sensor (review).
+                OnAlert(a with { Key = "service:" + a.Key }, notify: !_serviceAlerts.ContainsKey("service:" + a.Key) || a.Severity > was);
         foreach (var key in _serviceAlerts.Keys.Except(now.Keys)) OnCleared(key);
         _serviceAlerts = now;
     }

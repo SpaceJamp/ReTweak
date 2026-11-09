@@ -195,7 +195,10 @@ public sealed class NvidiaHotspot : IDisposable
         double? coolest = channels.Take(SensorChannels).Min();
         if (channels.Count > HotspotChannel && channels[HotspotChannel] is double h)
             return h < coolest ? null : h;
-        return channels.Take(SensorChannels).Max();
+        // Standing in for #5 only with all four sensors: the hottest one invalid in the same read (just after boot or a
+        // power-state change) left a cooler one as "the hotspot", which the failsafes read (review, 2026-11-09).
+        var sensors = channels.Take(SensorChannels).ToList();
+        return sensors.Count == SensorChannels && sensors.All(c => c is not null) ? sensors.Max() : null;
     }
 
     /// <summary>

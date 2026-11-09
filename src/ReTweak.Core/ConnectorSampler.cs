@@ -83,6 +83,24 @@ public sealed class ConnectorSampler : IDisposable
         }
     }
 
+    /// <summary>
+    /// How long the connector counts as frozen. A chip at idle repeats itself for a while: an RTX 5080 showed gaps of 10-24 s
+    /// under 120 W (logs, 2026-11-05), and later 60, 65, 66 and 236 s at 13-18 W, each a false "readings frozen" against the
+    /// old 60 s allowance (logs, 2026-11-07 to 11-09). Under load the alert's own StaleAfter (10 s) applies, and the card's
+    /// own power says so too (<paramref name="boardWatts"/>): a chip that froze at idle still shows idle amps under a game.
+    /// </summary>
+    public static TimeSpan StaleQuiet(double lastTotalAmps, double? boardWatts, TimeSpan quiet, double minLoadAmps) =>
+        lastTotalAmps < minLoadAmps && !(boardWatts >= minLoadAmps * 12) && quiet < IdleQuietAllowed ? TimeSpan.Zero : quiet;
+
+    /// <summary>The board power from the last GPU snapshot (the caller's 1 s loop), for <see cref="StaleQuiet"/>.</summary>
+    public double? BoardWatts
+    {
+        get { double w = Volatile.Read(ref _boardWatts); return double.IsNaN(w) ? null : w; }
+        set => Volatile.Write(ref _boardWatts, value ?? double.NaN);
+    }
+    private double _boardWatts = double.NaN;
+    public static readonly TimeSpan IdleQuietAllowed = TimeSpan.FromSeconds(300);
+
     private void Tick()
     {
         var uptime = _clock.Elapsed;
@@ -98,9 +116,7 @@ public sealed class ConnectorSampler : IDisposable
         {
             // Reads succeed but the chip hasn't published anything new.
             // A chip at idle repeats itself: an RTX 5080 showed gaps of 10-24 s under 120 W, 66 against 1 under load (logs, 2026-11-05).
-            var quiet = uptime - _lastChange;
-            if (_lastRaw.TotalAmps < Alerts.Options.MinLoadAmpsForBalance && quiet < TimeSpan.FromSeconds(60)) quiet = TimeSpan.Zero;
-            Alerts.NoNewData(uptime, quiet);
+            Alerts.NoNewData(uptime, StaleQuiet(_lastRaw.TotalAmps, BoardWatts, uptime - _lastChange, Alerts.Options.MinLoadAmpsForBalance));
             return;
         }
 

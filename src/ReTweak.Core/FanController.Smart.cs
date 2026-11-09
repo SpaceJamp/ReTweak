@@ -268,7 +268,7 @@ public sealed partial class FanController
         // Small moves are the temperature's wobble: hold. On the uncapped demand, so full speed is left as easily as it's
         // reached: holding the capped value kept the fans at 100% for 5 minutes under target (log, 2026-10-27).
         double demand = feedForward + tune.Kp * effective + _integral;
-        bool hold = _heldDemand is double h && Math.Abs(demand - h) < OutputHoldPercent;
+        bool hold = Holds(demand, _heldDemand, _range);
         if (hold) demand = _heldDemand!.Value;
         else _heldDemand = demand;
         int target100 = failsafe is not null ? 100 : (int)Math.Round(Math.Clamp(demand, _range.Min, _range.Max));

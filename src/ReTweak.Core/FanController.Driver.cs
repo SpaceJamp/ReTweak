@@ -13,9 +13,12 @@ public sealed partial class FanController
             ?? (t.HotspotPeakC >= o.AssistHotspotC ? $"hotspot {t.HotspotPeakC:F0} °C" : null)
             ?? (t.MemoryC >= o.AssistMemoryC ? $"memory {t.MemoryC:F0} °C" : null)
             ?? (gap >= o.AssistGapC ? $"hotspot {gap:F0} °C above core (check cooler contact)" : null);
+        // With no hotspot or memory reading, the core is all there is: without it "cool" held with nothing to go on, and
+        // after a core failsafe the fans went back to the driver 30 s later at 74 °C (review, 2026-11-09).
         bool cool = !(t.HotspotPeakC >= o.AssistHotspotC - o.AssistReleaseMarginC)
                  && !(t.MemoryC >= o.AssistMemoryC - o.AssistReleaseMarginC)
-                 && !(gap >= o.AssistGapC - o.AssistReleaseMarginC);
+                 && !(gap >= o.AssistGapC - o.AssistReleaseMarginC)
+                 && (t.HotspotPeakC is not null || t.MemoryC is not null || t.CoreC < o.FailsafeTempC - o.AssistReleaseMarginC);
 
         if (hot is not null)
         {

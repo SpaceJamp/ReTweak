@@ -23,7 +23,10 @@ public static class ServiceLink
     /// <summary>A status older than this means the service isn't running (it writes every second).</summary>
     public static readonly TimeSpan Fresh = TimeSpan.FromSeconds(10);
     /// <summary>In the service's (root's) folder: the settings file it follows.</summary>
-    public static string OwnerFile => Path.Combine(AppSettings.Folder, "service-owner");
+    /// On Linux always root's, where the service (HOME=/root, linux/retweak.service) and the window's pkexec write it: from the
+    /// caller's folder, `sudo -E ReTweak.Cli --set` looked in the user's, found none, and the service never saw the change.
+    public static string OwnerFile => OperatingSystem.IsLinux() ? RootOwnerFile : Path.Combine(AppSettings.Folder, "service-owner");
+    public const string RootOwnerFile = "/root/.local/share/ReTweak/service-owner";
 
     /// <summary>
     /// The service's alerts the window can't raise itself: not the temperatures (temp:*), which it reads as you and checks

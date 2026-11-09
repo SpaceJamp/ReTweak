@@ -10,7 +10,7 @@ public static class LinuxService
 {
     private const string Unit = "retweak.service";
     /// <summary>ServiceLink.OwnerFile as the service sees it: it runs as root, with HOME=/root (linux/retweak.service).</summary>
-    private const string OwnerFile = "/root/.local/share/ReTweak/service-owner";
+    private const string OwnerFile = ReTweak.Core.ServiceLink.RootOwnerFile;
 
     /// <summary>Installed but not enabled: the Arch package installs it, the AppImage doesn't ("not-found" or an error then).</summary>
     public static bool InstalledButOff() => Run("systemctl", "is-enabled", Unit).Output == "disabled";

@@ -46,7 +46,9 @@ public sealed class GpuMonitor : IDisposable
         var nvapi = NvApi.TryLoad();
         var nvapiByBus = nvapi?.GpusByBus() ?? [];
 
-        Nvml.DeviceGetCount(out uint count);
+        // Logged: a failed count left no GPUs and nothing said why (review, 2026-11-09).
+        if (Nvml.DeviceGetCount(out uint count) is var countRc && countRc != Nvml.Success)
+            Diag.Warn(DiagCategory.App, "couldn't count the GPUs", new { error = Nvml.ErrorString(countRc) });
         for (uint i = 0; i < count; i++)
         {
             if (Nvml.DeviceGetHandleByIndex(i, out var handle) != Nvml.Success) continue;
@@ -433,6 +435,9 @@ public sealed class GpuMonitor : IDisposable
             if (Nvml.DeviceSetFanSpeed(d.Nvml, f, (uint)percent) is var rc && rc != Nvml.Success)
             {
                 timer.Fail(Nvml.ErrorString(rc));
+                // The fans already set go back to the driver: an error with fan 1 held at the new speed and fan 2 not left
+                // the caller thinking nothing was held (review, 2026-11-09).
+                for (uint done = 0; done < f; done++) Nvml.DeviceSetDefaultFanSpeed(d.Nvml, done);
                 return Nvml.ErrorString(rc);
             }
         }

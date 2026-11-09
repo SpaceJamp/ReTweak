@@ -15,7 +15,7 @@ namespace ReTweak.App;
 public sealed partial class MainWindow : Window
 {
     private readonly TrayIcon? _tray; // Windows only
-    private bool _exiting, _toldAboutTray;
+    private bool _exiting, _toldAboutTray, _minimizedForNoTray;
     private AlertSeverity _traySeverity = (AlertSeverity)(-1);
     private string _trayText = "";
     private DateTime _trayUpdated;
@@ -71,6 +71,9 @@ public sealed partial class MainWindow : Window
         }
         if (OperatingSystem.IsLinux())
         {
+            // Here, not once a tray is found: without a tray host (or while still asking), X closed the app and stopped
+            // monitoring, where OnClosing minimizes it (review, 2026-11-09).
+            Closing += OnClosing;
             Opened += async (_, _) => await OfferService();
             _ = AddLinuxTrayAsync();
         }
@@ -160,7 +163,7 @@ public sealed partial class MainWindow : Window
         var exit = new NativeMenuItem("Exit (stop monitoring)");
         exit.Click += (_, _) => ExitApp();
         var menu = new NativeMenu { open, new NativeMenuItemSeparator() };
-        foreach (var m in modes) menu.Add(m);
+        if (ViewModel.HasFanControl) foreach (var m in modes) menu.Add(m); // as Windows' menu: no fans, no fan modes
         if (ViewModel.HasConnector) menu.Add(cut);
         menu.Add(new NativeMenuItemSeparator());
         menu.Add(exit);
@@ -176,7 +179,6 @@ public sealed partial class MainWindow : Window
         }
         Refresh();
         ViewModel.FanChanged += Refresh;
-        Closing += OnClosing;
         Closed += (_, _) => _linuxTray.Dispose();
     }
 
@@ -205,10 +207,13 @@ public sealed partial class MainWindow : Window
             Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
             {
                 bool tray = await LinuxDesktop.HasTrayHostAsync();
+                // No tray, so no Exit item: the first close minimizes, the next one exits. Minimizing every time left no
+                // way to stop it (review, 2026-11-09).
+                if (!tray && _minimizedForNoTray) { ExitApp(); return; }
                 if (tray) Hide();
-                else WindowState = WindowState.Minimized;
+                else { WindowState = WindowState.Minimized; _minimizedForNoTray = true; }
                 TellOnce(tray ? "It's in the tray. Choose Exit in the icon's menu to stop."
-                              : "It's minimized (there's no tray to put it in). Close it from its window menu to stop.");
+                              : "It's minimized (there's no tray to put it in). Close it again to stop.");
             });
         }
         else
