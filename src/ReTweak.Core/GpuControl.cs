@@ -77,6 +77,7 @@ public sealed class GpuControl : IDisposable
         Fan.Thermal.Load(AirflowStore.LoadThermal(_gpuName));
         // The correction belongs to the model it corrected: a model that wasn't loaded (a new fan curve) relearns without it.
         if (Fan.Thermal.Samples > 0) Fan.Residual.Load(AirflowStore.LoadResidual(_gpuName));
+        Fan.LoadCurves(AirflowStore.LoadCurves(_gpuName));
     }
 
     /// <summary>Applies settings live: fan options and the power limit.</summary>
@@ -508,9 +509,9 @@ public sealed class GpuControl : IDisposable
                                         : "this ReTweak isn't controlling the fans (run it as administrator, or root on Linux)";
         Fan.ResetLearning();
         ModelAccuracy.Clear();
-        var (airflow, thermal, residual) = Fan.LearnedCopy();
+        var (airflow, thermal, residual, curves) = Fan.LearnedCopy();
         string? error = AirflowStore.Save(_gpuName, airflow) ?? AirflowStore.SaveThermal(_gpuName, thermal)
-                        ?? AirflowStore.SaveResidual(_gpuName, residual);
+                        ?? AirflowStore.SaveResidual(_gpuName, residual) ?? AirflowStore.SaveCurves(_gpuName, curves);
         Diag.Info(DiagCategory.Fan, "learning reset", new { gpu = _gpuName, error });
         // Forgotten here either way; the files keep the old learning until the next save (every 10 minutes and at exit).
         return error is null ? null : $"it was reset here but not saved ({error}); the next save retries";
@@ -522,8 +523,9 @@ public sealed class GpuControl : IDisposable
         // over a reset (review, 2026-11-05).
         if (Fan is null || !InControl) return;
         // Copies under the controller's lock: the exit save can run on another thread while a tick is mid-lesson.
-        var (airflow, thermal, residual) = Fan.LearnedCopy();
+        var (airflow, thermal, residual, curves) = Fan.LearnedCopy();
         AirflowStore.Save(_gpuName, airflow, level);
+        AirflowStore.SaveCurves(_gpuName, curves, level);
         // All of it, empty too: skipping an empty one left the old file to come back at the next start, after a reset whose
         // save failed, or a correction learned against a model that was dropped (review, 2026-11-05).
         AirflowStore.SaveThermal(_gpuName, thermal, level);

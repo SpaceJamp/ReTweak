@@ -102,9 +102,31 @@ public sealed partial class FanController : IDisposable
     public AirflowModel Residual { get; } = new(maxCorrection: 50);
     /// <summary>Forgets everything Auto learned about this card: the airflow table, the thermal model and its correction.</summary>
     /// <summary>The learned table, model and correction, copied under the lock (for saving while ticks run).</summary>
-    public (double[] Airflow, ThermalModelState Thermal, double[] Residual) LearnedCopy()
+    public (double[] Airflow, ThermalModelState Thermal, double[] Residual, Dictionary<ActivityKind, double[]> Curves) LearnedCopy()
     {
-        lock (_gate) return ([.. Airflow.Corrections], Thermal.State, [.. Residual.Corrections]);
+        lock (_gate) return ([.. Airflow.Corrections], Thermal.State, [.. Residual.Corrections],
+                             _curves.ToDictionary(c => c.Key, c => c.Value.Percents.ToArray()));
+    }
+
+    private readonly Dictionary<ActivityKind, LearnedCurve> _curves = [];
+
+    /// <summary>Auto's learned curve for <paramref name="activity"/> (Curve style), starting from the default on first use.</summary>
+    public LearnedCurve CurveFor(ActivityKind activity)
+    {
+        lock (_gate)
+        {
+            if (!_curves.TryGetValue(activity, out var c)) _curves[activity] = c = new LearnedCurve(_range.Min, _range.Max);
+            return c;
+        }
+    }
+
+    /// <summary>The curves saved last time (fan-curves.json). One that breaks the rules stays at the start, and says so.</summary>
+    public void LoadCurves(IReadOnlyDictionary<ActivityKind, double[]>? saved)
+    {
+        if (saved is null) return;
+        foreach (var (activity, points) in saved)
+            if (!CurveFor(activity).Load(points))
+                Diag.Warn(DiagCategory.Fan, "a saved fan curve was refused; starting it fresh", new { activity = activity.ToString(), points });
     }
 
     /// <summary>After sleep: the next reading isn't one tick after the last, so the model doesn't learn from the gap.</summary>
@@ -121,6 +143,7 @@ public sealed partial class FanController : IDisposable
             Airflow.Clear();
             Residual.Clear();
             Thermal.Reset();
+            foreach (var c in _curves.Values) c.Reset();
             _modelOffset = 0;
             _modelLastC = null;
             // Start over as at a takeover: the bumpless start puts the integral where the fans are, so clearing the estimate

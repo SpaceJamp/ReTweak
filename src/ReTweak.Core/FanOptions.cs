@@ -10,6 +10,15 @@ public enum FanMode { Driver = 0, Fixed = 1, Curve = 2, Smart = 3 }
 public enum SmartPriority { Quiet, Balanced, Tight }
 
 /// <summary>What Auto holds at its target.</summary>
+/// <summary>How Auto turns its input into a fan speed.</summary>
+public enum SmartStyle
+{
+    /// <summary>A fan curve per activity that learns from steady stretches (docs/superpowers/specs/2026-11-09-learned-fan-curve-design.md).</summary>
+    Curve,
+    /// <summary>Holds a temperature: learned load estimate plus a PI controller (Auto until 2026-11).</summary>
+    Target,
+}
+
 public enum SmartInput
 {
     /// <summary>The hotspot (the core without PawnIO): the hottest point, and the fastest to react.</summary>
@@ -129,6 +138,8 @@ public sealed record FanOptions
     public bool SmartLearnedModel { get; init; }
     /// <summary>What Auto holds at the activity targets: the hotspot, or the average of core and hotspot.</summary>
     public SmartInput SmartInput { get; init; } = SmartInput.Hotspot;
+    /// <summary>Curve (learned fan curve) or Target (today's controller, kept to switch back to).</summary>
+    public SmartStyle SmartStyle { get; init; } = SmartStyle.Curve;
     /// <summary>Auto's 0 RPM threshold on the hotspot (8 °C lower on the core without one). Fans return 5 °C above it.</summary>
     public double SmartIdleStopBelowC { get; init; } = 50;
 

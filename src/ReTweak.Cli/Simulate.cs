@@ -482,6 +482,38 @@ static class Simulate
         Check("Curve: twelve steps down at 64 °C still leave a curve that never falls",
               sp.Zip(sp.Skip(1)).All(z => z.Second >= z.First), $"points {string.Join(" ", sp.Select(x => x.ToString("0.#")))}");
 
+        // Task 2: the style setting, a curve per activity in the controller, and fan-curves.json.
+        Check("Curve: --set Fans.SmartStyle target round-trips, and Curve is the default",
+              new AppSettings().With("Fans.SmartStyle", "target").Fans.SmartStyle == SmartStyle.Target && new FanOptions().SmartStyle == SmartStyle.Curve,
+              $"set: {new AppSettings().With("Fans.SmartStyle", "target").Fans.SmartStyle}, default {new FanOptions().SmartStyle}");
+        var owner = new FakeFans();
+        using (var fc = owner.Make(new FanOptions { Mode = FanMode.Smart }, range: (30, 100)))
+        {
+            fc.CurveFor(ActivityKind.Gaming).Learn(64, 68);
+            bool copied = fc.LearnedCopy().Curves[ActivityKind.Gaming].SequenceEqual(fc.CurveFor(ActivityKind.Gaming).Percents);
+            fc.ResetLearning();
+            bool reset = fc.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(LearnedCurve.StartPercents);
+            double[] desktop = [30, 31, 32, 33, 34, 35, 36, 37, 38, 100];
+            fc.LoadCurves(new Dictionary<ActivityKind, double[]> { [ActivityKind.Gaming] = [.. LearnedCurve.StartPercents.Take(9)], [ActivityKind.Desktop] = desktop });
+            bool loaded = fc.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(LearnedCurve.StartPercents)
+                          && fc.CurveFor(ActivityKind.Desktop).Percents.SequenceEqual(desktop);
+            Check("Curve: the controller keeps a curve per activity, copies it for saving, resets it, and refuses a bad saved one",
+                  copied && reset && loaded, $"copied {copied}, reset {reset}, bad Gaming kept the start and Desktop loaded {loaded}");
+        }
+        string curveDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), $"retweak-curves-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(curveDir);
+            bool missing = AirflowStore.LoadCurves("Sim GPU", curveDir) is null;
+            var saved = new Dictionary<ActivityKind, double[]> { [ActivityKind.Gaming] = [30, 33.123, 37, 42, 48, 55, 63, 72, 86, 100] };
+            string? why = AirflowStore.SaveCurves("Sim GPU", saved, DiagLevel.Debug, curveDir);
+            var back = AirflowStore.LoadCurves("Sim GPU", curveDir);
+            bool roundTrip = why is null && back is not null && back[ActivityKind.Gaming].SequenceEqual(saved[ActivityKind.Gaming]);
+            Check("Curve: fan-curves.json is missing at first (no curves, no error), then saves and loads per GPU",
+                  missing && roundTrip, $"missing gives none {missing}; saved and read back {roundTrip} {why}");
+        }
+        finally { try { Directory.Delete(curveDir, recursive: true); } catch (IOException) { } }
+
         double[] start = [.. LearnedCurve.StartPercents];
         bool refuses = !new LearnedCurve(30, 100).Load([]) && !new LearnedCurve(30, 100).Load(start[..9])
                        && !new LearnedCurve(30, 100).Load([.. start[..5], 120, .. start[6..]])

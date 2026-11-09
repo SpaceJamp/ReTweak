@@ -26,9 +26,17 @@ public static class AirflowStore
     public static string? SaveThermal(string gpu, ThermalModelState state, DiagLevel level = DiagLevel.Info) =>
         Save("thermal.json", gpu, state, "thermal model", level);
 
-    private static T? Load<T>(string file, string gpu, string what) where T : class
+    /// <summary>Auto's learned fan curves per activity (fan-curves.json). <paramref name="folder"/>: the simulation's own.</summary>
+    public static Dictionary<ActivityKind, double[]>? LoadCurves(string gpu, string? folder = null) =>
+        Load<Dictionary<ActivityKind, double[]>>("fan-curves.json", gpu, "learned fan curves", folder);
+
+    public static string? SaveCurves(string gpu, Dictionary<ActivityKind, double[]> curves, DiagLevel level = DiagLevel.Info, string? folder = null) =>
+        Save("fan-curves.json", gpu, curves.ToDictionary(c => c.Key, c => c.Value.Select(p => Math.Round(p, 3)).ToArray()),
+             "learned fan curves", level, folder);
+
+    private static T? Load<T>(string file, string gpu, string what, string? folder = null) where T : class
     {
-        string path = Path.Combine(AppSettings.Folder, file);
+        string path = Path.Combine(folder ?? AppSettings.Folder, file);
         // Elevated, never through a link in your folder, as settings.json is read (review, 2026-11-03).
         if (TrustedPaths.IsElevated && !TrustedPaths.IsPlainPath(path)) return null;
         try
@@ -45,9 +53,9 @@ public static class AirflowStore
     }
 
     /// <returns>Why it wasn't saved, or null.</returns>
-    private static string? Save<T>(string file, string gpu, T value, string what, DiagLevel level)
+    private static string? Save<T>(string file, string gpu, T value, string what, DiagLevel level, string? folder = null)
     {
-        string path = Path.Combine(AppSettings.Folder, file);
+        string path = Path.Combine(folder ?? AppSettings.Folder, file);
         try
         {
             Dictionary<string, T> all = [];
