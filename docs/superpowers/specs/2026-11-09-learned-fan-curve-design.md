@@ -54,12 +54,15 @@ A tuning step runs after 3 minutes of steady load in one activity: board power w
 the same activity throughout, and none of the exclusions below. It compares the 3-minute average of the smoothed
 input (T) with the activity's target:
 
-- T more than 2 °C under target: the two points either side of T go down by 2 % (quieter).
-- T more than 1 °C over target: the two points either side of T go up by 3 % (cooler).
+- T more than 2 °C under target: the curve goes down, by up to 2 % (quieter).
+- T more than 1 °C over target: the curve goes up, by up to 3 % (cooler).
 - Otherwise nothing changes.
 
-"The two points either side of T" are the point at or below T and the next one above it (T = 64 °C: the 63 and 66 °C
-points). Below 45 °C only the 45 °C point moves; at 69 °C or above only the 69 °C point (72 °C is pinned).
+Every point learns, the nearest most: the two points either side of T (the point at or below T and the next one
+above; T = 64 °C: the 63 and 66 °C points) move the full step, and each point further out moves half as much as its
+neighbour nearer T (3 °C further: half, 6 °C: a quarter, and so on). Below 45 °C the 45 °C point is the nearest; at
+69 °C or above, the 69 °C point. The 72 °C point is pinned and never moves. Points are kept as decimals, so the small
+moves far out add up; the chart and the log show them rounded.
 
 After a step, points are clamped to the driver range and made non-decreasing (a point below a raised one is
 lowered no further than its neighbour; a point above a lowered one stays at least its neighbour). The 72 °C point
@@ -116,7 +119,8 @@ New `--simulate` checks, each run once against the code without what it tests an
 
 1. Steady 260 W on the simulated card: after 5 minutes, at most one fan change a minute, and the input holds at
    66-70 °C.
-2. Three steady minutes under target lower the two points around T; over target raise them.
+2. Three steady minutes under target lower the curve: the two points around T by 2 %, the next ones out by 1 %,
+   then 0.5 %, and 72 °C not at all; over target the same shape upwards with 3 %.
 3. The 72 °C point stays 100 %, the curve never falls, every point stays in the driver range.
 4. The ceiling still forces 100 %; a memory-chip limit adds fan above the curve.
 5. No hotspot: input = core + 4 °C, and no tuning step.
