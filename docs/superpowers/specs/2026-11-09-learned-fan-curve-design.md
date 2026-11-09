@@ -100,9 +100,28 @@ Video 47, Compute 65 here). The code's defaults for new installs don't change.
   `--set Fans.SmartStyle Target` works as other enums do.
 - Dashboard: in Auto with Curve style, the fan chart draws the active activity's learned curve and a dot at the
   current input and fan, as Curve mode draws its own curve.
-- Log: each tuning step at Info (activity, points before and after, T, target, why); the fan minute summary gains the
-  active curve's points. The Debug tick log gains the curve output and the hold.
+- Log and report: see Diagnostics for fine-tuning below.
 - Linux: all of it is in Core, so the service's `--run` gets it unchanged.
+
+## Diagnostics for fine-tuning
+
+Asked for on 2026-11-09 ("add diagnostics to help fine tune it"). All at the diagnostic log's Info level (Events),
+except the per-tick detail at Debug.
+
+- **Curve minute** (once a minute in Auto with Curve style, a new log event `"curve minute"`): activity, target,
+  the active curve's 10 points (rounded to 0.1), input average and maximum, fan average, fan changes and total travel,
+  ticks the 5 % hold kept the fans still, ticks a limit added fan above the curve (and which limit), seconds into the
+  current tuning window, and how many ticks each reason blocked tuning: `unsteady power`, `activity changed`,
+  `limit active`, `at minimum`, `no hotspot`, `failsafe`.
+- **Tuning decision** at the end of every 3-minute window: `"curve learned"` when points moved (activity, step, window
+  average, target, points before and after), or `"curve kept"` when the average was inside the band (average, target).
+  A window cut short logs nothing; its reason shows in the next curve minute.
+- **Debug tick**: the existing Smart tick object gains `curve` (demand from the curve, smoothed input, held or not,
+  limit demand if any, window seconds).
+- **Report**: `ReTweak.Cli --curve-report [folder]` reads the diagnostic logs (default: this user's diagnostics
+  folder; the elevated app's is `%ProgramData%\ReTweak\diagnostics`) and prints per activity: minutes in Curve style,
+  fan changes per minute, fan average, input average against target, minutes a limit added fan, tuning steps down/up
+  and kept, the top blocking reasons, and the latest curve next to the starting curve. Read-only; works on Linux.
 
 ## Edge cases
 
@@ -126,6 +145,9 @@ New `--simulate` checks, each run once against the code without what it tests an
 5. No hotspot: input = core + 4 °C, and no tuning step.
 6. Save and reload of `fan-curves.json`; a damaged file gives the starting curve for that activity.
 7. `ResetLearned` clears the curves.
+
+8. Curve minute: counts per blocking reason, hold ticks and limit ticks match a scripted run; `--curve-report` on a
+   log written by that run prints the same counts.
 
 Then the usual six-reviewer bug scan of the change, and a Frostpunk session on the RTX 5080 compared with today's
 log: fan changes per minute (12-27 now), minute fan average (median 70 % now) and hotspot.
