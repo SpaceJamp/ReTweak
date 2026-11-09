@@ -71,7 +71,8 @@ internal sealed class HotspotSampler : IDisposable
     private int _tick;
     private long _rejected;
     private int[]? _memoryChips;
-    private bool _memoryUnsupported;
+    private bool _memoryUnsupported, _memoryRead;
+    private int _memoryMisses;
 
     public HotspotSampler(NvidiaHotspot hotspot)
     {
@@ -131,7 +132,9 @@ internal sealed class HotspotSampler : IDisposable
             if (chips is null) timer.Fail("no memory sensors");
         }
         // Through the module, a failed first read can just mean the GPU was asleep (laptops): keep asking.
-        if (chips is null && _tick == 1 && !_hotspot.FromModule)
+        // Elsewhere, given up only after the first 5 reads (5 s) all fail: one PawnIO hiccup at startup lost them for the session.
+        if (chips is not null) _memoryRead = true;
+        else if (!_memoryRead && !_hotspot.FromModule && ++_memoryMisses >= 5)
         {
             _memoryUnsupported = true;
             Diag.Info(DiagCategory.Hotspot, "memory-chip temperatures not available on this GPU");

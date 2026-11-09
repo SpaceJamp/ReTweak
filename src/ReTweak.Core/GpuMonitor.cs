@@ -227,7 +227,7 @@ public sealed class GpuMonitor : IDisposable
             utilRc == Nvml.Success ? util.Memory : null,
             powerRc == Nvml.Success ? mw / 1000.0 : null,
             limitRc == Nvml.Success ? limitMw / 1000.0 : null,
-            fans,
+            fans.Count == d.FanCount ? fans : [], // all or none, as the RPMs: a failed read would shift fan 2's % to fan 1
             vramRc == Nvml.Success ? vram.Used : null,
             vramRc == Nvml.Success ? vram.Total : null,
             includeConnector ? d.Detector?.Read() : null,

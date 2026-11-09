@@ -42,7 +42,7 @@ public sealed class CsvLogger : IDisposable
             _w = new StreamWriter(fs) { AutoFlush = true };
         }
         if (fresh)
-            _w.WriteLine("time," + string.Join(",", Enumerable.Range(1, 6).Select(i => $"v{i},a{i}")) + ",total_a,total_w");
+            _w.WriteLine("time," + string.Join(",", Enumerable.Range(1, 6).Select(i => $"v{i},a{i}")) + ",total_a,total_w,bad_pins");
     }
 
     /// <summary>A file in <paramref name="folder"/> named for today, e.g. retweak-2026-10-18.csv (appended if it exists).</summary>
@@ -53,7 +53,9 @@ public sealed class CsvLogger : IDisposable
     {
         var inv = CultureInfo.InvariantCulture;
         var cells = f.Raw.Pins.SelectMany(p => new[] { p.Volts.ToString("F3", inv), p.Amps.ToString("F3", inv) });
-        string line = $"{f.Time:O},{string.Join(",", cells)},{f.Raw.TotalAmps.ToString("F3", inv)},{f.Raw.TotalWatts.ToString("F1", inv)}";
+        // Pins whose read was bad (e.g. "3;5"), so --replay skips them as the live alert engine did.
+        string bad = string.Join(";", f.Raw.Pins.Where(p => !p.Valid).Select(p => p.Pin));
+        string line = $"{f.Time:O},{string.Join(",", cells)},{f.Raw.TotalAmps.ToString("F3", inv)},{f.Raw.TotalWatts.ToString("F1", inv)},{bad}";
         lock (_w)
         {
             if (!_disposed) _w.WriteLine(line); // may race with Dispose when logging is switched off

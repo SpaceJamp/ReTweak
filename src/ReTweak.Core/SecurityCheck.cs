@@ -245,7 +245,9 @@ public static partial class SecurityCheck
     public static string? NonAdminCanWrite(string folder)
     {
         var acl = new DirectoryInfo(folder).GetAccessControl();
+        // DeleteSubdirectoriesAndFiles too, as tools\install.ps1 checks: without it a deletable folder read as protected.
         const FileSystemRights write = FileSystemRights.WriteData | FileSystemRights.AppendData | FileSystemRights.Delete |
+                                       FileSystemRights.DeleteSubdirectoriesAndFiles |
                                        FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership | FileSystemRights.WriteAttributes;
         var trusted = new[]
         {

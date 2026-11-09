@@ -219,7 +219,11 @@ public sealed record AppSettings
         if (fanProblem is not null)
         {
             problems.Add($"fan settings reset to defaults: {fanProblem}");
-            fans = new FanOptions { Unknown = fans?.Unknown }; // a newer build's fields survive a reset section too
+            var reset = new FanOptions { Unknown = fans?.Unknown }; // a newer build's fields survive a reset section too
+            // So do your games and game folders, when they weren't the bad value: one bad curve point shouldn't lose them.
+            if (fans?.Games is { } games && (reset with { Games = games }).Validate() is null) reset = reset with { Games = games };
+            if (fans?.GameFolders is { } folders && (reset with { GameFolders = folders }).Validate() is null) reset = reset with { GameFolders = folders };
+            fans = reset;
         }
         var alerts = s.Alerts;
         string? alertProblem = alerts is null ? "missing" : Validate(alerts);
@@ -345,9 +349,11 @@ public sealed record AppSettings
     /// <param name="path">This user's settings.json by default; the simulation passes its own.</param>
     public static AppSettings Update(Func<AppSettings, AppSettings> change, AppSettings current, out string? error, string? path = null)
     {
+        bool existed = File.Exists(path ?? FilePath); // before Load: a file created in between must not count as read
         var disk = Load(path);
         bool unreadable = LoadProblems.Any(p => p.StartsWith("settings.json unreadable", StringComparison.Ordinal));
-        var basis = unreadable ? current : disk;
+        // A file deleted while running loads as defaults too: build on the settings in force, not on those.
+        var basis = unreadable || !existed ? current : disk;
         var updated = change(basis);
         if (updated.Problem() is { } problem) { error = problem; return basis; }
         if (unreadable)

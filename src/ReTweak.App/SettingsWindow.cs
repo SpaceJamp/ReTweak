@@ -341,6 +341,11 @@ internal sealed class SettingsWindow : Window
             curvePcts[i] = Num($"Point {i + 1} · fan %", 0, 1);
         }
         var curveGrid = Pairs(Enumerable.Range(0, CurvePoints).Select(i => ((Control)curveTemps[i], (Control?)curvePcts[i])).ToArray());
+        // The editor has 5 points; a saved curve with another count (settings.json takes 2 or more) is shown as best it
+        // fits and kept as it is on Save unless the curve is changed, rather than replaced with the default (review).
+        // Points past the 5th ride along after the boxes, so editing one box doesn't drop them.
+        bool curveEdited = false;
+        IReadOnlyList<FanPoint> curveExtra = [];
         void FillCurve(IReadOnlyList<FanPoint> pts)
         {
             for (int i = 0; i < CurvePoints; i++)
@@ -349,8 +354,12 @@ internal sealed class SettingsWindow : Window
                 curveTemps[i].Value = (decimal)p.TempC;
                 curvePcts[i].Value = p.Percent;
             }
+            curveExtra = pts.Skip(CurvePoints).ToList();
+            curveEdited = true; // a preset, reset or import counts even when it lands on the same values (no ValueChanged)
         }
-        FillCurve(f.Curve.Count == CurvePoints ? f.Curve : new FanOptions().Curve);
+        FillCurve(f.Curve);
+        curveEdited = false;
+        foreach (var box in curveTemps.Concat(curvePcts)) box.ValueChanged += (_, _) => curveEdited = true;
 
         var presetRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         presetRow.Children.Add(new TextBlock { Text = "Load preset:", VerticalAlignment = VerticalAlignment.Center });
@@ -575,7 +584,8 @@ internal sealed class SettingsWindow : Window
                 }),
                 Source = (FanSource)Math.Max(0, fanSource.SelectedIndex),
                 FixedPercent = (int)Math.Round(V(fanFixed)),
-                Curve = Enumerable.Range(0, CurvePoints).Select(i => new FanPoint(V(curveTemps[i]), (int)Math.Round(V(curvePcts[i])))).ToList(),
+                Curve = !curveEdited ? current.Fans.Curve
+                      : Enumerable.Range(0, CurvePoints).Select(i => new FanPoint(V(curveTemps[i]), (int)Math.Round(V(curvePcts[i])))).Concat(curveExtra).ToList(),
                 HysteresisC = V(fanHyst),
                 RampUpPerSecond = V(rampUp),
                 RampDownPerSecond = V(rampDown),
