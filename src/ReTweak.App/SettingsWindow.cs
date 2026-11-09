@@ -202,6 +202,13 @@ internal sealed class SettingsWindow : Window
         }, "Fan mode");
         var smartHot = Num("Auto: hold the hotspot at (°C)", f.SmartTargetHotspotC, 1);
         var smartCore = Num("Auto: without a hotspot, hold the core at (°C)", f.SmartTargetCoreC, 1);
+        var smartStyle = H(new ComboBox
+        {
+            MinWidth = 220, SelectedIndex = (int)f.SmartStyle,
+            ItemsSource = new[] { "Curve (learns a fan curve)", "Target (holds a temperature)" },
+        }, "Auto style");
+        ToolTip.SetTip(smartStyle, "Curve: each activity has a fan curve that learns how much fan this card needs, so steady load " +
+                                   "gives steady fans. Target: Auto holds each activity's target temperature, as before 2026-11.");
         var smartInput = H(new ComboBox
         {
             MinWidth = 220, SelectedIndex = (int)f.SmartInput,
@@ -409,7 +416,7 @@ internal sealed class SettingsWindow : Window
             fanSource.SelectedIndex = (int)d.Source;
             smartHot.Value = (decimal)d.SmartTargetHotspotC; smartCore.Value = (decimal)d.SmartTargetCoreC;
             smartPriority.SelectedIndex = (int)d.SmartPriority; smartIdle.IsChecked = d.SmartIdleStop; smartIdleBelow.Value = (decimal)d.SmartIdleStopBelowC;
-            smartInput.SelectedIndex = (int)d.SmartInput;
+            smartInput.SelectedIndex = (int)d.SmartInput; smartStyle.SelectedIndex = (int)d.SmartStyle;
             ceiling.Value = (decimal)d.CeilingC; adapt.IsChecked = d.AdaptToActivity; foreground.IsChecked = d.UseForegroundApp;
             games.Text = Lines(d.Games); gameFolders.Text = Lines(d.GameFolders);
             FillActivities(d.Activities);
@@ -508,7 +515,7 @@ internal sealed class SettingsWindow : Window
             activityGrid,
             activityPower, activityCap,
             Caption("When Auto can't tell what you're doing (no load readings), it uses these:"),
-            Pairs((smartHot, smartCore), (smartPriority, smartInput)), smartIdle, smartIdleBelow, learnedModel, resetLearned,
+            Pairs((smartHot, smartCore), (smartPriority, smartInput), (smartStyle, null)), smartIdle, smartIdleBelow, learnedModel, resetLearned,
             curveFold,
             Section("Failsafes (all modes that write)"), Pairs((failCore, failHot), (failMem, null)),
             assistFold,
@@ -568,6 +575,7 @@ internal sealed class SettingsWindow : Window
                 SmartTargetCoreC = V(smartCore),
                 SmartPriority = (SmartPriority)Math.Max(0, smartPriority.SelectedIndex),
                 SmartInput = (SmartInput)Math.Max(0, smartInput.SelectedIndex),
+                SmartStyle = (SmartStyle)Math.Max(0, smartStyle.SelectedIndex),
                 SmartIdleStop = On(smartIdle),
                 SmartLearnedModel = On(learnedModel),
                 SmartIdleStopBelowC = V(smartIdleBelow),

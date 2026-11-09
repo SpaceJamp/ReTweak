@@ -517,6 +517,8 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public FanOptions FanOptions => _settings.Fans;
     /// <summary>What Auto thinks you're doing right now, and the profile it's holding for it.</summary>
     public ActivityKind FanActivity => _fan?.Status.Activity ?? ActivityKind.Unknown;
+    /// <summary>Auto's learned curve for the activity now (Curve style), on <see cref="LearnedCurve.TempsC"/>; null otherwise.</summary>
+    public IReadOnlyList<double>? AutoCurve => FanOptions is { Mode: FanMode.Smart, SmartStyle: SmartStyle.Curve } ? _fan?.Status.Curve : null;
     /// <summary>From the controller, not worked out again here: a light listed game runs on the Desktop profile.</summary>
     public ActivityProfile FanProfile => _fan?.SmartProfile ?? new ActivityProfile(FanOptions.SmartTargetHotspotC, FanOptions.SmartPriority, 3);
     /// <summary>Which sensors Auto can use: more with PawnIO (hotspot, its sensors, memory chips).</summary>

@@ -342,7 +342,7 @@ public sealed partial class MainWindow : Window
 
     // The fan chart is rebuilt only when its size, the settings or a drag change; the once-a-second
     // update just moves the "now" dot (rebuilding ~60 elements every second cost ~10% of a core).
-    private (double W, double H, FanOptions? Options, ActivityKind Activity, ActivityProfile Profile)? _fanChartKey;
+    private (double W, double H, FanOptions? Options, ActivityKind Activity, ActivityProfile Profile, string Curve)? _fanChartKey;
     private Ellipse? _fanNowDot;
 
     private static Line Rule(double x1, double y1, double x2, double y2, IBrush stroke, double thickness, params double[] dashes) => new()
@@ -366,7 +366,10 @@ public sealed partial class MainWindow : Window
 
         var o = ViewModel.FanOptions;
         // The target line moves with the activity, and with the profile (a lobby runs on Desktop's while still Gaming).
-        var key = (w, h, (FanOptions?)o, ViewModel.FanActivity, ViewModel.FanProfile);
+        var autoCurve = ViewModel.AutoCurve;
+        // The learned curve too: a point that moved redraws it (rounded, so the dot's tick-to-tick moves don't).
+        var key = (w, h, (FanOptions?)o, ViewModel.FanActivity, ViewModel.FanProfile,
+                   autoCurve is null ? "" : string.Join(",", autoCurve.Select(p => Math.Round(p))));
         if (_dragCurve is null && _fanChartKey == key && _fanNowDot is not null)
         {
             PlaceNowDot(_fanNowDot, o);
@@ -450,6 +453,27 @@ public sealed partial class MainWindow : Window
             double target = ViewModel.FanProfile.TargetHotspotC;
             if (o.CeilingC > 0)
                 canvas.Children.Add(Rule(X(o.CeilingC), top, X(o.CeilingC), bottom, Palette.Critical, 1.5, 4, 4));
+            if (autoCurve is { Count: > 0 })
+            {
+                // Curve style: the activity's learned curve (not draggable: it moves itself), flat outside its points.
+                var temps = LearnedCurve.TempsC;
+                var line = new List<Point> { new(X(FanChartMinC), Y(autoCurve[0])) };
+                line.AddRange(temps.Select((c, i) => new Point(X(c), Y(autoCurve[i]))));
+                line.Add(new Point(X(FanChartMaxC), Y(autoCurve[^1])));
+                canvas.Children.Add(new Polyline { Points = line, Stroke = Palette.Info, StrokeThickness = 2, StrokeJoin = PenLineJoin.Round });
+                for (int i = 0; i < temps.Count; i++) canvas.Children.Add(Dot(X(temps[i]), Y(autoCurve[i]), 6, Palette.Info));
+                canvas.Children.Add(Rule(X(target), top, X(target), bottom, Palette.Info, 1, 4, 3));
+                FanChartCaption.Text = (activity == ActivityKind.Unknown ? "" : $"{activity}: ") +
+                    $"Auto's learned curve, aiming the {(o.SmartInput == SmartInput.Average ? "core/hotspot average" : "hotspot")} at {target:F0} °C " +
+                    "(dashed line). It lowers itself while the card stays cooler and rises while it runs warmer" +
+                    (o.CeilingC > 0 ? $"; the hotspot is kept under {o.CeilingC:F0} °C (red line)." : ".");
+                FanChartCaption.IsVisible = true;
+                _fanNowDot = Dot(0, 0, 10, Palette.Muted);
+                canvas.Children.Add(_fanNowDot);
+                PlaceNowDot(_fanNowDot, o);
+                Glide(_fanNowDot);
+                return;
+            }
             var band = new Rectangle
             {
                 Width = Math.Max(1, X(target + tune.DeadbandC) - X(target - tune.DeadbandC)), Height = h,
