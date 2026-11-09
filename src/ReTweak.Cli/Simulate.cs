@@ -63,6 +63,7 @@ static class Simulate
         TrustedPathsCheck();
         LinuxHotspotCheck();
         BugScan2Check();
+        LearnedCurveCheck();
 
         Console.WriteLine(_failures == 0 ? "\nAll scenarios passed." : $"\n{_failures} scenario(s) FAILED.");
         return _failures;
@@ -431,6 +432,64 @@ static class Simulate
         Check("Linux: the service-owner file is root's, whatever HOME says",
               !OperatingSystem.IsLinux() || ServiceLink.OwnerFile == ServiceLink.RootOwnerFile,
               OperatingSystem.IsLinux() ? ServiceLink.OwnerFile : "n/a: Linux only");
+    }
+
+    /// <summary>Auto's learned fan curve (docs/superpowers/specs/2026-11-09-learned-fan-curve-design.md).</summary>
+    private static void LearnedCurveCheck()
+    {
+        static double[] Deltas(LearnedCurve c) => c.Percents.Select((p, i) => p - LearnedCurve.StartPercents[i]).ToArray();
+        static string Show(IEnumerable<double> d) => string.Join(" ", d.Select(x => x.ToString("+0.##;-0.##;0")));
+
+        var c = new LearnedCurve(30, 100);
+        Check("Curve: linear between points, the first below 45 °C, 100 % from 72 °C",
+              c.PercentAt(40) == 30 && c.PercentAt(45) == 30 && Math.Abs(c.PercentAt(67.5) - 79) < 1e-9 && c.PercentAt(72) == 100 && c.PercentAt(80) == 100,
+              $"40 °C {c.PercentAt(40)}, 67.5 °C {c.PercentAt(67.5)}, 80 °C {c.PercentAt(80)}");
+
+        var down = new LearnedCurve(30, 100);
+        double? stepDown = down.Learn(64, 68);
+        double[] dd = Deltas(down);
+        Check("Curve: under target the two points around it drop 2 %, each further one half as much, 72 °C not at all",
+              stepDown == -2 && dd[6] == -2 && dd[7] == -2 && dd[5] == -1 && dd[8] == -1 && dd[4] == -0.5 && dd[9] == 0,
+              $"step {stepDown}, deltas {Show(dd)}");
+
+        var up = new LearnedCurve(30, 100);
+        double? stepUp = up.Learn(70, 68);
+        double[] du = Deltas(up);
+        Check("Curve: over target from 69 °C up, 69 rises 3 %, 66 half, 63 a quarter, 72 stays",
+              stepUp == 3 && du[8] == 3 && du[7] == 1.5 && du[6] == 0.75 && du[9] == 0,
+              $"step {stepUp}, deltas {Show(du)}");
+
+        var band = new LearnedCurve(30, 100);
+        bool kept = band.Learn(67, 68) is null && band.Learn(68.9, 68) is null && Deltas(band).All(d => d == 0);
+        Check("Curve: inside the band (2 °C under to 1 °C over) nothing moves", kept, $"deltas {Show(Deltas(band))}");
+
+        var rnd = new Random(7);
+        var walk = new LearnedCurve(30, 100);
+        bool rules = true;
+        for (int i = 0; i < 200 && rules; i++)
+        {
+            walk.Learn(40 + rnd.NextDouble() * 35, 68);
+            var p = walk.Percents;
+            rules = p.All(x => x is >= 30 and <= 100) && p.Zip(p.Skip(1)).All(z => z.Second >= z.First) && p[^1] == 100;
+        }
+        Check("Curve: after 200 random steps every point is in range, the curve never falls, 72 °C is 100 %",
+              rules, $"points {string.Join(" ", walk.Percents.Select(x => x.ToString("0.#")))}");
+
+        // The same lesson again and again: the 63 °C point falls 2 % a step, 60 °C only 1 %, so without repair they cross.
+        var same = new LearnedCurve(30, 100);
+        for (int i = 0; i < 12; i++) same.Learn(64, 68);
+        var sp = same.Percents;
+        Check("Curve: twelve steps down at 64 °C still leave a curve that never falls",
+              sp.Zip(sp.Skip(1)).All(z => z.Second >= z.First), $"points {string.Join(" ", sp.Select(x => x.ToString("0.#")))}");
+
+        double[] start = [.. LearnedCurve.StartPercents];
+        bool refuses = !new LearnedCurve(30, 100).Load([]) && !new LearnedCurve(30, 100).Load(start[..9])
+                       && !new LearnedCurve(30, 100).Load([.. start[..5], 120, .. start[6..]])
+                       && !new LearnedCurve(30, 100).Load([.. start.Reverse()]) && !new LearnedCurve(30, 100).Load([.. start[..9], 90]);
+        var loads = new LearnedCurve(30, 100);
+        bool accepts = loads.Load(start) && loads.Percents.SequenceEqual(start);
+        Check("Curve: a saved curve with the wrong count, out of range, falling or not ending at 100 % is refused",
+              refuses && accepts, $"refused all bad ones {refuses}, took the start {accepts}");
     }
 
     private sealed class FakeFans
