@@ -45,7 +45,7 @@ public static class CurveReport
                     a.Input += m.InputAvgC;
                     a.Target = m.TargetC;
                     if (m.LimitTicks > 0) a.LimitMinutes++;
-                    a.Curve = m.Curve;
+                    a.Curve = m.Curve ?? a.Curve; // a damaged line
                     foreach (var (reason, n) in m.Blocked) a.Blocked[reason] = a.Blocked.GetValueOrDefault(reason) + n;
                 }
                 else if (msg is "curve learned" or "curve kept")

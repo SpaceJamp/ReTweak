@@ -173,6 +173,7 @@ public sealed partial class FanController
             if (_smartIdle)
             {
                 _smartRunning = false;
+                RestartCurve(); // fans stopped: the stretch before isn't steady, and the input comes back from the real reading
                 Release();
                 // Stopped fans are a fan speed too (0 %): without these the model never saw its "no fan" end and read light
                 // loads 3-5 °C too cool (log, 2026-10-29). While they spin down after the handover, no lesson.
@@ -192,40 +193,52 @@ public sealed partial class FanController
         if (curveStyle)
         {
             bool noHotspot = input == "core";
-            double raw = noHotspot ? smoothedC + CoreToAverageC : smoothedC;
-            _curveInputC = _curveInputC is double ci ? ci + (raw - ci) * dt / (CurveSmoothSeconds + dt) : raw;
-            curveIn = _curveInputC.Value;
-            curve = CurveFor(activity);
-            curveDemand = curve.PercentAt(curveIn);
+            double raw = noHotspot ? smoothedC + (o.SmartInput == SmartInput.Average ? CoreToAverageC : CoreToHotspotC) : smoothedC;
+            // A non-number would stick in the average and read as the minimum: full speed instead until a reading.
+            bool readable = double.IsFinite(raw);
+            if (readable) _curveInputC = _curveInputC is double ci ? ci + (raw - ci) * dt / (CurveSmoothSeconds + dt) : raw;
+            else _curveInputC = null;
+            curveIn = _curveInputC ?? 0;
+            // A light listed game runs on Desktop's profile: its lessons are Desktop's too (review, 2026-11-09).
+            var curveActivity = lightGame ? ActivityKind.Desktop : activity;
+            curve = CurveFor(curveActivity);
+            curveDemand = readable ? curve.PercentAt(curveIn) : _range.Max;
             var limits = votes.Skip(1).Where(v => v.Error > 0).ToList();
             limitActive = limits.Count > 0;
             if (limitActive) { steer = limits.MaxBy(v => v.Error); error = steer.Error; }
             if (limitActive && !_curveLimitWas) _smartRunning = false; // the limit's PI starts from where the fans are
             _curveLimitWas = limitActive;
-            string? why = failsafe is not null ? "failsafe" : limitActive ? "limit active" : noHotspot ? "no hotspot"
-                            : !powerKnown ? "unsteady power"
-                            : _applied is int atNow && atNow <= _range.Min && curveIn < curveTarget ? "at minimum" : null;
-            if (_winActivity != activity)
+            // With 0 RPM on, the fans run only from the stop temperature to 5 °C above it at light load: an average there
+            // always read as over a nearby target, and the curve only ever went up (review, 2026-11-09).
+            double zeroBand = (targetScale ? o.SmartIdleStopBelowC : o.SmartIdleStopBelowC - 8) + 5;
+            string? why = failsafe is not null ? "failsafe" : !readable ? "no reading" : limitActive ? "limit active" : noHotspot ? "no hotspot"
+                        : !powerKnown ? "unsteady power"
+                        : o.SmartIdleStop && lightActivity && curveIn < zeroBand ? "0 RPM band"
+                        : _applied is int atNow && atNow <= _range.Min && curveIn < curveTarget ? "at minimum" : null;
+            _winPowerSmooth = _winPowerSmooth is double wp ? wp + (power - wp) * dt / (CurveSmoothSeconds + dt) : power;
+            if (_winActivity != curveActivity)
             {
                 if (_winActivity is not null) why ??= "activity changed";
-                ResetWindow(activity);
+                ResetWindow(curveActivity);
             }
-            else if (why is null && _winTicks > 0 && Math.Abs(power - _winPowerSum / _winTicks) > 0.05 * (_winPowerSum / _winTicks))
+            // Steady: the 15 s power within 5 % of the window's mean, and at least 1 % of the limit (4 W) at idle.
+            else if (why is null && _winTicks > 0
+                     && Math.Abs(_winPowerSmooth.Value - _winPowerSum / _winTicks) > Math.Max(0.05 * (_winPowerSum / _winTicks), 0.01))
                 why = "unsteady power";
-            if (why is not null) ResetWindow(activity);
+            if (why is not null) ResetWindow(curveActivity);
             else
             {
-                (_winTicks, _winSeconds, _winTempSum, _winPowerSum) = (_winTicks + 1, _winSeconds + dt, _winTempSum + curveIn, _winPowerSum + power);
+                (_winTicks, _winSeconds, _winTempSum, _winPowerSum) = (_winTicks + 1, _winSeconds + dt, _winTempSum + curveIn, _winPowerSum + _winPowerSmooth.Value);
                 if (_winSeconds >= CurveWindowSeconds)
                 {
                     double avg = _winTempSum / _winTicks;
                     double[] before = [.. curve.Percents];
                     double? step = curve.Learn(avg, curveTarget);
-                    CurveDecided?.Invoke(new CurveDecision(activity, avg, curveTarget, step, before, [.. curve.Percents]));
-                    ResetWindow(activity);
+                    CurveDecided?.Invoke(new CurveDecision(curveActivity, avg, curveTarget, step, before, [.. curve.Percents]));
+                    ResetWindow(curveActivity);
                 }
             }
-            CurveTick = new CurveTick(activity, curveTarget, curveIn, curveDemand, false, limitActive ? steer.Name : null, null,
+            CurveTick = new CurveTick(curveActivity, curveTarget, curveIn, curveDemand, false, limitActive ? steer.Name : null, null,
                                       (int)_winSeconds, why);
         }
         else CurveTick = null;
@@ -263,8 +276,9 @@ public sealed partial class FanController
             _integral = bumpless * effective < 0 ? 0 : Math.Clamp(bumpless, -60, 60);
             _smartRunning = true;
             _stableTicks = 0; // that integral is the gap from whatever ran before, not a lesson about this load
-            _heldDemand = null;
-            _ceilingEnv = null;
+            // Not in Curve style, where this runs each time a limit trips: the hold and the ceiling's held high outlast it,
+            // or a limit flickering at its target dropped the high the envelope holds (review, 2026-11-09).
+            if (!curveStyle) { _heldDemand = null; _ceilingEnv = null; }
         }
 
         double unclamped = feedForward + tune.Kp * effective + _integral;
@@ -346,7 +360,7 @@ public sealed partial class FanController
 
         var ramped = curveStyle ? o with { RampUpPerSecond = CurveRampUpPerSecond, RampDownPerSecond = CurveRampDownPerSecond }
                                 : o with { RampUpPerSecond = tune.RampUp, RampDownPerSecond = tune.RampDown };
-        double? shown = curveStyle ? curveIn : temp;
+        double? shown = curveStyle && failsafe is null ? curveIn : temp; // a failsafe shows the reading, not the 15 s average
         IReadOnlyList<double>? curveNow = curve?.Percents.ToArray();
         if (Drive(target100, jump: failsafe is not null, ramped, dt) is { } blocked) return blocked;
 

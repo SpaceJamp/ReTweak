@@ -27,11 +27,16 @@ public static class AirflowStore
         Save("thermal.json", gpu, state, "thermal model", level);
 
     /// <summary>Auto's learned fan curves per activity (fan-curves.json). <paramref name="folder"/>: the simulation's own.</summary>
+    /// Activities by name as text: a name a build doesn't know (newer or older) is skipped, where a typed key failed the
+    /// whole file and the next save then dropped every other GPU's curves (review, 2026-11-09).
     public static Dictionary<ActivityKind, double[]>? LoadCurves(string gpu, string? folder = null) =>
-        Load<Dictionary<ActivityKind, double[]>>("fan-curves.json", gpu, "learned fan curves", folder);
+        Load<Dictionary<string, double[]?>>("fan-curves.json", gpu, "learned fan curves", folder) is { } named
+            ? named.Where(c => c.Value is not null && Enum.TryParse<ActivityKind>(c.Key, out _))
+                   .ToDictionary(c => Enum.Parse<ActivityKind>(c.Key), c => c.Value!)
+            : null;
 
     public static string? SaveCurves(string gpu, Dictionary<ActivityKind, double[]> curves, DiagLevel level = DiagLevel.Info, string? folder = null) =>
-        Save("fan-curves.json", gpu, curves.ToDictionary(c => c.Key, c => c.Value.Select(p => Math.Round(p, 3)).ToArray()),
+        Save("fan-curves.json", gpu, curves.ToDictionary(c => c.Key.ToString(), c => c.Value.Select(p => Math.Round(p, 3)).ToArray()),
              "learned fan curves", level, folder);
 
     private static T? Load<T>(string file, string gpu, string what, string? folder = null) where T : class

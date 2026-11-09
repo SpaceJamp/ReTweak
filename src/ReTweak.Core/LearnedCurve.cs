@@ -66,12 +66,16 @@ public sealed class LearnedCurve
         return step;
     }
 
-    /// <summary>Takes a saved curve when it keeps the rules; false (current points kept) when it doesn't.</summary>
+    /// <summary>
+    /// Takes a saved curve, brought into this card's range and order: one saved with another floor or ceiling was refused
+    /// whole and the next save wrote the start over it (review, 2026-11-09). False (points kept) only for a wrong count
+    /// or a non-number.
+    /// </summary>
     public bool Load(IReadOnlyList<double>? saved)
     {
-        if (saved is not { Count: 10 } || saved.Any(p => !double.IsFinite(p) || p < _min || p > _max) || saved[^1] != _max) return false;
-        for (int i = 1; i < saved.Count; i++) if (saved[i] < saved[i - 1]) return false;
+        if (saved is not { Count: 10 } || saved.Any(p => !double.IsFinite(p))) return false;
         for (int i = 0; i < _p.Length; i++) _p[i] = saved[i];
+        Tidy(up: true);
         return true;
     }
 

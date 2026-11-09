@@ -14,12 +14,22 @@ public sealed class CurveMinute
     private int _ticks, _fanTicks, _changes, _held, _limitTicks;
     private double _inputSum, _inputMax = double.MinValue, _fanSum, _travel;
     private int? _lastFan;
+    private TimeSpan _lastNow;
+    private CurveTick _lastTick;
+    private double[] _lastCurve = [];
+    /// <summary>More than this between ticks (sleep, another mode, the log off) closes the minute.</summary>
+    public static readonly TimeSpan Gap = TimeSpan.FromSeconds(5);
     private readonly Dictionary<string, int> _limits = [], _blocked = [];
 
     /// <summary>Adds one Curve-style tick; returns the summary on the tick a minute after the first one of this minute.</summary>
     public CurveMinuteSummary? Add(TimeSpan now, CurveTick tick, int? appliedPercent, IReadOnlyList<double> curve)
     {
+        // A gap or another activity closes the minute so far: one minute's ticks filed under the next activity mixed a
+        // game's input and blocks into Desktop's (review, 2026-11-09).
+        CurveMinuteSummary? closed = _start is not null && (now - _lastNow > Gap || tick.Activity != _lastTick.Activity) ? Summarize() : null;
+        if (closed is not null) _lastFan = null;
         _start ??= now;
+        (_lastNow, _lastTick, _lastCurve) = (now, tick, curve.ToArray());
         _ticks++;
         _inputSum += tick.InputC;
         _inputMax = Math.Max(_inputMax, tick.InputC);
@@ -32,11 +42,15 @@ public sealed class CurveMinute
         if (tick.Held) _held++;
         if (tick.Limit is { } l) { _limitTicks++; _limits[l] = _limits.GetValueOrDefault(l) + 1; }
         if (tick.Blocked is { } b) _blocked[b] = _blocked.GetValueOrDefault(b) + 1;
-        if (now - _start < FanMinute.Length) return null;
+        if (closed is not null) return closed;
+        return now - _start < FanMinute.Length ? null : Summarize();
+    }
 
-        var summary = new CurveMinuteSummary(tick.Activity.ToString(), tick.TargetC, curve.Select(p => Math.Round(p, 1)).ToArray(),
+    private CurveMinuteSummary Summarize()
+    {
+        var summary = new CurveMinuteSummary(_lastTick.Activity.ToString(), _lastTick.TargetC, _lastCurve.Select(p => Math.Round(p, 1)).ToArray(),
             Math.Round(_inputSum / _ticks, 1), Math.Round(_inputMax, 1), _fanTicks > 0 ? Math.Round(_fanSum / _fanTicks, 1) : null,
-            _changes, _travel, _held, _limitTicks, _limits.Count > 0 ? _limits.MaxBy(x => x.Value).Key : null, tick.WindowSeconds,
+            _changes, _travel, _held, _limitTicks, _limits.Count > 0 ? _limits.MaxBy(x => x.Value).Key : null, _lastTick.WindowSeconds,
             new Dictionary<string, int>(_blocked));
         // The next minute carries the last fan on, so a change right at the boundary still counts once.
         (_start, _ticks, _fanTicks, _changes, _held, _limitTicks, _inputSum, _inputMax, _fanSum, _travel) =

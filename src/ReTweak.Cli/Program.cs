@@ -84,15 +84,22 @@ if (curveIdx >= 0)
     string[] folders = curveIdx + 1 < args.Length && !args[curveIdx + 1].StartsWith("--") ? [args[curveIdx + 1]]
         : [Diag.DefaultFolder, OperatingSystem.IsWindows()
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ReTweak", "diagnostics") : "/var/log/retweak"];
-    var files = folders.Distinct().Where(Directory.Exists).SelectMany(f => Directory.GetFiles(f, "diag-*.jsonl"))
-                       .OrderBy(f => File.GetLastWriteTimeUtc(f)).ToList();
+    // Per folder: as a user, root's /var/log/retweak (0700) exists but can't be listed (review, 2026-11-09).
+    string[] Listed(string f)
+    {
+        try { return Directory.GetFiles(f, "diag-*.jsonl"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Console.WriteLine($"Skipping {f}: {ex.Message}"); return []; }
+    }
+    var files = folders.Distinct().Where(Directory.Exists).SelectMany(Listed).OrderBy(File.GetLastWriteTimeUtc).ToList();
     if (!folders.Any(Directory.Exists)) { Console.WriteLine($"No diagnostics folder at {string.Join(" or ", folders.Distinct())}."); Environment.ExitCode = 1; return; }
     Console.WriteLine($"{files.Count} log file(s) in {string.Join(", ", folders.Distinct().Where(Directory.Exists))}");
     IEnumerable<string> Lines(string f)
     {
-        // Shared read: the app is still writing the newest one.
-        using var r = new StreamReader(new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
-        while (r.ReadLine() is { } line) yield return line;
+        // Shared read: the app is still writing the newest one. One rotated away meanwhile is skipped, not the report.
+        StreamReader r;
+        try { r = new StreamReader(new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { yield break; }
+        using (r) while (r.ReadLine() is { } line) yield return line;
     }
     try { CurveReport.Print(CurveReport.Read(files.SelectMany(Lines)), Console.Out); }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Console.WriteLine($"Couldn't read the logs: {ex.Message}"); Environment.ExitCode = 1; }

@@ -112,15 +112,20 @@ public sealed partial class FanController : IDisposable
 
     /// <summary>Curve style: Auto's input smoothed over this long, so steady load gives steady fans (spec, 2026-11-09).</summary>
     public const double CurveSmoothSeconds = 15;
-    /// <summary>Without a hotspot the core stands in this much higher (the core-to-average gap in Frostpunk, 2026-11-09).</summary>
-    public const double CoreToAverageC = 4;
+    /// <summary>Without a hotspot the core stands in this much higher: the core-to-average gap in Frostpunk (2026-11-09), and
+    /// the core-to-hotspot one Target style uses for hotspot input.</summary>
+    public const double CoreToAverageC = 4, CoreToHotspotC = 8;
     public const double CurveWindowSeconds = 180, CurveRampUpPerSecond = 5, CurveRampDownPerSecond = 1.5;
     private double? _curveInputC;
     private ActivityKind? _winActivity;
     private int _winTicks;
     private double _winSeconds, _winTempSum, _winPowerSum;
+    private double? _winPowerSmooth; // power over 15 s: per second, a game's swings reset nearly every window (1 in 5 h, log 2026-11-09)
     private bool _curveLimitWas;
-    private void ResetWindow(ActivityKind? activity) => (_winActivity, _winTicks, _winSeconds, _winTempSum, _winPowerSum) = (activity, 0, 0, 0, 0);
+    private void ResetWindow(ActivityKind? activity) =>
+        (_winActivity, _winTicks, _winSeconds, _winTempSum, _winPowerSum) = (activity, 0, 0, 0, 0);
+    /// <summary>The curve's input and window start again: after a gap, a reset, a new scale or another mode.</summary>
+    private void RestartCurve() { (_curveInputC, _winPowerSmooth) = (null, null); ResetWindow(null); }
 
     /// <summary>The last Curve-style tick (null in any other mode or style).</summary>
     public CurveTick? CurveTick { get; private set; }
@@ -153,8 +158,7 @@ public sealed partial class FanController : IDisposable
         {
             _modelLastC = null;
             // The gap isn't a steady stretch: the curve's input and window start again (spec, 2026-11-09).
-            _curveInputC = null;
-            ResetWindow(null);
+            RestartCurve();
         }
     }
 
@@ -167,6 +171,7 @@ public sealed partial class FanController : IDisposable
             Residual.Clear();
             Thermal.Reset();
             foreach (var c in _curves.Values) c.Reset();
+            RestartCurve(); // a window filled before the reset would teach the fresh curve
             _modelOffset = 0;
             _modelLastC = null;
             // Start over as at a takeover: the bumpless start puts the integral where the fans are, so clearing the estimate
@@ -254,9 +259,11 @@ public sealed partial class FanController : IDisposable
         if (value.Mode != FanMode.Smart || value.SmartPriority != previous.SmartPriority) _smartRunning = false;
         if (value.SmartStyle != previous.SmartStyle)
         {
-            (_smartRunning, _heldDemand, _curveInputC, _curveLimitWas) = (false, null, null, false);
-            ResetWindow(null);
+            (_smartRunning, _heldDemand, _curveLimitWas) = (false, null, false);
+            RestartCurve();
         }
+        // Another mode, or new targets: a window from before would be judged against the wrong target (review, 2026-11-09).
+        if (value.Mode != previous.Mode || !ReferenceEquals(value.Activities, previous.Activities)) RestartCurve();
         if (value.Mode != FanMode.Smart) _smartIdle = false; // back in Auto, 0 RPM is entered by its own rule (60 s guard)
         if (value.Mode != previous.Mode) // entering Auto starts afresh, not from old values: a game's envelope and look-ahead ran the fans high for 20-40 s
         {
@@ -291,6 +298,7 @@ public sealed partial class FanController : IDisposable
     {
         var before = Status;
         _lastSmart = null;
+        CurveTick = null; // set only by a Curve-style SmartTick: a stale one kept logging curve minutes in Driver (review)
         var st = TickCore(temps);
         if (Diag.IsOn(DiagLevel.Debug))
             Diag.Debug(DiagCategory.Fan, "tick", new
@@ -360,10 +368,12 @@ public sealed partial class FanController : IDisposable
             _easedTarget = null;
             _smartRunning = false;
             _modelLastC = null;
+            RestartCurve();
         }
         if (source is not double raw)
         {
             _smoothed = null;
+            RestartCurve();
             // Whatever reading is left can still demand full speed.
             if (failsafe is not null)
                 return Drive(100, jump: true, o, dt) ?? (Status = new(o.Mode, _applied, $"Full speed: {failsafe}", AlertSeverity.Warning));
