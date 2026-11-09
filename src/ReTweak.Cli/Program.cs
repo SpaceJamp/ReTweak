@@ -77,6 +77,28 @@ if (args.Contains("--hold-test"))
     return;
 }
 
+int curveIdx = Array.IndexOf(args, "--curve-report");
+if (curveIdx >= 0)
+{
+    // Auto's learned curve from the diagnostic logs. The elevated app (Windows) and root (Linux) write their own folder.
+    string[] folders = curveIdx + 1 < args.Length && !args[curveIdx + 1].StartsWith("--") ? [args[curveIdx + 1]]
+        : [Diag.DefaultFolder, OperatingSystem.IsWindows()
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ReTweak", "diagnostics") : "/var/log/retweak"];
+    var files = folders.Distinct().Where(Directory.Exists).SelectMany(f => Directory.GetFiles(f, "diag-*.jsonl"))
+                       .OrderBy(f => File.GetLastWriteTimeUtc(f)).ToList();
+    if (!folders.Any(Directory.Exists)) { Console.WriteLine($"No diagnostics folder at {string.Join(" or ", folders.Distinct())}."); Environment.ExitCode = 1; return; }
+    Console.WriteLine($"{files.Count} log file(s) in {string.Join(", ", folders.Distinct().Where(Directory.Exists))}");
+    IEnumerable<string> Lines(string f)
+    {
+        // Shared read: the app is still writing the newest one.
+        using var r = new StreamReader(new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+        while (r.ReadLine() is { } line) yield return line;
+    }
+    try { CurveReport.Print(CurveReport.Read(files.SelectMany(Lines)), Console.Out); }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Console.WriteLine($"Couldn't read the logs: {ex.Message}"); Environment.ExitCode = 1; }
+    return;
+}
+
 if (args.Contains("--security-check"))
 {
     // It audits Windows things (registry, services, ACLs): the same check the app and the diagnostics bundle run.

@@ -22,6 +22,7 @@ public sealed class GpuControl : IDisposable
     public double? SessionEnergyWh => _sessionEnergyFirst is ulong first ? (_sessionEnergyBefore + _sessionEnergyLast - first) / 3.6e6 : null;
     private long _sessionStartedAt;
     private readonly FanMinute _minute = new();
+    private readonly CurveMinute _curveMinute = new();
     /// <summary>The learned model against the real temperature, from the model minutes (shown on the dashboard).</summary>
     public ModelAccuracy ModelAccuracy { get; } = new();
     private int? _powerLimitApplied, _coreOffsetApplied, _memoryOffsetApplied;
@@ -78,6 +79,17 @@ public sealed class GpuControl : IDisposable
         // The correction belongs to the model it corrected: a model that wasn't loaded (a new fan curve) relearns without it.
         if (Fan.Thermal.Samples > 0) Fan.Residual.Load(AirflowStore.LoadResidual(_gpuName));
         Fan.LoadCurves(AirflowStore.LoadCurves(_gpuName));
+        // Every full tuning window, learned or kept, for fine-tuning from the Info log (asked for 2026-11-09).
+        Fan.CurveDecided += d =>
+        {
+            if (d.Step is double step)
+                Diag.Info(DiagCategory.Fan, "curve learned", new
+                {
+                    activity = d.Activity.ToString(), step, avgC = Math.Round(d.AvgC, 2), targetC = d.TargetC,
+                    before = d.Before.Select(p => Math.Round(p, 2)).ToArray(), after = d.After.Select(p => Math.Round(p, 2)).ToArray(),
+                });
+            else Diag.Info(DiagCategory.Fan, "curve kept", new { activity = d.Activity.ToString(), avgC = Math.Round(d.AvgC, 2), targetC = d.TargetC });
+        };
     }
 
     /// <summary>Applies settings live: fan options and the power limit.</summary>
@@ -189,6 +201,9 @@ public sealed class GpuControl : IDisposable
         {
             var o = Fan.Options;
             double? target = o.Mode != FanMode.Smart ? null : Fan.SmartProfile?.TargetHotspotC; // the one actually used (light-game rule included)
+            if (Fan.CurveTick is { } ct
+                && _curveMinute.Add(TimeSpan.FromMilliseconds(Environment.TickCount64), ct, st.Percent, Fan.CurveFor(ct.Activity).Percents) is { } curveSummary)
+                Diag.Info(DiagCategory.Fan, "curve minute", curveSummary);
             if (_minute.Add(TimeSpan.FromMilliseconds(Environment.TickCount64), s, st, Fan.FailsafeActive, target) is { } summary)
             {
                 Diag.Info(DiagCategory.Fan, "minute", summary);

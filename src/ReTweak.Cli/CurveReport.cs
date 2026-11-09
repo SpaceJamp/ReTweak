@@ -1,0 +1,86 @@
+using ReTweak.Core;
+using System.Text.Json;
+
+/// <summary>
+/// <c>--curve-report</c>: Auto's learned curve from the diagnostic logs' Info lines ("curve minute", "curve learned",
+/// "curve kept"), per activity, to fine-tune it from. Read-only.
+/// </summary>
+public static class CurveReport
+{
+    public sealed record ActivityReport(string Activity, int Minutes, double FanChangesPerMinute, double? FanAvg, double InputAvgC,
+                                        double TargetC, int LimitMinutes, int StepsDown, int StepsUp, int Kept,
+                                        IReadOnlyList<(string Reason, int Ticks)> TopBlocked, double[] LatestCurve);
+
+    private sealed class Acc
+    {
+        public int Minutes, FanMinutes, LimitMinutes, Down, Up, Kept;
+        public double Changes, Fan, Input, Target;
+        public double[] Curve = [];
+        public Dictionary<string, int> Blocked = [];
+    }
+
+    private const int MaxLineChars = 1024 * 1024;
+
+    public static IReadOnlyList<ActivityReport> Read(IEnumerable<string> jsonlLines)
+    {
+        var by = new Dictionary<string, Acc>();
+        Acc For(string a) => by.TryGetValue(a, out var x) ? x : by[a] = new Acc();
+        foreach (var line in jsonlLines)
+        {
+            if (line.Length > MaxLineChars || !line.Contains("\"msg\":\"curve ", StringComparison.Ordinal)) continue;
+            try
+            {
+                using var doc = JsonDocument.Parse(line);
+                var root = doc.RootElement;
+                string msg = root.GetProperty("msg").GetString() ?? "";
+                if (!root.TryGetProperty("data", out var d)) continue;
+                if (msg == "curve minute")
+                {
+                    var m = d.Deserialize<CurveMinuteSummary>();
+                    if (m is null) continue;
+                    var a = For(m.Activity);
+                    a.Minutes++;
+                    a.Changes += m.FanChanges;
+                    if (m.FanAvg is double f) (a.FanMinutes, a.Fan) = (a.FanMinutes + 1, a.Fan + f);
+                    a.Input += m.InputAvgC;
+                    a.Target = m.TargetC;
+                    if (m.LimitTicks > 0) a.LimitMinutes++;
+                    a.Curve = m.Curve;
+                    foreach (var (reason, n) in m.Blocked) a.Blocked[reason] = a.Blocked.GetValueOrDefault(reason) + n;
+                }
+                else if (msg is "curve learned" or "curve kept")
+                {
+                    var a = For(d.GetProperty("activity").GetString() ?? "?");
+                    if (msg == "curve kept") a.Kept++;
+                    else if (d.GetProperty("step").GetDouble() < 0) a.Down++;
+                    else a.Up++;
+                    if (msg == "curve learned" && d.TryGetProperty("after", out var after)) a.Curve = after.Deserialize<double[]>() ?? a.Curve;
+                }
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException) { } // not ours, or cut short
+        }
+        return by.Select(kv => new ActivityReport(kv.Key, kv.Value.Minutes,
+                Math.Round(kv.Value.Minutes > 0 ? kv.Value.Changes / kv.Value.Minutes : 0, 2),
+                kv.Value.FanMinutes > 0 ? Math.Round(kv.Value.Fan / kv.Value.FanMinutes, 1) : null,
+                Math.Round(kv.Value.Minutes > 0 ? kv.Value.Input / kv.Value.Minutes : 0, 1), kv.Value.Target, kv.Value.LimitMinutes,
+                kv.Value.Down, kv.Value.Up, kv.Value.Kept,
+                kv.Value.Blocked.OrderByDescending(b => b.Value).Take(3).Select(b => (b.Key, b.Value)).ToList(), kv.Value.Curve))
+            .OrderByDescending(r => r.Minutes).ToList();
+    }
+
+    public static void Print(IReadOnlyList<ActivityReport> report, TextWriter w)
+    {
+        if (report.Count == 0) { w.WriteLine("No Curve-style minutes in these logs yet (Auto with Auto style: Curve, diagnostics at Events or more)."); return; }
+        w.WriteLine($"Starting curve, {string.Join(" ", LearnedCurve.TempsC.Select(t => $"{t:0}°"))}:");
+        w.WriteLine($"  {string.Join(" ", LearnedCurve.StartPercents.Select(p => $"{p,3:0}"))}");
+        foreach (var r in report)
+        {
+            w.WriteLine();
+            w.WriteLine($"{r.Activity}: {r.Minutes} min, input {r.InputAvgC:F1} °C against {r.TargetC:0} °C, fan {r.FanAvg?.ToString("F0") ?? "-"} %, " +
+                        $"{r.FanChangesPerMinute:F1} fan changes a minute, a limit adding fan in {r.LimitMinutes} min");
+            w.WriteLine($"  tuning: {r.StepsDown} down, {r.StepsUp} up, {r.Kept} kept in the band");
+            if (r.TopBlocked.Count > 0) w.WriteLine($"  blocked most by: {string.Join(", ", r.TopBlocked.Select(b => $"{b.Reason} ({b.Ticks} s)"))}");
+            if (r.LatestCurve.Length > 0) w.WriteLine($"  curve now: {string.Join(" ", r.LatestCurve.Select(p => $"{p,3:0}"))}");
+        }
+    }
+}

@@ -330,6 +330,11 @@ public sealed partial class FanController
             feedForward = Math.Round(feedForward, 2), proportional = Math.Round(tune.Kp * effective, 2),
             integral = Math.Round(_integral, 2), unclamped = Math.Round(unclamped, 2), pinnedHigh, pinnedLow,
             learned = Math.Round(learned, 4), stableTicks = _stableTicks, target = target100, held = hold,
+            curve = CurveTick is { } cvt ? new
+            {
+                demand = Math.Round(cvt.DemandPercent, 1), inputC = Math.Round(cvt.InputC, 2), cvt.Held, cvt.Limit,
+                limitPercent = cvt.LimitPercent is double lp ? Math.Round(lp, 1) : (double?)null, window = cvt.WindowSeconds, cvt.Blocked,
+            } : null,
             model = new
             {
                 samples = Thermal.Samples, used = _usedModel, fanForTarget = modelFan is double f ? Math.Round(f, 1) : (double?)null,

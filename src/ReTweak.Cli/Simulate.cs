@@ -591,6 +591,39 @@ static class Simulate
                   notYet && later, $"unchanged at 200 s {notYet}, learned by 300 s {later}");
         }
 
+        // Task 4: the curve minute and --curve-report, on scripted ticks and log lines shaped as Diag writes them.
+        var cm = new CurveMinute();
+        var sums = new List<CurveMinuteSummary>();
+        double[] pts = [.. LearnedCurve.StartPercents];
+        for (int t = 0; t < 130; t++)
+        {
+            var tick = t < 60 ? new CurveTick(ActivityKind.Gaming, 68, 64, 50, Held: t < 20, null, null, t, null)
+                     : t < 90 ? new CurveTick(ActivityKind.Gaming, 68, 70, 50, false, "memory chips", 80, 0, "limit active")
+                     : t < 120 ? new CurveTick(ActivityKind.Gaming, 68, 66, 50, false, null, null, 0, "unsteady power")
+                     : new CurveTick(ActivityKind.Gaming, 68, 66, 50, false, null, null, t - 120, null);
+            if (cm.Add(TimeSpan.FromSeconds(t), tick, t < 60 ? 50 : 80, pts) is { } sum) sums.Add(sum);
+        }
+        int Total(Func<CurveMinuteSummary, int> f) => sums.Sum(f);
+        int Reason(string r) => sums.Sum(x => x.Blocked.GetValueOrDefault(r));
+        Check("Curve minute: held ticks, limit ticks and each blocking reason are counted where they fell",
+              sums.Count == 2 && Total(x => x.HeldTicks) == 20 && Total(x => x.LimitTicks) == 30 && Reason("limit active") == 30
+              && Reason("unsteady power") == 30 && sums[1].Limit == "memory chips" && sums[0].FanChanges == 1 && sums[0].InputMaxC == 70,
+              $"{sums.Count} minutes; held {Total(x => x.HeldTicks)}, limit {Total(x => x.LimitTicks)} ({sums.LastOrDefault()?.Limit}), " +
+              $"limit active {Reason("limit active")}, unsteady {Reason("unsteady power")}, first minute's changes {sums.FirstOrDefault()?.FanChanges}");
+
+        string Line(string msg, object data) =>
+            $"{{\"t\":\"2026-11-09T20:00:00.000-05:00\",\"lvl\":\"Info\",\"cat\":\"Fan\",\"thr\":1,\"msg\":\"{msg}\",\"data\":" +
+            System.Text.Json.JsonSerializer.Serialize(data, data.GetType()) + "}";
+        var lines = sums.Select(x => Line("curve minute", x)).ToList();
+        lines.Add(Line("curve learned", new { activity = "Gaming", step = -2.0, avgC = 64.0, targetC = 68.0, before = pts, after = pts }));
+        lines.Add("{ not json");
+        lines.Add(Line("curve kept", new { activity = "Gaming", avgC = 67.5, targetC = 68.0 }));
+        var report = CurveReport.Read(lines);
+        var gr = report.SingleOrDefault(r => r.Activity == "Gaming");
+        Check("Curve report: minutes, steps, kept, the top blocking reason and the latest curve from the log; a bad line is skipped",
+              gr is { Minutes: 2, StepsDown: 1, StepsUp: 0, Kept: 1, LimitMinutes: 2 } && gr.TopBlocked[0].Ticks == 30 && gr.LatestCurve.SequenceEqual(pts),
+              gr is null ? "no Gaming row" : $"{gr.Minutes} min, down {gr.StepsDown}, up {gr.StepsUp}, kept {gr.Kept}, limit min {gr.LimitMinutes}, top {gr.TopBlocked.FirstOrDefault()}");
+
         double[] start = [.. LearnedCurve.StartPercents];
         bool refuses = !new LearnedCurve(30, 100).Load([]) && !new LearnedCurve(30, 100).Load(start[..9])
                        && !new LearnedCurve(30, 100).Load([.. start[..5], 120, .. start[6..]])
