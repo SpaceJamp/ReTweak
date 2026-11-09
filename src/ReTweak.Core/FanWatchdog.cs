@@ -38,7 +38,6 @@ public static partial class FanWatchdog
     public static int Run(string pid, string? uiWindowClass = null)
     {
         if (!int.TryParse(pid, out int id)) return 2;
-        int exitCode;
         try
         {
             using var parent = Process.GetProcessById(id);
@@ -55,13 +54,19 @@ public static partial class FanWatchdog
                 if (hung && !handedBack && hungChecks * CheckEvery >= HangAfter) handedBack = RestoreAllFans() >= 0;
                 if (!hung) handedBack = false;
             }
-            exitCode = parent.ExitCode;
         }
         catch (ArgumentException) { return 0; }      // already gone before we started watching: nothing known to undo
-        catch (InvalidOperationException) { exitCode = -1; } // exited while we looked: treat as not clean
-        if (exitCode == 0) return 0;                  // a clean exit already handed the fans back
-        int restored = RestoreAllFans();
-        return restored >= 0 ? 0 : 1;
+        catch (InvalidOperationException) { } // exited while we looked: restored below either way
+        // A clean exit hands the fans back itself, but only tries once: refused (a driver reset), it exited 0 with the fans
+        // still at its speed and this skipped them (review, 2026-11-09). Asking again is harmless: they're the driver's already.
+        // Not when another ReTweak holds the control claim by now (the CLI's --run, a copy that took over): those are its fans.
+        if (GpuControl.OtherControls()) return 0;
+        for (int attempt = 1; attempt <= RestoreAttempts; attempt++)
+        {
+            if (RestoreAllFans() >= 0) return 0;
+            if (attempt < RestoreAttempts) Thread.Sleep(RestoreRetryDelay); // none after the last: logoff gives a process 5 s
+        }
+        return 1;
     }
 
     /// <summary>True if <paramref name="pid"/>'s window of this class doesn't answer within 2 s. False if there's none to ask.</summary>
@@ -83,22 +88,28 @@ public static partial class FanWatchdog
     [LibraryImport("user32.dll")]
     private static partial nint SendMessageTimeoutW(nint hwnd, uint msg, nint wParam, nint lParam, uint flags, uint timeoutMs, out nint result);
 
-    /// <summary>Every fan on every NVIDIA GPU back to the driver's curve. Returns how many, or -1 if NVML failed.</summary>
+    private const int RestoreAttempts = 3;
+    private static readonly TimeSpan RestoreRetryDelay = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Every fan on every NVIDIA GPU back to the driver's curve. Returns how many, or -1 if NVML failed or any fan refused:
+    /// counting only successes, every fan refused read as 0 restored, a success (review, 2026-11-09).
+    /// </summary>
     public static int RestoreAllFans()
     {
         if (Nvml.Init() != Nvml.Success) return -1;
         try
         {
-            int restored = 0;
+            int restored = 0, refused = 0;
             if (Nvml.DeviceGetCount(out uint count) != Nvml.Success) return -1;
             for (uint i = 0; i < count; i++)
             {
                 if (Nvml.DeviceGetHandleByIndex(i, out var dev) != Nvml.Success) continue;
                 if (Nvml.DeviceGetNumFans(dev, out uint fans) != Nvml.Success) continue;
                 for (uint f = 0; f < fans; f++)
-                    if (Nvml.DeviceSetDefaultFanSpeed(dev, f) == Nvml.Success) restored++;
+                    if (Nvml.DeviceSetDefaultFanSpeed(dev, f) == Nvml.Success) restored++; else refused++;
             }
-            return restored;
+            return refused > 0 ? -1 : restored;
         }
         finally { Nvml.Shutdown(); }
     }

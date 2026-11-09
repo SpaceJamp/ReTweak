@@ -552,7 +552,7 @@ public sealed class GpuControl : IDisposable
 
     /// <summary>The control claim, or null if another process holds it. Public for the simulation.</summary>
     /// <summary>Another process holds the control claim (checked without taking it).</summary>
-    private static bool OtherControls()
+    internal static bool OtherControls()
     {
         try
         {

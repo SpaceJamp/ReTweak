@@ -17,6 +17,8 @@ ExecStart=/opt/retweak/ReTweak.Cli --run
 ExecStopPost=/opt/retweak/ReTweak.Cli --fan auto
 Restart=on-failure
 RestartSec=5
+# 3: the disclaimer isn't accepted. Restarting can't fix that, and every 5 s it would, for good.
+RestartPreventExitStatus=3
 
 [Install]
 WantedBy=multi-user.target

@@ -64,6 +64,15 @@ public sealed partial class FanController : IDisposable
     /// The integral still builds on a lasting error, so a real change crosses the band within seconds.
     /// </summary>
     public const int OutputHoldPercent = 5;
+
+    /// <summary>
+    /// Auto's output hold: a demand within <see cref="OutputHoldPercent"/> of the held one stays put, except when it reaches
+    /// the end of the range the held one isn't at. Held at 97 with the ceiling asking 101.5, the fans never got to 100 % and
+    /// "can't hold the ceiling" never showed (review, 2026-11-09); the same at the bottom.
+    /// </summary>
+    public static bool Holds(double demand, double? held, (int Min, int Max) range) =>
+        held is double h && Math.Abs(demand - h) < OutputHoldPercent
+        && !(demand >= range.Max && h < range.Max) && !(demand <= range.Min && h > range.Min);
     /// <summary>How much more urgent each °C over the ceiling's start (3 °C below it) is than a °C over the target.</summary>
     public const double CeilingGain = 2;
     private double? _ceilingEnv;
@@ -273,6 +282,8 @@ public sealed partial class FanController : IDisposable
         if (_restorePending && _applied is null) Release();
         if (o.Mode == FanMode.Driver && !o.AutoAssist)
         {
+            // An assist cut short here isn't resumed when the safety net is turned back on (review, 2026-11-09).
+            (_assisting, _coolSince) = (false, null);
             Release();
             return Status = _restorePending ? new(FanMode.Driver, null, NotBackYet, AlertSeverity.Warning) : new(FanMode.Driver, null, "Automatic (driver)");
         }

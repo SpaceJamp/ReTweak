@@ -46,7 +46,7 @@ has (the RTX 50 hotspot included), and runs **Auto**, its own fan controller.
 > own. It comes with no warranty (GPL v3), and its author isn't responsible for any damage or other harm. The first time
 > the window opens (and again if these terms change), it asks you to accept this, and ReTweak doesn't start until you do.
 > The CLI's `--run` and `--fan` need it accepted too: in the window, or with `ReTweak.Cli --disclaimer` at a terminal
-> (type `I AGREE`).
+> (type `I AGREE`). Until then the Linux service stops instead of restarting every 5 s: after accepting, `sudo systemctl restart retweak`.
 > Every answer is recorded in `disclaimer.log` next to `settings.json`, whatever the diagnostic log is set to.
 
 ### Windows
@@ -388,7 +388,7 @@ Tuned against a 400 W load test on an RTX 5080 Astral (see the docs). The sensor
 | Pin-to-pin voltage spread (≥ 10 A load) | 40 mV | 100 mV | |
 | Current imbalance (≥ 10 A load) | ×1.25 | ×1.70 | |
 | Voltage falling / current rising | projected to hit critical within 5 s | | ~1.8 s after the trend starts |
-| Sensor frozen or not responding | 10 s without new data / 10 failed reads | | |
+| Sensor frozen or not responding | 10 s without new data (5 min under 10 A: an idle chip repeats itself for minutes) / 10 failed reads | | |
 | GPU core temperature | 83 °C | 88 °C | ~3 s / ~2 s |
 | Memory temperature | 90 °C | 100 °C | ~3 s / ~2 s |
 | GPU hotspot (RTX 50) | 95 °C | 105 °C | ~3 s / ~2 s |

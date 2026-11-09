@@ -201,12 +201,16 @@ public sealed class ActivityClassifier
         bool notGame = FullscreenNotGames.Any(a => a.Length <= 4
             ? app.Equals(a, StringComparison.OrdinalIgnoreCase)
             : app.StartsWith(a, StringComparison.OrdinalIgnoreCase));
-        if (fullscreen && load >= 25 && !notGame) return (ActivityKind.Gaming, $"fullscreen {app} at {load:F0}% load");
+        // Not the listed game any more: a lobby's "light" stayed on another app at 40-44 % and gave it Desktop's profile (review).
+        if (fullscreen && load >= 25 && !notGame) { LightListedGame = false; return (ActivityKind.Gaming, $"fullscreen {app} at {load:F0}% load"); }
         // Any 40 %+ load left after Compute and Video is a game, steady or not. Requiring the power to swing dropped a
         // windowed game running steady at ~240 W to Desktop 13 times (log, 2026-10-26), and the Desktop target sent
         // the fans to 100 % for 10 minutes. Steady compute work is caught by the rules above.
         if (load >= 40)
+        {
+            LightListedGame = false;
             return (ActivityKind.Gaming, swing >= 0.03 ? $"{load:F0}% load, power swinging ±{swing * 100:F0}%" : $"{load:F0}% load, steady");
+        }
         // A game stays a game through loading screens, menus and alt-tabs until a minute after it was last seen: 37 of 63
         // drops to Desktop or Video lasted under 15 s, each swinging the target 65 -> 45 °C and back (log, 2026-10-31 to
         // 11-03). From when a game rule last matched (10 s averages), not the last busy second: that never held after a

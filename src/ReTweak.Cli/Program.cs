@@ -342,8 +342,11 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
     bool followsWindow = follower?.FollowedPath is not null;
     if (!followsWindow && !DisclaimerTerms.Accepted(saved ? settings : AppSettings.Load()))
     {
-        Console.WriteLine("The disclaimer hasn't been accepted: open ReTweak, or run ReTweak.Cli --disclaimer at a terminal.");
-        return 1;
+        Console.WriteLine("The disclaimer hasn't been accepted: open ReTweak, or run ReTweak.Cli --disclaimer at a terminal. " +
+                          "The service then needs: sudo systemctl restart retweak");
+        // Its own code: linux/retweak.service won't restart on it (RestartPreventExitStatus=3). With 1, Restart=on-failure
+        // tried again every 5 s for good, systemd never gave up (review, 2026-11-09).
+        return 3;
     }
 
     if (Duration(args) is not { } duration) return 1;
@@ -408,6 +411,7 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
             }
         }
         var s = monitor.Sample(gpu.Index, includeConnector: false);
+        if (connector is not null) connector.BoardWatts = s.PowerWatts; // idle or not, for a frozen-connector check
         var st = control.Tick(s)!; // a GPU with fans: picked above
         alerts.ProcessGpu(s);
         if (saved && OperatingSystem.IsLinux() && GpuControl.CanWrite && control.InControl)
@@ -487,6 +491,7 @@ static void RunAlerts(GpuMonitor monitor, string[] args)
     while (!done.Wait(1000) && (duration == Timeout.InfiniteTimeSpan || started.Elapsed < duration))
     {
         var s = monitor.Sample(gpu.Index, includeConnector: false);
+        sampler.BoardWatts = s.PowerWatts; // idle or not, for a frozen-connector check
         sampler.Alerts.ProcessGpu(s); // core / memory temperature alerts
         gpuLog?.WriteLine(string.Join(",", DateTime.Now.ToString("O"), s.PowerWatts?.ToString("F1", inv), s.PowerLimitWatts?.ToString("F0", inv),
                                       s.CoreTempC?.ToString("F2", inv), s.CoreClockMhz, s.MemoryClockMhz, s.GpuUtilization,
