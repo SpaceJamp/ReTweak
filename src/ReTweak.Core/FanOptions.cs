@@ -298,4 +298,5 @@ public sealed record FanOptions
 /// <param name="Steering">The sensor closest to its limit, which is setting the fan speed (Smart mode).</param>
 public sealed record FanStatus(FanMode Mode, int? Percent, string Text, AlertSeverity Severity = AlertSeverity.None,
                                bool NeedsAdmin = false, double? SourceTempC = null, bool Assisting = false,
-                               ActivityKind Activity = ActivityKind.Unknown, string? Steering = null);
+                               ActivityKind Activity = ActivityKind.Unknown, string? Steering = null,
+                               IReadOnlyList<double>? Curve = null);

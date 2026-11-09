@@ -84,3 +84,10 @@ public sealed class LearnedCurve
         else for (int i = _p.Length - 2; i >= 0; i--) _p[i] = Math.Min(_p[i], _p[i + 1]);
     }
 }
+
+/// <summary>One Curve-style tick, for the curve minute and the debug log. <see cref="Blocked"/>: why it couldn't learn.</summary>
+public readonly record struct CurveTick(ActivityKind Activity, double TargetC, double InputC, double DemandPercent, bool Held,
+                                        string? Limit, double? LimitPercent, int WindowSeconds, string? Blocked);
+
+/// <summary>The end of a full tuning window: <see cref="Step"/> null when the average was in the band (kept).</summary>
+public readonly record struct CurveDecision(ActivityKind Activity, double AvgC, double TargetC, double? Step, double[] Before, double[] After);

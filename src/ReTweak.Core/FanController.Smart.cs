@@ -183,6 +183,53 @@ public sealed partial class FanController
         }
         else _smartIdle = false;
 
+        // Curve style: the fans follow the activity's learned curve on the input smoothed over 15 s; the PI below only runs
+        // for a limit (memory, chips, VRM, core, the ceiling) over its own target, and can only add fan (spec, 2026-11-09).
+        bool curveStyle = o.SmartStyle == SmartStyle.Curve;
+        LearnedCurve? curve = null;
+        double curveDemand = 0, curveIn = 0, curveTarget = profile.TargetHotspotC;
+        bool limitActive = false;
+        if (curveStyle)
+        {
+            bool noHotspot = input == "core";
+            double raw = noHotspot ? smoothedC + CoreToAverageC : smoothedC;
+            _curveInputC = _curveInputC is double ci ? ci + (raw - ci) * dt / (CurveSmoothSeconds + dt) : raw;
+            curveIn = _curveInputC.Value;
+            curve = CurveFor(activity);
+            curveDemand = curve.PercentAt(curveIn);
+            var limits = votes.Skip(1).Where(v => v.Error > 0).ToList();
+            limitActive = limits.Count > 0;
+            if (limitActive) { steer = limits.MaxBy(v => v.Error); error = steer.Error; }
+            if (limitActive && !_curveLimitWas) _smartRunning = false; // the limit's PI starts from where the fans are
+            _curveLimitWas = limitActive;
+            string? why = failsafe is not null ? "failsafe" : limitActive ? "limit active" : noHotspot ? "no hotspot"
+                            : !powerKnown ? "unsteady power"
+                            : _applied is int atNow && atNow <= _range.Min && curveIn < curveTarget ? "at minimum" : null;
+            if (_winActivity != activity)
+            {
+                if (_winActivity is not null) why ??= "activity changed";
+                ResetWindow(activity);
+            }
+            else if (why is null && _winTicks > 0 && Math.Abs(power - _winPowerSum / _winTicks) > 0.05 * (_winPowerSum / _winTicks))
+                why = "unsteady power";
+            if (why is not null) ResetWindow(activity);
+            else
+            {
+                (_winTicks, _winSeconds, _winTempSum, _winPowerSum) = (_winTicks + 1, _winSeconds + dt, _winTempSum + curveIn, _winPowerSum + power);
+                if (_winSeconds >= CurveWindowSeconds)
+                {
+                    double avg = _winTempSum / _winTicks;
+                    double[] before = [.. curve.Percents];
+                    double? step = curve.Learn(avg, curveTarget);
+                    CurveDecided?.Invoke(new CurveDecision(activity, avg, curveTarget, step, before, [.. curve.Percents]));
+                    ResetWindow(activity);
+                }
+            }
+            CurveTick = new CurveTick(activity, curveTarget, curveIn, curveDemand, false, limitActive ? steer.Name : null, null,
+                                      (int)_winSeconds, why);
+        }
+        else CurveTick = null;
+
         // 4. Proportional-integral on the steering error, on top of the learned load estimate.
         Learn(_applied is int fanNow ? fanNow / 100.0 : null);
         double tableFeedForward = Airflow.Estimate(predicted);
@@ -238,7 +285,7 @@ public sealed partial class FanController
         // Not the table while the model corrects it: the correction would take back whatever the table learned, and the two
         // would chase each other into the table's limits. The residual on top of the model instead.
         var into = _usedModel ? (LearnResidual ? Residual : null) : Airflow;
-        if (_stableTicks >= 20 && Math.Abs(_integral) > 0.5 && into is not null)
+        if (!curveStyle && _stableTicks >= 20 && Math.Abs(_integral) > 0.5 && into is not null)
         {
             // The residual at the power the feed-forward read it at, so the output doesn't move (review, 2026-11-03).
             learned = into.Learn(_usedModel ? predicted : power, _integral * 0.02 * dt);
@@ -256,7 +303,7 @@ public sealed partial class FanController
         // Down only while the temperature isn't climbing: a warm-up under target is heat on its way, not too much fan, and
         // learning down through it carried into the next start (review, 2026-11-03). On the trend: the reading's ±1.5 °C
         // a second blocked half the lessons at random and swung the fans (589 spikes vs 79, simulation).
-        else if (useResidual && powerKnown && failsafe is null && effective != 0)
+        else if (!curveStyle && useResidual && powerKnown && failsafe is null && effective != 0)
         {
             if (effective < 0 && _tempTrend <= ClimbingCPerSecond && feedForward > _range.Min)
                 learned = Residual.Learn(predicted, -Math.Min(ResidualDownPerSecond * dt, feedForward - _range.Min));
@@ -268,7 +315,10 @@ public sealed partial class FanController
         // Small moves are the temperature's wobble: hold. On the uncapped demand, so full speed is left as easily as it's
         // reached: holding the capped value kept the fans at 100% for 5 minutes under target (log, 2026-10-27).
         double demand = feedForward + tune.Kp * effective + _integral;
+        double? limitDemand = curveStyle && limitActive ? demand : null;
+        if (curveStyle) demand = limitDemand is double ld ? Math.Max(curveDemand, ld) : curveDemand;
         bool hold = Holds(demand, _heldDemand, _range);
+        if (CurveTick is { } ct) CurveTick = ct with { Held = hold, LimitPercent = limitDemand };
         if (hold) demand = _heldDemand!.Value;
         else _heldDemand = demand;
         int target100 = failsafe is not null ? 100 : (int)Math.Round(Math.Clamp(demand, _range.Min, _range.Max));
@@ -289,15 +339,18 @@ public sealed partial class FanController
             },
         };
 
-        var ramped = o with { RampUpPerSecond = tune.RampUp, RampDownPerSecond = tune.RampDown };
+        var ramped = curveStyle ? o with { RampUpPerSecond = CurveRampUpPerSecond, RampDownPerSecond = CurveRampDownPerSecond }
+                                : o with { RampUpPerSecond = tune.RampUp, RampDownPerSecond = tune.RampDown };
+        double? shown = curveStyle ? curveIn : temp;
+        IReadOnlyList<double>? curveNow = curve?.Percents.ToArray();
         if (Drive(target100, jump: failsafe is not null, ramped, dt) is { } blocked) return blocked;
 
         string what = activity == ActivityKind.Unknown ? "" : $"{activity} · ";
         if (failsafe is not null)
-            return Status = new(FanMode.Smart, _applied, $"Full speed: {failsafe}", AlertSeverity.Warning, SourceTempC: temp, Activity: activity);
+            return Status = new(FanMode.Smart, _applied, $"Full speed: {failsafe}", AlertSeverity.Warning, SourceTempC: shown, Curve: curveNow, Activity: activity);
         if (_overrides >= OverridesBeforeWarning)
             return Status = new(FanMode.Smart, _applied, $"Auto {_applied}%, but another program keeps changing the fans. Close other fan tools.",
-                                AlertSeverity.Warning, SourceTempC: temp, Activity: activity);
+                                AlertSeverity.Warning, SourceTempC: shown, Curve: curveNow, Activity: activity);
         // "Can't hold the ceiling" with hysteresis: 3 s over at full fans to say so, 3 s under to stop.
         bool overAtMax = o.CeilingC > 0 && _applied >= _range.Max && ceilingInput > ceiling;
         bool underCeiling = !(ceilingInput > ceiling - 0.5);
@@ -306,9 +359,13 @@ public sealed partial class FanController
         else if (_ceilingTicks <= -3) _ceilingWarning = false;
         if (_ceilingWarning)
             return Status = new(FanMode.Smart, _applied, $"Auto · {what}fans at maximum and {ceilingName} {ceilingInput:F0} °C is still over the {ceiling:F0} °C ceiling",
-                                AlertSeverity.Warning, SourceTempC: temp, Activity: activity, Steering: steer.Name);
+                                AlertSeverity.Warning, SourceTempC: shown, Curve: curveNow, Activity: activity, Steering: steer.Name);
+        if (curveStyle)
+            return Status = new(FanMode.Smart, _applied, $"Auto · {what}{_applied}% · curve {input} {curveIn:F1} °C → {curveTarget:F0} °C" +
+                                (limitActive ? $" · {steer.Name} over its target" : ""),
+                                SourceTempC: shown, Activity: activity, Steering: limitActive ? steer.Name : "curve", Curve: curveNow);
         return Status = new(FanMode.Smart, _applied, $"Auto · {what}{_applied}% · {steer.Name} {steer.Value:F1} °C → {steer.Target:F0} °C",
-                            SourceTempC: temp, Activity: activity, Steering: steer.Name);
+                            SourceTempC: shown, Curve: curveNow, Activity: activity, Steering: steer.Name);
     }
 
     /// <summary>Auto's input: the hotspot (core without one), or the average of core and hotspot.</summary>

@@ -110,6 +110,23 @@ public sealed partial class FanController : IDisposable
 
     private readonly Dictionary<ActivityKind, LearnedCurve> _curves = [];
 
+    /// <summary>Curve style: Auto's input smoothed over this long, so steady load gives steady fans (spec, 2026-11-09).</summary>
+    public const double CurveSmoothSeconds = 15;
+    /// <summary>Without a hotspot the core stands in this much higher (the core-to-average gap in Frostpunk, 2026-11-09).</summary>
+    public const double CoreToAverageC = 4;
+    public const double CurveWindowSeconds = 180, CurveRampUpPerSecond = 5, CurveRampDownPerSecond = 1.5;
+    private double? _curveInputC;
+    private ActivityKind? _winActivity;
+    private int _winTicks;
+    private double _winSeconds, _winTempSum, _winPowerSum;
+    private bool _curveLimitWas;
+    private void ResetWindow(ActivityKind? activity) => (_winActivity, _winTicks, _winSeconds, _winTempSum, _winPowerSum) = (activity, 0, 0, 0, 0);
+
+    /// <summary>The last Curve-style tick (null in any other mode or style).</summary>
+    public CurveTick? CurveTick { get; private set; }
+    /// <summary>Raised at the end of every full tuning window, learned or kept.</summary>
+    public event Action<CurveDecision>? CurveDecided;
+
     /// <summary>Auto's learned curve for <paramref name="activity"/> (Curve style), starting from the default on first use.</summary>
     public LearnedCurve CurveFor(ActivityKind activity)
     {
@@ -132,7 +149,13 @@ public sealed partial class FanController : IDisposable
     /// <summary>After sleep: the next reading isn't one tick after the last, so the model doesn't learn from the gap.</summary>
     public void ForgetLastReading()
     {
-        lock (_gate) _modelLastC = null;
+        lock (_gate)
+        {
+            _modelLastC = null;
+            // The gap isn't a steady stretch: the curve's input and window start again (spec, 2026-11-09).
+            _curveInputC = null;
+            ResetWindow(null);
+        }
     }
 
     public void ResetLearning()
@@ -229,6 +252,11 @@ public sealed partial class FanController : IDisposable
         // 0 RPM's hysteresis state belongs to the mode that set it: back in Curve at 52 °C it kept the fans off until 53 °C.
         if (value.Mode != previous.Mode || value.ZeroRpm != previous.ZeroRpm) _inZeroRpm = false;
         if (value.Mode != FanMode.Smart || value.SmartPriority != previous.SmartPriority) _smartRunning = false;
+        if (value.SmartStyle != previous.SmartStyle)
+        {
+            (_smartRunning, _heldDemand, _curveInputC, _curveLimitWas) = (false, null, null, false);
+            ResetWindow(null);
+        }
         if (value.Mode != FanMode.Smart) _smartIdle = false; // back in Auto, 0 RPM is entered by its own rule (60 s guard)
         if (value.Mode != previous.Mode) // entering Auto starts afresh, not from old values: a game's envelope and look-ahead ran the fans high for 20-40 s
         {
