@@ -140,7 +140,7 @@ public sealed partial class FanController
         // 0 RPM: an absolute threshold, like the curve's, rather than a distance below the target. The old rule
         // (20 °C under target, under 15% power, idle only) never engaged on an RTX 5080 Astral: it idles at
         // ~60 W (16% of its limit) with the hotspot ~40 °C, and the desktop counts as its own activity.
-        // Leaves 5 °C above the threshold, at 30% power, when another sensor nears its target, or on a game.
+        // Leaves SmartIdleStopGapC above the threshold (5 °C by default), at 30% power, when another sensor nears its target, or on a game.
         // The thermal model learns the temperature's rate of change at this power and fan speed, on the smoothed reading before
         // the hold above (the card's real trajectory). Only from back-to-back Auto ticks: after a stretch in another mode or
         // without a reading, the last reading is minutes old while dt is one tick, and a game's warm-up read as a 15 °C/s
@@ -210,7 +210,7 @@ public sealed partial class FanController
             if (limitActive) { steer = limits.MaxBy(v => v.Error); error = steer.Error; }
             if (limitActive && !_curveLimitWas) _smartRunning = false; // the limit's PI starts from where the fans are
             _curveLimitWas = limitActive;
-            // With 0 RPM on, the fans run only from the stop temperature to 5 °C above it at light load: an average there
+            // With 0 RPM on, the fans run only from the stop temperature to the gap above it at light load: an average there
             // always read as over a nearby target, and the curve only ever went up (review, 2026-11-09).
             double zeroBand = (targetScale ? o.SmartIdleStopBelowC : o.SmartIdleStopBelowC - 8) + o.SmartIdleStopGapC;
             string? why = failsafe is not null ? "failsafe" : !readable ? "no reading" : limitActive ? "limit active" : noHotspot ? "no hotspot"
