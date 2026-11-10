@@ -344,6 +344,8 @@ public sealed partial class MainWindow : Window
     // update just moves the "now" dot (rebuilding ~60 elements every second cost ~10% of a core).
     private (double W, double H, FanOptions? Options, ActivityKind Activity, ActivityProfile Profile, string Curve)? _fanChartKey;
     private Ellipse? _fanNowDot;
+    /// <summary>Curve style: the fans' real speed, while the dot sits on the curve where Auto is heading.</summary>
+    private Ellipse? _fanRealRing;
 
     private static Line Rule(double x1, double y1, double x2, double y2, IBrush stroke, double thickness, params double[] dashes) => new()
     {
@@ -378,6 +380,7 @@ public sealed partial class MainWindow : Window
         _fanChartKey = _dragCurve is null ? key : null; // while dragging, rebuild on every move
         canvas.Children.Clear();
         _fanNowDot = null;
+        _fanRealRing = null;
         var curve = _dragCurve ?? o.Curve;
         double X(double c) => FanX(c);
         double Y(double pct) => FanY(pct);
@@ -475,10 +478,15 @@ public sealed partial class MainWindow : Window
                     "(dashed line). It lowers itself while the card stays cooler and rises while it runs warmer" +
                     (o.CeilingC > 0 ? $"; the hotspot is kept under {o.CeilingC:F0} °C (red line)." : ".");
                 FanChartCaption.IsVisible = true;
+                // The dot on the curve where Auto is heading; a ring where the fans are while the hold and ramps catch up.
                 _fanNowDot = Dot(0, 0, 10, Palette.Muted);
                 canvas.Children.Add(_fanNowDot);
+                // Over the dot and a little wider, so a gap of a few % still shows (under it, 1 % was a 2 px sliver).
+                _fanRealRing = new Ellipse { Width = 16, Height = 16, Stroke = Palette.Muted, StrokeThickness = 2 };
+                canvas.Children.Add(_fanRealRing);
                 PlaceNowDot(_fanNowDot, o);
                 Glide(_fanNowDot);
+                Glide(_fanRealRing);
                 return;
             }
             var band = new Rectangle
@@ -534,11 +542,22 @@ public sealed partial class MainWindow : Window
     /// <summary>Moves the live dot to the current temperature and fan speed.</summary>
     private void PlaceNowDot(Ellipse dot, FanOptions o)
     {
-        if (ViewModel.FanTempC is not double now) { dot.IsVisible = false; return; }
+        if (ViewModel.FanTempC is not double now) { dot.IsVisible = false; if (_fanRealRing is { } r0) r0.IsVisible = false; return; }
         double pct = ViewModel.FanAppliedPercent ?? ViewModel.CurrentFanPercent ?? 0;
         dot.IsVisible = true;
         dot.Fill = o.Mode != FanMode.Driver || ViewModel.FanAppliedPercent is not null ? Palette.Ok : Palette.Muted;
-        Place(dot, FanX(now) - dot.Width / 2, FanY(pct) - dot.Height / 2);
+        // Curve style: the dot on the curve (it stuck off it by up to 8.5 % while the hold and ramps caught up, 2026-11-09),
+        // the ring at the real speed, shown only when the two differ.
+        // Only while the curve drives the fans: at 0 RPM or with the driver in charge, the dot shows the real speed alone.
+        bool onCurve = _fanRealRing is not null && ViewModel.FanAppliedPercent is not null && !ViewModel.FanZeroRpmStopped
+                       && !ViewModel.FanFailsafeActive; // a failsafe runs them at 100 %, not on the curve
+        double dotPct = onCurve && ViewModel.AutoCurve is { Count: 10 } curve ? LearnedCurve.PercentAt(curve, now) : pct;
+        Place(dot, FanX(now) - dot.Width / 2, FanY(dotPct) - dot.Height / 2);
+        if (_fanRealRing is { } ring)
+        {
+            ring.IsVisible = Math.Abs(pct - dotPct) >= 1;
+            Place(ring, FanX(now) - ring.Width / 2, FanY(pct) - ring.Height / 2);
+        }
     }
 
     /// <summary>

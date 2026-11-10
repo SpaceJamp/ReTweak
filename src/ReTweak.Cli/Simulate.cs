@@ -731,6 +731,12 @@ static class Simulate
                   gapLoaded.SmartIdleStopGapC == 1 && gapLoaded.FailsafeTempC == 80, $"gap {gapLoaded.SmartIdleStopGapC}, core failsafe {gapLoaded.FailsafeTempC}");
         }
         finally { File.Delete(gapFile); File.Delete(gapFile + ".bad"); }
+        // The dashboard puts the dot where the curve is at the input: the same lookup the controller uses.
+        var lookup = new LearnedCurve(30, 100);
+        lookup.Learn(64, 68);
+        double[] pts1 = [.. lookup.Percents];
+        bool sameLookup = new[] { 40.0, 45, 46.5, 58.3, 67.5, 71.9, 72, 80 }.All(t => Math.Abs(LearnedCurve.PercentAt(pts1, t) - lookup.PercentAt(t)) < 1e-9);
+        Check("Curve: the chart's lookup on a curve's points gives the controller's fan %", sameLookup, $"58.3 °C -> {LearnedCurve.PercentAt(pts1, 58.3):F1} %");
         var coreZero = new FakeFans();
         using (var fc = coreZero.Make(gamingOpts with { SmartIdleStop = true, SmartIdleStopBelowC = 40 }, range: (30, 100)))
         {

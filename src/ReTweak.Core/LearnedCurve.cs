@@ -32,14 +32,18 @@ public sealed class LearnedCurve
         Tidy(up: true);
     }
 
-    public double PercentAt(double tempC)
+    public double PercentAt(double tempC) => PercentAt(_p, tempC);
+
+    /// <summary>Fan % on these 10 points at <paramref name="tempC"/>: linear between them, flat beyond the ends. The dashboard
+    /// uses it on the status's copy of the curve, so its dot sits where the controller's curve is.</summary>
+    public static double PercentAt(IReadOnlyList<double> points, double tempC)
     {
-        if (tempC <= TempsC[0]) return _p[0];
-        if (tempC >= TempsC[^1]) return _p[^1];
+        if (tempC <= TempsC[0]) return points[0];
+        if (tempC >= TempsC[^1]) return points[^1];
         int i = 0;
         while (TempsC[i + 1] < tempC) i++;
         double f = (tempC - TempsC[i]) / (TempsC[i + 1] - TempsC[i]);
-        return _p[i] + f * (_p[i + 1] - _p[i]);
+        return points[i] + f * (points[i + 1] - points[i]);
     }
 
     /// <summary>
