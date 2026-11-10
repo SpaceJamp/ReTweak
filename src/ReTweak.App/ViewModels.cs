@@ -517,6 +517,9 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public FanOptions FanOptions => _settings.Fans;
     /// <summary>What Auto thinks you're doing right now, and the profile it's holding for it.</summary>
     public ActivityKind FanActivity => _fan?.Status.Activity ?? ActivityKind.Unknown;
+    /// <summary>The controller's 0 RPM zone and state this tick; null when this copy doesn't drive the fans.</summary>
+    public (double StopC, double BackOnC)? FanZeroRpmZone => _control.InControl ? _fan?.ZeroRpmZone : null;
+    public bool FanZeroRpmStopped => _control.InControl && (_fan?.ZeroRpmStopped ?? false);
     /// <summary>Auto's learned curve for the activity now (Curve style), on <see cref="LearnedCurve.TempsC"/>; null otherwise.</summary>
     /// At 0 RPM, after a refused write, or in a copy that isn't driving the fans, the status has none: the curve this copy
     /// holds for the activity then, so the chart doesn't fall back to Target style's (review, 2026-11-09).

@@ -242,8 +242,10 @@ controller below):
   the last 30 steady minutes (a minute whose peak stays within 2 °C of its average), and whether it reads warm or cool. In simulation it held a game's
   target ~2.4 °C closer on average with no more fan changes; on bursty light loads the fans move more. The Debug log's
   `model` fields show what it predicts.
-- **0 RPM (optional):** at light load (idle, desktop, video, under 25 % power) and below a hotspot temperature you choose,
-  the driver gets the fans so they can stop. They come back 5 °C higher and then run at least a minute.
+- **0 RPM (optional):** at light load (idle, desktop, video, under 25 % power) and below a temperature you choose,
+  the driver gets the fans so they can stop. They come back 5 °C higher and then run at least a minute. The temperature is
+  Auto's input: the hotspot, or the core/hotspot average if Auto holds that (a few °C below the hotspot tile); the dashboard
+  shades the 0 RPM zone on that scale, up to the back-on temperature while the fans are stopped.
 
 With PawnIO (Windows) or the kernel module (Linux), Auto also sees the hotspot and per-chip memory temperatures.
 
