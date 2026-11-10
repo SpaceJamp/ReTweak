@@ -521,7 +521,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
     /// At 0 RPM, after a refused write, or in a copy that isn't driving the fans, the status has none: the curve this copy
     /// holds for the activity then, so the chart doesn't fall back to Target style's (review, 2026-11-09).
     public IReadOnlyList<double>? AutoCurve => FanOptions is { Mode: FanMode.Smart, SmartStyle: SmartStyle.Curve } && _fan is { } f
-        ? f.Status.Curve ?? f.CurveFor(FanActivity).Percents.ToArray() : null;
+        ? f.Status.Curve ?? f.CurveCopy(FanActivity) : null;
     /// <summary>From the controller, not worked out again here: a light listed game runs on the Desktop profile.</summary>
     public ActivityProfile FanProfile => _fan?.SmartProfile ?? new ActivityProfile(FanOptions.SmartTargetHotspotC, FanOptions.SmartPriority, 3);
     /// <summary>Which sensors Auto can use: more with PawnIO (hotspot, its sensors, memory chips).</summary>

@@ -142,6 +142,13 @@ public sealed partial class FanController : IDisposable
         }
     }
 
+    /// <summary>A copy of <paramref name="activity"/>'s points, taken under the lock: for logging and the dashboard, which run
+    /// on other threads than the tick that learns into them.</summary>
+    public double[] CurveCopy(ActivityKind activity)
+    {
+        lock (_gate) return [.. CurveFor(activity).Percents];
+    }
+
     /// <summary>The curves saved last time (fan-curves.json). One that breaks the rules stays at the start, and says so.</summary>
     public void LoadCurves(IReadOnlyDictionary<ActivityKind, double[]>? saved)
     {
