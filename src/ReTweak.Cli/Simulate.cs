@@ -684,6 +684,58 @@ static class Simulate
               split1.Count == 0 ? "no summary" : $"first: {split1[0].Activity}, input {split1[0].InputAvgC}");
         static double[] pts0() => [.. LearnedCurve.StartPercents];
 
+        // Deferred minors (2026-11-09).
+        var copier = new FakeFans();
+        using (var fc = copier.Make(gamingOpts, range: (30, 100)))
+        {
+            double[] snap = fc.CurveCopy(ActivityKind.Gaming);
+            fc.CurveFor(ActivityKind.Gaming).Learn(64, 68);
+            Check("Curve: CurveCopy is a copy, not the live points",
+                  snap.SequenceEqual(LearnedCurve.StartPercents) && !fc.CurveCopy(ActivityKind.Gaming).SequenceEqual(snap), "the copy kept the points it was taken with");
+        }
+        var huge = new string('x', 3 * 1024 * 1024);
+        var read = CurveReport.ReadLines(new StringReader(huge + "\n" + "{\"msg\":\"curve kept\"}\n"), 1024 * 1024).ToList();
+        var atCap = CurveReport.ReadLines(new StringReader(new string('y', 1024 * 1024) + "\r\n" + "z\r\n"), 1024 * 1024).ToList();
+        Check("Curve report: a Windows (CRLF) line exactly at the 1 MB cap is kept, its CR not counted",
+              atCap.Count == 2 && atCap[0].Length == 1024 * 1024 && atCap[1] == "z", $"{atCap.Count} line(s), first {atCap.FirstOrDefault()?.Length} chars");
+        var overCap = CurveReport.ReadLines(new StringReader(new string('y', 1024 * 1024 + 1) + "\n" + "z\n"), 1024 * 1024).ToList();
+        Check("Curve report: a line over 1 MB is skipped while reading (one char over too), the next one still read",
+              read.Count == 1 && read[0].StartsWith("{") && overCap is ["z"], $"{read.Count} line(s) kept; one over the cap: {overCap.Count} kept");
+
+        var takeover = RunPlant(gamingOpts, _ => 300, 3, startC: 80, driverSpeed: 55, activity: Game);
+        Check("Curve: takes over from wherever the driver had the fans, then ramps at 5 %/s",
+              takeover.FanPercent.Select((f, i) => Math.Abs(f - (55 + 5 * (i + 1)))).Max() <= 1 && takeover.Statuses[^1].Text.Contains("curve"),
+              $"driver at 55% -> {string.Join(", ", takeover.FanPercent)} %; \"{takeover.Statuses[^1].Text}\"");
+        var curveDenied = new FakeFans { Refuse = "needs administrator rights" };
+        using (var fc = curveDenied.Make(gamingOpts, range: (30, 100)))
+        {
+            FanStatus last = fc.Status;
+            for (int t = 0; t < 90; t++) { curveDenied.Now += TimeSpan.FromSeconds(1); last = fc.Tick(new FanTemps(55, 62, null, 62.5, 0.65, Activity: Game(0))); }
+            Check("Curve: a permission error isn't retried, and the status asks for administrator rights",
+                  curveDenied.Writes == 1 && last.NeedsAdmin, $"{curveDenied.Writes} write attempt(s) in 90 s; needs admin {last.NeedsAdmin}: \"{last.Text}\"");
+        }
+        var curveFlaky = new FakeFans { Refuse = "GPU is lost" };
+        using (var fc = curveFlaky.Make(gamingOpts, range: (30, 100)))
+        {
+            curveFlaky.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(55, 62, null, 62.5, 0.65, Activity: Game(0)));
+            curveFlaky.Refuse = null;
+            for (int t = 0; t < 4; t++) { curveFlaky.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(55, 62, null, 62.5, 0.65, Activity: Game(0))); }
+            bool waiting = curveFlaky.Speed is null; // still waiting out the failed write's retry
+            curveFlaky.Now += TimeSpan.FromSeconds(1); var hot = fc.Tick(new FanTemps(80, 106, null, 108, 0.9, Activity: Game(0)));
+            Check("Curve: a hotspot failsafe right after a failed write still goes to full speed", waiting && curveFlaky.Speed == 100,
+                  $"waiting before {waiting}; {curveFlaky.Speed?.ToString() ?? "driver"}%: {hot.Text}");
+        }
+        var coreFlaky = new FakeFans { Refuse = "GPU is lost" };
+        using (var fc = coreFlaky.Make(gamingOpts, range: (30, 100)))
+        {
+            coreFlaky.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(55, 62, null, 62.5, 0.65, Activity: Game(0)));
+            coreFlaky.Refuse = null;
+            for (int t = 0; t < 4; t++) { coreFlaky.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(55, 62, null, 62.5, 0.65, Activity: Game(0))); }
+            coreFlaky.Now += TimeSpan.FromSeconds(1); var hot = fc.Tick(new FanTemps(90, 70, null, 70.5, 0.9, Activity: Game(0)));
+            Check("Curve: a core failsafe (90 °C) right after a failed write still goes to full speed", coreFlaky.Speed == 100,
+                  $"{coreFlaky.Speed?.ToString() ?? "driver"}%: {hot.Text}");
+        }
+
         // Task 4: the curve minute and --curve-report, on scripted ticks and log lines shaped as Diag writes them.
         var cm = new CurveMinute();
         var sums = new List<CurveMinuteSummary>();

@@ -99,7 +99,7 @@ if (curveIdx >= 0)
         StreamReader r;
         try { r = new StreamReader(new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { yield break; }
-        using (r) while (r.ReadLine() is { } line) yield return line;
+        using (r) foreach (var line in CurveReport.ReadLines(r, 1024 * 1024)) yield return line;
     }
     try { CurveReport.Print(CurveReport.Read(files.SelectMany(Lines)), Console.Out); }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Console.WriteLine($"Couldn't read the logs: {ex.Message}"); Environment.ExitCode = 1; }

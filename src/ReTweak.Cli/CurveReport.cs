@@ -68,6 +68,29 @@ public static class CurveReport
             .OrderByDescending(r => r.Minutes).ToList();
     }
 
+    /// <summary>
+    /// The lines of <paramref name="r"/>, skipping any longer than <paramref name="maxChars"/> without holding it: ReadLine
+    /// built a whole newline-less file in memory before the length check could skip it (review, 2026-11-09).
+    /// </summary>
+    public static IEnumerable<string> ReadLines(TextReader r, int maxChars)
+    {
+        var sb = new System.Text.StringBuilder();
+        bool tooLong = false;
+        int c;
+        while ((c = r.Read()) != -1)
+        {
+            if (c == '\r') continue; // not part of the line, and not counted toward the cap (CRLF logs)
+            if (c == '\n')
+            {
+                if (!tooLong) yield return sb.ToString();
+                sb.Clear();
+                tooLong = false;
+            }
+            else if (!tooLong && (sb.Append((char)c).Length > maxChars)) { tooLong = true; sb.Clear(); }
+        }
+        if (!tooLong && sb.Length > 0) yield return sb.ToString();
+    }
+
     public static void Print(IReadOnlyList<ActivityReport> report, TextWriter w)
     {
         if (report.Count == 0) { w.WriteLine("No Curve-style minutes in these logs yet (Auto with Auto style: Curve, diagnostics at Events or more)."); return; }

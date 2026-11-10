@@ -78,7 +78,11 @@ public sealed class GpuControl : IDisposable
         Fan.Thermal.Load(AirflowStore.LoadThermal(_gpuName));
         // The correction belongs to the model it corrected: a model that wasn't loaded (a new fan curve) relearns without it.
         if (Fan.Thermal.Samples > 0) Fan.Residual.Load(AirflowStore.LoadResidual(_gpuName));
-        Fan.LoadCurves(AirflowStore.LoadCurves(_gpuName));
+        var savedCurves = AirflowStore.LoadCurves(_gpuName);
+        // Once at Info: none for this GPU (a first start, a new card, a file that couldn't be read) starts every activity
+        // from the default curve (review, 2026-11-09).
+        if (savedCurves is null) Diag.Info(DiagCategory.Fan, "no learned fan curves loaded; every activity starts from the default curve", new { gpu = _gpuName });
+        Fan.LoadCurves(savedCurves);
         // Every full tuning window, learned or kept, for fine-tuning from the Info log (asked for 2026-11-09).
         Fan.CurveDecided += d =>
         {
@@ -202,7 +206,7 @@ public sealed class GpuControl : IDisposable
             var o = Fan.Options;
             double? target = o.Mode != FanMode.Smart ? null : Fan.SmartProfile?.TargetHotspotC; // the one actually used (light-game rule included)
             if (Fan.CurveTick is { } ct
-                && _curveMinute.Add(TimeSpan.FromMilliseconds(Environment.TickCount64), ct, st.Percent, Fan.CurveFor(ct.Activity).Percents) is { } curveSummary)
+                && _curveMinute.Add(TimeSpan.FromMilliseconds(Environment.TickCount64), ct, st.Percent, Fan.CurveCopy(ct.Activity)) is { } curveSummary)
                 Diag.Info(DiagCategory.Fan, "curve minute", curveSummary);
             if (_minute.Add(TimeSpan.FromMilliseconds(Environment.TickCount64), s, st, Fan.FailsafeActive, target) is { } summary)
             {
