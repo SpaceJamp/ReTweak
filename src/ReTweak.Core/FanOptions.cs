@@ -140,8 +140,10 @@ public sealed record FanOptions
     public SmartInput SmartInput { get; init; } = SmartInput.Hotspot;
     /// <summary>Curve (learned fan curve) or Target (today's controller, kept to switch back to).</summary>
     public SmartStyle SmartStyle { get; init; } = SmartStyle.Curve;
-    /// <summary>Auto's 0 RPM threshold on the hotspot (8 °C lower on the core without one). Fans return 5 °C above it.</summary>
+    /// <summary>Auto's 0 RPM threshold on Auto's input (8 °C lower on the core without a hotspot).</summary>
     public double SmartIdleStopBelowC { get; init; } = 50;
+    /// <summary>Stopped fans come back this far above <see cref="SmartIdleStopBelowC"/> (was a fixed 5 °C until 2026-11-09).</summary>
+    public double SmartIdleStopGapC { get; init; } = 5;
 
     /// <summary>Auto picks a target and style for what you're doing (<see cref="Activities"/>).</summary>
     public bool AdaptToActivity { get; init; } = true;
@@ -218,6 +220,7 @@ public sealed record FanOptions
         };
         if (ZeroRpm && ZeroRpmBelowC >= sourceFailsafe) return "Zero RPM threshold must be below the failsafe for the curve's input.";
         if (SmartIdleStopBelowC is < 25 or > 70) return "Auto's 0 RPM threshold must be 25-70 °C.";
+        if (SmartIdleStopGapC is < 1 or > 15) return "Auto's 0 RPM: the fans must come back 1-15 °C above the stop temperature.";
         if (RampUpPerSecond is < 0 or > 100 || RampDownPerSecond is < 0 or > 100) return "Ramp rates must be 0-100 %/s.";
         if (SmoothingSeconds is < 0 or > 30) return "Temperature smoothing must be 0-30 s.";
         // A failsafe at or below a safety-net threshold is fine: full speed simply arrives first.

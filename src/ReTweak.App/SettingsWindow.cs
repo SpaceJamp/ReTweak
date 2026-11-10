@@ -259,7 +259,8 @@ internal sealed class SettingsWindow : Window
         var clockCap = Num($"Core clock cap (MHz, {AppSettings.CoreClockCapMinMhz} to {AppSettings.CoreClockCapMaxMhz}; never above the card's own top clock)", current.CoreClockCapMhz, 15);
         clockCap.IsEnabled = current.UndervoltEnabled && undervolt.IsEnabled;
         undervolt.IsCheckedChanged += (_, _) => clockCap.IsEnabled = On(undervolt);
-        var smartIdleBelow = Num("Auto: 0 RPM below (°C hotspot; fans return 5 °C above)", f.SmartIdleStopBelowC, 1);
+        var smartIdleBelow = Num("Auto: 0 RPM below (°C, on Auto's input)", f.SmartIdleStopBelowC, 1);
+        var smartIdleGap = Num("Auto: fans back on this far above it (°C)", f.SmartIdleStopGapC, 1);
         var ceiling = Num("Auto: keep the hotspot under (°C, 0 = no ceiling)", f.CeilingC, 1);
         var adapt = new ToggleSwitch { Content = "Auto: adapt to what you're doing (idle, video, gaming, rendering)", IsChecked = f.AdaptToActivity };
         var foreground = new ToggleSwitch
@@ -415,7 +416,7 @@ internal sealed class SettingsWindow : Window
             learnedModel.IsChecked = d.SmartLearnedModel;
             fanSource.SelectedIndex = (int)d.Source;
             smartHot.Value = (decimal)d.SmartTargetHotspotC; smartCore.Value = (decimal)d.SmartTargetCoreC;
-            smartPriority.SelectedIndex = (int)d.SmartPriority; smartIdle.IsChecked = d.SmartIdleStop; smartIdleBelow.Value = (decimal)d.SmartIdleStopBelowC;
+            smartPriority.SelectedIndex = (int)d.SmartPriority; smartIdle.IsChecked = d.SmartIdleStop; smartIdleBelow.Value = (decimal)d.SmartIdleStopBelowC; smartIdleGap.Value = (decimal)d.SmartIdleStopGapC;
             smartInput.SelectedIndex = (int)d.SmartInput; smartStyle.SelectedIndex = (int)d.SmartStyle;
             ceiling.Value = (decimal)d.CeilingC; adapt.IsChecked = d.AdaptToActivity; foreground.IsChecked = d.UseForegroundApp;
             games.Text = Lines(d.Games); gameFolders.Text = Lines(d.GameFolders);
@@ -515,7 +516,7 @@ internal sealed class SettingsWindow : Window
             activityGrid,
             activityPower, activityCap,
             Caption("When Auto can't tell what you're doing (no load readings), it uses these:"),
-            Pairs((smartHot, smartCore), (smartPriority, smartInput), (smartStyle, null)), smartIdle, smartIdleBelow, learnedModel, resetLearned,
+            Pairs((smartHot, smartCore), (smartPriority, smartInput), (smartStyle, null)), smartIdle, Pairs((smartIdleBelow, smartIdleGap)), learnedModel, resetLearned,
             curveFold,
             Section("Failsafes (all modes that write)"), Pairs((failCore, failHot), (failMem, null)),
             assistFold,
@@ -564,7 +565,7 @@ internal sealed class SettingsWindow : Window
 
             var fanBoxes = curveTemps.Concat(curvePcts).Concat(new[]
             {
-                fanFixed, fanHyst, rampUp, rampDown, smoothing, zeroBelow, failCore, failHot, failMem, smartHot, smartCore, ceiling, smartIdleBelow,
+                fanFixed, fanHyst, rampUp, rampDown, smoothing, zeroBelow, failCore, failHot, failMem, smartHot, smartCore, ceiling, smartIdleBelow, smartIdleGap,
                 assistHot, assistMem, assistGap, assistBoost, assistHold, assistMargin,
             }).Concat(actTargets.Values);
             if (problem is null && fanBoxes.Any(b => double.IsNaN(V(b)))) problem = "Every fan setting needs a number.";
@@ -579,6 +580,7 @@ internal sealed class SettingsWindow : Window
                 SmartIdleStop = On(smartIdle),
                 SmartLearnedModel = On(learnedModel),
                 SmartIdleStopBelowC = V(smartIdleBelow),
+                SmartIdleStopGapC = V(smartIdleGap),
                 CeilingC = V(ceiling),
                 AdaptToActivity = On(adapt),
                 UseForegroundApp = On(foreground),

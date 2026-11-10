@@ -224,6 +224,13 @@ public sealed record AppSettings
             fans = fans with { Activities = acts2.ToDictionary(a => a.Key, a => a.Value.CoreClockCapMhz is < CoreClockCapMinMhz or > CoreClockCapMaxMhz
                                                                       ? a.Value with { CoreClockCapMhz = null } : a.Value) };
         }
+        // The 0 RPM gap is brought into range: out of it, Validate reset the whole fan section (curve, failsafes) over a value
+        // that does nothing with 0 RPM off (review, 2026-11-09).
+        if (fans is not null && fans.SmartIdleStopGapC is < 1 or > 15 or double.NaN)
+        {
+            problems.Add("Auto's 0 RPM gap was brought into 1-15 °C");
+            fans = fans with { SmartIdleStopGapC = double.IsNaN(fans.SmartIdleStopGapC) ? 5 : Math.Clamp(fans.SmartIdleStopGapC, 1, 15) };
+        }
         string? fanProblem;
         try { fanProblem = fans is null || fans.Curve is null || fans.Activities is null ? "missing" : fans.Validate(); }
         catch (Exception ex) { fanProblem = ex.Message; }
