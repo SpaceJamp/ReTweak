@@ -31,9 +31,18 @@ public static class AirflowStore
     /// whole file and the next save then dropped every other GPU's curves (review, 2026-11-09).
     public static Dictionary<ActivityKind, double[]>? LoadCurves(string gpu, string? folder = null) =>
         Load<Dictionary<string, double[]?>>("fan-curves.json", gpu, "learned fan curves", folder) is { } named
-            ? named.Where(c => c.Value is not null && Enum.TryParse<ActivityKind>(c.Key, out _))
-                   .ToDictionary(c => Enum.Parse<ActivityKind>(c.Key), c => c.Value!)
-            : null;
+            ? Named(named) : null;
+
+    /// <summary>Exact activity names only: Enum.TryParse also took "1", "Idle,Gaming" and undefined numbers, and two keys for
+    /// one activity threw from the constructor (review, 2026-11-09). The first of a duplicate wins.</summary>
+    private static Dictionary<ActivityKind, double[]> Named(Dictionary<string, double[]?> named)
+    {
+        var known = Enum.GetNames<ActivityKind>().ToHashSet(StringComparer.Ordinal);
+        var curves = new Dictionary<ActivityKind, double[]>();
+        foreach (var (key, points) in named)
+            if (points is not null && known.Contains(key)) curves.TryAdd(Enum.Parse<ActivityKind>(key), points);
+        return curves;
+    }
 
     public static string? SaveCurves(string gpu, Dictionary<ActivityKind, double[]> curves, DiagLevel level = DiagLevel.Info, string? folder = null) =>
         Save("fan-curves.json", gpu, curves.ToDictionary(c => c.Key.ToString(), c => c.Value.Select(p => Math.Round(p, 3)).ToArray()),

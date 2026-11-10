@@ -277,11 +277,14 @@ public sealed partial class FanController : IDisposable
             RestartCurve();
         }
         // Another mode, or new targets: a window from before would be judged against the wrong target (review, 2026-11-09).
-        if (value.Mode != previous.Mode || !ReferenceEquals(value.Activities, previous.Activities)) RestartCurve();
+        // By content: every settings save reads the file again, a new dictionary with the same targets (review, 2026-11-09).
+        if (value.Mode != previous.Mode || !value.Activities.OrderBy(a => a.Key).SequenceEqual(previous.Activities.OrderBy(a => a.Key))) RestartCurve();
         if (value.Mode != FanMode.Smart) _smartIdle = false; // back in Auto, 0 RPM is entered by its own rule (60 s guard)
         if (value.Mode != previous.Mode) // entering Auto starts afresh, not from old values: a game's envelope and look-ahead ran the fans high for 20-40 s
         {
             (_easedTarget, _slowPower, _envelope, _leadHold) = (null, null, null, 0);
+            (_ceilingEnv, _heldDemand) = (null, null); // Curve style keeps them through a limit trip, not across a mode change
+            (_ceilingTicks, _ceilingWarning) = (0, false); // "still over the ceiling" said at 50 °C after a game (review)
             _powerTrend.Clear();
         }
         if (value.Mode != FanMode.Smart) SmartProfile = null; // its power limit applied for a tick on coming back (review, 2026-11-01)
@@ -303,6 +306,7 @@ public sealed partial class FanController : IDisposable
         {
             if (_disposed) return;
             (ZeroRpmZone, ZeroRpmStopped) = (null, false);
+            Status = Status with { ZeroRpmZone = null, ZeroRpmStopped = false }; // the UI reads the status (review)
             _smartRunning = false;
             _assisting = false;
             Release();
@@ -315,7 +319,8 @@ public sealed partial class FanController : IDisposable
         _lastSmart = null;
         (ZeroRpmZone, ZeroRpmStopped) = (null, false); // set only by a tick that decides 0 RPM
         CurveTick = null; // set only by a Curve-style SmartTick: a stale one kept logging curve minutes in Driver (review)
-        var st = TickCore(temps);
+        // The 0 RPM zone rides in the status the UI reads as one snapshot: read live it could be torn, or mid-tick (review).
+        var st = Status = TickCore(temps) with { ZeroRpmZone = ZeroRpmZone, ZeroRpmStopped = ZeroRpmStopped };
         if (Diag.IsOn(DiagLevel.Debug))
             Diag.Debug(DiagCategory.Fan, "tick", new
             {

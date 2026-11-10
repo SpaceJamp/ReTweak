@@ -5,14 +5,15 @@ namespace ReTweak.Core;
 /// was, what the fans did, and every reason a tuning window couldn't fill. <c>ReTweak.Cli --curve-report</c> reads these.
 /// </summary>
 public sealed record CurveMinuteSummary(
-    string Activity, double TargetC, double[] Curve, double InputAvgC, double InputMaxC, double? FanAvg, int FanChanges, double FanTravel,
-    int HeldTicks, int LimitTicks, string? Limit, int WindowSeconds, IReadOnlyDictionary<string, int> Blocked);
+    string Activity, double TargetC, double[] Curve, double? InputAvgC, double? InputMaxC, double? FanAvg, int FanChanges, double FanTravel,
+    int HeldTicks, int LimitTicks, string? Limit, int WindowSeconds, IReadOnlyDictionary<string, int> Blocked, int Ticks = 60);
 
 public sealed class CurveMinute
 {
     private TimeSpan? _start;
     private int _ticks, _fanTicks, _changes, _held, _limitTicks;
     private double _inputSum, _inputMax = double.MinValue, _fanSum, _travel;
+    private int _inputTicks; // ticks with a readable input: an unreadable one pulled the average toward 0, and NaN won't serialize (review)
     private int? _lastFan;
     private TimeSpan _lastNow;
     private CurveTick _lastTick;
@@ -31,8 +32,7 @@ public sealed class CurveMinute
         _start ??= now;
         (_lastNow, _lastTick, _lastCurve) = (now, tick, curve.ToArray());
         _ticks++;
-        _inputSum += tick.InputC;
-        _inputMax = Math.Max(_inputMax, tick.InputC);
+        if (double.IsFinite(tick.InputC)) (_inputTicks, _inputSum, _inputMax) = (_inputTicks + 1, _inputSum + tick.InputC, Math.Max(_inputMax, tick.InputC));
         if (appliedPercent is int fan)
         {
             (_fanTicks, _fanSum) = (_fanTicks + 1, _fanSum + fan);
@@ -49,12 +49,12 @@ public sealed class CurveMinute
     private CurveMinuteSummary Summarize()
     {
         var summary = new CurveMinuteSummary(_lastTick.Activity.ToString(), _lastTick.TargetC, _lastCurve.Select(p => Math.Round(p, 1)).ToArray(),
-            Math.Round(_inputSum / _ticks, 1), Math.Round(_inputMax, 1), _fanTicks > 0 ? Math.Round(_fanSum / _fanTicks, 1) : null,
+            _inputTicks > 0 ? Math.Round(_inputSum / _inputTicks, 1) : null, _inputTicks > 0 ? Math.Round(_inputMax, 1) : null, _fanTicks > 0 ? Math.Round(_fanSum / _fanTicks, 1) : null,
             _changes, _travel, _held, _limitTicks, _limits.Count > 0 ? _limits.MaxBy(x => x.Value).Key : null, _lastTick.WindowSeconds,
-            new Dictionary<string, int>(_blocked));
+            new Dictionary<string, int>(_blocked), _ticks);
         // The next minute carries the last fan on, so a change right at the boundary still counts once.
-        (_start, _ticks, _fanTicks, _changes, _held, _limitTicks, _inputSum, _inputMax, _fanSum, _travel) =
-            (null, 0, 0, 0, 0, 0, 0, double.MinValue, 0, 0);
+        (_start, _ticks, _fanTicks, _changes, _held, _limitTicks, _inputSum, _inputMax, _fanSum, _travel, _inputTicks) =
+            (null, 0, 0, 0, 0, 0, 0, double.MinValue, 0, 0, 0);
         _limits.Clear();
         _blocked.Clear();
         return summary;

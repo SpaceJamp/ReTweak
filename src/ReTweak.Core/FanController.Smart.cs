@@ -161,7 +161,11 @@ public sealed partial class FanController
         if (o.SmartIdleStop && failsafe is null && lightActivity)
         {
             double stopBelow = targetScale ? o.SmartIdleStopBelowC : o.SmartIdleStopBelowC - 8;
-            ZeroRpmZone = (stopBelow, stopBelow + o.SmartIdleStopGapC);
+            // Curve style draws its chart on the curve's input, which is the core plus the offset without a hotspot: the
+            // zone and the stopped dot go there too, or they sat 8 °C left of the dot (review, 2026-11-09).
+            double chartShift = o.SmartStyle == SmartStyle.Curve && input == "core"
+                ? (o.SmartInput == SmartInput.Average ? CoreToAverageC : CoreToHotspotC) : 0;
+            ZeroRpmZone = (stopBelow + chartShift, stopBelow + o.SmartIdleStopGapC + chartShift);
             double others = votes.Skip(1).Select(v => v.Error).DefaultIfEmpty(double.MinValue).Max();
             // Once the fans come back they run at least a minute, so a card that idles near the threshold
             // cycles slowly instead of stopping and starting every few seconds.
@@ -180,7 +184,8 @@ public sealed partial class FanController
                 // Stopped fans are a fan speed too (0 %): without these the model never saw its "no fan" end and read light
                 // loads 3-5 °C too cool (log, 2026-10-29). While they spin down after the handover, no lesson.
                 Learn(t.FansStopped ? 0 : null);
-                return Status = new(FanMode.Smart, null, $"Auto · 0 RPM, driver can stop the fans ({input} {temp:F0} °C, back on at {stopBelow + o.SmartIdleStopGapC:F0} °C)", SourceTempC: temp,
+                return Status = new(FanMode.Smart, null, $"Auto · 0 RPM, driver can stop the fans ({input} {temp:F0} °C, back on at {stopBelow + o.SmartIdleStopGapC:F0} °C)", SourceTempC: temp + chartShift,
+                                    Curve: o.SmartStyle == SmartStyle.Curve ? CurveCopy(activity) : null,
                                     Activity: activity);
             }
         }
@@ -191,13 +196,13 @@ public sealed partial class FanController
         bool curveStyle = o.SmartStyle == SmartStyle.Curve;
         LearnedCurve? curve = null;
         double curveDemand = 0, curveIn = 0, curveTarget = profile.TargetHotspotC;
-        bool limitActive = false;
+        bool limitActive = false, readable = true;
         if (curveStyle)
         {
             bool noHotspot = input == "core";
             double raw = noHotspot ? smoothedC + (o.SmartInput == SmartInput.Average ? CoreToAverageC : CoreToHotspotC) : smoothedC;
             // A non-number would stick in the average and read as the minimum: full speed instead until a reading.
-            bool readable = double.IsFinite(raw);
+            readable = double.IsFinite(raw);
             if (readable) _curveInputC = _curveInputC is double ci ? ci + (raw - ci) * dt / (CurveSmoothSeconds + dt) : raw;
             else _curveInputC = null;
             curveIn = _curveInputC ?? 0;
@@ -240,7 +245,7 @@ public sealed partial class FanController
                     ResetWindow(curveActivity);
                 }
             }
-            CurveTick = new CurveTick(curveActivity, curveTarget, curveIn, curveDemand, false, limitActive ? steer.Name : null, null,
+            CurveTick = new CurveTick(curveActivity, curveTarget, readable ? curveIn : double.NaN, curveDemand, false, limitActive ? steer.Name : null, null,
                                       (int)_winSeconds, why);
         }
         else CurveTick = null;
@@ -362,7 +367,8 @@ public sealed partial class FanController
 
         var ramped = curveStyle ? o with { RampUpPerSecond = CurveRampUpPerSecond, RampDownPerSecond = CurveRampDownPerSecond }
                                 : o with { RampUpPerSecond = tune.RampUp, RampDownPerSecond = tune.RampDown };
-        double? shown = curveStyle && failsafe is null ? curveIn : temp; // a failsafe shows the reading, not the 15 s average
+        // A failsafe shows the reading, not the 15 s average; no readable input shows no temperature, not 0 °C (review).
+        double? shown = !curveStyle || failsafe is not null ? temp : readable ? curveIn : null;
         IReadOnlyList<double>? curveNow = curve?.Percents.ToArray();
         if (Drive(target100, jump: failsafe is not null, ramped, dt) is { } blocked) return blocked;
 
@@ -382,7 +388,7 @@ public sealed partial class FanController
             return Status = new(FanMode.Smart, _applied, $"Auto · {what}fans at maximum and {ceilingName} {ceilingInput:F0} °C is still over the {ceiling:F0} °C ceiling",
                                 AlertSeverity.Warning, SourceTempC: shown, Curve: curveNow, Activity: activity, Steering: steer.Name);
         if (curveStyle)
-            return Status = new(FanMode.Smart, _applied, $"Auto · {what}{_applied}% · curve {input} {curveIn:F1} °C → {curveTarget:F0} °C" +
+            return Status = new(FanMode.Smart, _applied, $"Auto · {what}{_applied}% · curve {input} {(readable ? $"{curveIn:F1} °C" : "no reading")} → {curveTarget:F0} °C" +
                                 (limitActive ? $" · {steer.Name} over its target" : ""),
                                 SourceTempC: shown, Activity: activity, Steering: limitActive ? steer.Name : "curve", Curve: curveNow);
         return Status = new(FanMode.Smart, _applied, $"Auto · {what}{_applied}% · {steer.Name} {steer.Value:F1} °C → {steer.Target:F0} °C",

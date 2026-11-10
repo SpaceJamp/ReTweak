@@ -7,14 +7,15 @@ using System.Text.Json;
 /// </summary>
 public static class CurveReport
 {
-    public sealed record ActivityReport(string Activity, int Minutes, double FanChangesPerMinute, double? FanAvg, double InputAvgC,
-                                        double TargetC, int LimitMinutes, int StepsDown, int StepsUp, int Kept,
+    public sealed record ActivityReport(string Activity, double Minutes, double FanChangesPerMinute, double? FanAvg, double InputAvgC,
+                                        double TargetC, double LimitMinutes, int StepsDown, int StepsUp, int Kept,
                                         IReadOnlyList<(string Reason, int Ticks)> TopBlocked, double[] LatestCurve);
 
     private sealed class Acc
     {
-        public int Minutes, FanMinutes, LimitMinutes, Down, Up, Kept;
-        public double Changes, Fan, Input, Target;
+        public int Down, Up, Kept;
+        public double LimitTicks, InputTicks;
+        public double Ticks, FanTicks, Changes, Fan, Input, Target; // weighted by ticks: a minute closed early counts for less
         public double[] Curve = [];
         public Dictionary<string, int> Blocked = [];
     }
@@ -39,12 +40,13 @@ public static class CurveReport
                     var m = d.Deserialize<CurveMinuteSummary>();
                     if (m is null) continue;
                     var a = For(m.Activity);
-                    a.Minutes++;
+                    int ticks = Math.Max(1, m.Ticks);
+                    a.Ticks += ticks;
                     a.Changes += m.FanChanges;
-                    if (m.FanAvg is double f) (a.FanMinutes, a.Fan) = (a.FanMinutes + 1, a.Fan + f);
-                    a.Input += m.InputAvgC;
+                    if (m.FanAvg is double f) (a.FanTicks, a.Fan) = (a.FanTicks + ticks, a.Fan + f * ticks);
+                    if (m.InputAvgC is double inC) (a.InputTicks, a.Input) = (a.InputTicks + ticks, a.Input + inC * ticks);
                     a.Target = m.TargetC;
-                    if (m.LimitTicks > 0) a.LimitMinutes++;
+                    a.LimitTicks += m.LimitTicks;
                     a.Curve = m.Curve ?? a.Curve; // a damaged line
                     foreach (var (reason, n) in m.Blocked) a.Blocked[reason] = a.Blocked.GetValueOrDefault(reason) + n;
                 }
@@ -59,10 +61,10 @@ public static class CurveReport
             }
             catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException) { } // not ours, or cut short
         }
-        return by.Select(kv => new ActivityReport(kv.Key, kv.Value.Minutes,
-                Math.Round(kv.Value.Minutes > 0 ? kv.Value.Changes / kv.Value.Minutes : 0, 2),
-                kv.Value.FanMinutes > 0 ? Math.Round(kv.Value.Fan / kv.Value.FanMinutes, 1) : null,
-                Math.Round(kv.Value.Minutes > 0 ? kv.Value.Input / kv.Value.Minutes : 0, 1), kv.Value.Target, kv.Value.LimitMinutes,
+        return by.Select(kv => new ActivityReport(kv.Key, Math.Round(kv.Value.Ticks / 60, 1),
+                Math.Round(kv.Value.Ticks > 0 ? kv.Value.Changes / (kv.Value.Ticks / 60) : 0, 2),
+                kv.Value.FanTicks > 0 ? Math.Round(kv.Value.Fan / kv.Value.FanTicks, 1) : null,
+                Math.Round(kv.Value.InputTicks > 0 ? kv.Value.Input / kv.Value.InputTicks : 0, 1), kv.Value.Target, Math.Round(kv.Value.LimitTicks / 60, 1),
                 kv.Value.Down, kv.Value.Up, kv.Value.Kept,
                 kv.Value.Blocked.OrderByDescending(b => b.Value).Take(3).Select(b => (b.Key, b.Value)).ToList(), kv.Value.Curve))
             .OrderByDescending(r => r.Minutes).ToList();
@@ -99,8 +101,8 @@ public static class CurveReport
         foreach (var r in report)
         {
             w.WriteLine();
-            w.WriteLine($"{r.Activity}: {r.Minutes} min, input {r.InputAvgC:F1} °C against {r.TargetC:0} °C, fan {r.FanAvg?.ToString("F0") ?? "-"} %, " +
-                        $"{r.FanChangesPerMinute:F1} fan changes a minute, a limit over its target in {r.LimitMinutes} min");
+            w.WriteLine($"{r.Activity}: {r.Minutes:0.#} min, input {r.InputAvgC:F1} °C against {r.TargetC:0} °C, fan {r.FanAvg?.ToString("F0") ?? "-"} %, " +
+                        $"{r.FanChangesPerMinute:F1} fan changes a minute, a limit over its target for {r.LimitMinutes:0.#} min");
             w.WriteLine($"  tuning: {r.StepsDown} down, {r.StepsUp} up, {r.Kept} kept in the band");
             if (r.TopBlocked.Count > 0) w.WriteLine($"  blocked most by: {string.Join(", ", r.TopBlocked.Select(b => $"{b.Reason} ({b.Ticks} s)"))}");
             if (r.LatestCurve.Length > 0) w.WriteLine($"  curve now: {string.Join(" ", r.LatestCurve.Select(p => $"{p,3:0}"))}");
