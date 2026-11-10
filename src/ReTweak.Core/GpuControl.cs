@@ -22,6 +22,7 @@ public sealed class GpuControl : IDisposable
     public double? SessionEnergyWh => _sessionEnergyFirst is ulong first ? (_sessionEnergyBefore + _sessionEnergyLast - first) / 3.6e6 : null;
     private long _sessionStartedAt;
     private readonly FanMinute _minute = new();
+    private readonly CurveMinute _curveMinute = new();
     /// <summary>The learned model against the real temperature, from the model minutes (shown on the dashboard).</summary>
     public ModelAccuracy ModelAccuracy { get; } = new();
     private int? _powerLimitApplied, _coreOffsetApplied, _memoryOffsetApplied;
@@ -77,6 +78,18 @@ public sealed class GpuControl : IDisposable
         Fan.Thermal.Load(AirflowStore.LoadThermal(_gpuName));
         // The correction belongs to the model it corrected: a model that wasn't loaded (a new fan curve) relearns without it.
         if (Fan.Thermal.Samples > 0) Fan.Residual.Load(AirflowStore.LoadResidual(_gpuName));
+        Fan.LoadCurves(AirflowStore.LoadCurves(_gpuName));
+        // Every full tuning window, learned or kept, for fine-tuning from the Info log (asked for 2026-11-09).
+        Fan.CurveDecided += d =>
+        {
+            if (d.Step is double step)
+                Diag.Info(DiagCategory.Fan, "curve learned", new
+                {
+                    activity = d.Activity.ToString(), step, avgC = Math.Round(d.AvgC, 2), targetC = d.TargetC,
+                    before = d.Before.Select(p => Math.Round(p, 2)).ToArray(), after = d.After.Select(p => Math.Round(p, 2)).ToArray(),
+                });
+            else Diag.Info(DiagCategory.Fan, "curve kept", new { activity = d.Activity.ToString(), avgC = Math.Round(d.AvgC, 2), targetC = d.TargetC });
+        };
     }
 
     /// <summary>Applies settings live: fan options and the power limit.</summary>
@@ -188,6 +201,9 @@ public sealed class GpuControl : IDisposable
         {
             var o = Fan.Options;
             double? target = o.Mode != FanMode.Smart ? null : Fan.SmartProfile?.TargetHotspotC; // the one actually used (light-game rule included)
+            if (Fan.CurveTick is { } ct
+                && _curveMinute.Add(TimeSpan.FromMilliseconds(Environment.TickCount64), ct, st.Percent, Fan.CurveFor(ct.Activity).Percents) is { } curveSummary)
+                Diag.Info(DiagCategory.Fan, "curve minute", curveSummary);
             if (_minute.Add(TimeSpan.FromMilliseconds(Environment.TickCount64), s, st, Fan.FailsafeActive, target) is { } summary)
             {
                 Diag.Info(DiagCategory.Fan, "minute", summary);
@@ -508,9 +524,9 @@ public sealed class GpuControl : IDisposable
                                         : "this ReTweak isn't controlling the fans (run it as administrator, or root on Linux)";
         Fan.ResetLearning();
         ModelAccuracy.Clear();
-        var (airflow, thermal, residual) = Fan.LearnedCopy();
+        var (airflow, thermal, residual, curves) = Fan.LearnedCopy();
         string? error = AirflowStore.Save(_gpuName, airflow) ?? AirflowStore.SaveThermal(_gpuName, thermal)
-                        ?? AirflowStore.SaveResidual(_gpuName, residual);
+                        ?? AirflowStore.SaveResidual(_gpuName, residual) ?? AirflowStore.SaveCurves(_gpuName, curves);
         Diag.Info(DiagCategory.Fan, "learning reset", new { gpu = _gpuName, error });
         // Forgotten here either way; the files keep the old learning until the next save (every 10 minutes and at exit).
         return error is null ? null : $"it was reset here but not saved ({error}); the next save retries";
@@ -522,8 +538,9 @@ public sealed class GpuControl : IDisposable
         // over a reset (review, 2026-11-05).
         if (Fan is null || !InControl) return;
         // Copies under the controller's lock: the exit save can run on another thread while a tick is mid-lesson.
-        var (airflow, thermal, residual) = Fan.LearnedCopy();
+        var (airflow, thermal, residual, curves) = Fan.LearnedCopy();
         AirflowStore.Save(_gpuName, airflow, level);
+        AirflowStore.SaveCurves(_gpuName, curves, level);
         // All of it, empty too: skipping an empty one left the old file to come back at the next start, after a reset whose
         // save failed, or a correction learned against a model that was dropped (review, 2026-11-05).
         AirflowStore.SaveThermal(_gpuName, thermal, level);

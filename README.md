@@ -164,10 +164,32 @@ Every mode that writes goes to full speed at a core, hotspot or memory **failsaf
 ### Auto
 
 Auto works out what you're doing (idle, desktop, video, gaming, rendering/AI/encoding) from GPU, video-engine and
-memory load, how power swings, and the program in front. It holds a target per activity (60-70 °C hotspot by default,
+memory load, how power swings, and the program in front. Each activity has a target (60-70 °C hotspot by default,
 each with its own tuning: Quiet, Balanced or Tight) under an **80 °C hotspot ceiling**. A game stays a game through
 loading screens, menus and alt-tabs: it drops to Desktop a minute after the game was last seen (a video still counts as
 Video at once).
+
+**Auto style: Curve** (the default from November 2026; Settings → Auto → Auto style, or `--set Fans.SmartStyle Target` for the
+controller below):
+
+- Each activity has its own **learned fan curve** on Auto's input: 10 points from 45 to 72 °C, every 3 °C, starting at
+  30 33 37 42 48 55 63 72 86 100 %. 72 °C is always 100 %; the curve never falls as the temperature rises.
+- The curve reads the input smoothed over 15 s; the fans move only once the curve's answer is 5 % or more away, at up to
+  5 %/s up and 1.5 %/s down. Steady load gives steady fans.
+- **It learns:** after 3 minutes of steady load (one activity, power within ±5 %), it compares the average with the
+  activity's target. More than 2 °C under: the two points around that temperature go down 2 % and each point further out
+  half as much (quieter). More than 1 °C over: up 3 % the same way (cooler). No learning while a failsafe, the ceiling or a
+  memory, memory-chip or VRM limit is pushing the fans, at the minimum fan speed, or without a hotspot reading (then the
+  core plus 4 °C stands in).
+- The ceiling, the failsafes and the memory, memory-chip and VRM limits still watch each sensor: when one is over its
+  target, Auto's controller runs for it and the fans get the higher of that and the curve.
+- The dashboard shows the activity's curve, the target (dashed) and where the card is now. The curves are kept per GPU
+  in `fan-curves.json` next to `airflow.json`; **Reset what Auto learned** resets them too.
+- To fine-tune: the diagnostic log (Events or more) has a **curve minute** a minute (the curve, fan average and changes,
+  input against target, how long a limit was over its target, and every reason a window couldn't learn) and a **curve learned** /
+  **curve kept** line per window. `ReTweak.Cli --curve-report` sums them up per activity.
+
+**Auto style: Target** (Auto until 2026-11) holds each activity's target with the controller described below.
 
 - **A power limit per activity** (optional; Settings → Auto, or `--set Fans.Activities.Desktop.PowerLimitPercent 70`):
   while you're doing that, the card runs at that limit, so it draws less (and runs cooler) when it doesn't need the
@@ -405,6 +427,7 @@ are placeholders until load-tested on this card.
 dotnet run --project src/ReTweak.Cli                      # snapshot of every GPU
 dotnet run --project src/ReTweak.Cli -- --alerts --log logs/run.csv --duration 900
 dotnet run --project src/ReTweak.Cli -- --replay logs/run.csv   # re-check a log against current alert rules
+dotnet run --project src/ReTweak.Cli -- --curve-report          # Auto's learned curves, per activity, from the diagnostic logs
 dotnet run --project src/ReTweak.Cli -- --simulate              # scripted scenarios, no hardware needed
 dotnet run --project src/ReTweak.Cli -- --bench                 # sensor latency and noise
 dotnet run --project src/ReTweak.Cli -- --fans                  # fan count, range, speeds

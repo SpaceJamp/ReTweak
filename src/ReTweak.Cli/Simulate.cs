@@ -63,6 +63,7 @@ static class Simulate
         TrustedPathsCheck();
         LinuxHotspotCheck();
         BugScan2Check();
+        LearnedCurveCheck();
 
         Console.WriteLine(_failures == 0 ? "\nAll scenarios passed." : $"\n{_failures} scenario(s) FAILED.");
         return _failures;
@@ -433,6 +434,302 @@ static class Simulate
               OperatingSystem.IsLinux() ? ServiceLink.OwnerFile : "n/a: Linux only");
     }
 
+    /// <summary>Auto's learned fan curve (docs/superpowers/specs/2026-11-09-learned-fan-curve-design.md).</summary>
+    private static void LearnedCurveCheck()
+    {
+        static double[] Deltas(LearnedCurve c) => c.Percents.Select((p, i) => p - LearnedCurve.StartPercents[i]).ToArray();
+        static string Show(IEnumerable<double> d) => string.Join(" ", d.Select(x => x.ToString("+0.##;-0.##;0")));
+
+        var c = new LearnedCurve(30, 100);
+        Check("Curve: linear between points, the first below 45 °C, 100 % from 72 °C",
+              c.PercentAt(40) == 30 && c.PercentAt(45) == 30 && Math.Abs(c.PercentAt(67.5) - 79) < 1e-9 && c.PercentAt(72) == 100 && c.PercentAt(80) == 100,
+              $"40 °C {c.PercentAt(40)}, 67.5 °C {c.PercentAt(67.5)}, 80 °C {c.PercentAt(80)}");
+
+        var down = new LearnedCurve(30, 100);
+        double? stepDown = down.Learn(64, 68);
+        double[] dd = Deltas(down);
+        Check("Curve: under target the two points around it drop 2 %, each further one half as much, 72 °C not at all",
+              stepDown == -2 && dd[6] == -2 && dd[7] == -2 && dd[5] == -1 && dd[8] == -1 && dd[4] == -0.5 && dd[9] == 0,
+              $"step {stepDown}, deltas {Show(dd)}");
+
+        var up = new LearnedCurve(30, 100);
+        double? stepUp = up.Learn(70, 68);
+        double[] du = Deltas(up);
+        Check("Curve: over target from 69 °C up, 69 rises 3 %, 66 half, 63 a quarter, 72 stays",
+              stepUp == 3 && du[8] == 3 && du[7] == 1.5 && du[6] == 0.75 && du[9] == 0,
+              $"step {stepUp}, deltas {Show(du)}");
+
+        var band = new LearnedCurve(30, 100);
+        bool kept = band.Learn(67, 68) is null && band.Learn(68.9, 68) is null && Deltas(band).All(d => d == 0);
+        Check("Curve: inside the band (2 °C under to 1 °C over) nothing moves", kept, $"deltas {Show(Deltas(band))}");
+
+        var rnd = new Random(7);
+        var walk = new LearnedCurve(30, 100);
+        bool rules = true;
+        for (int i = 0; i < 200 && rules; i++)
+        {
+            walk.Learn(40 + rnd.NextDouble() * 35, 68);
+            var p = walk.Percents;
+            rules = p.All(x => x is >= 30 and <= 100) && p.Zip(p.Skip(1)).All(z => z.Second >= z.First) && p[^1] == 100;
+        }
+        Check("Curve: after 200 random steps every point is in range, the curve never falls, 72 °C is 100 %",
+              rules, $"points {string.Join(" ", walk.Percents.Select(x => x.ToString("0.#")))}");
+
+        // The same lesson again and again: the 63 °C point falls 2 % a step, 60 °C only 1 %, so without repair they cross.
+        var same = new LearnedCurve(30, 100);
+        for (int i = 0; i < 12; i++) same.Learn(64, 68);
+        var sp = same.Percents;
+        Check("Curve: twelve steps down at 64 °C still leave a curve that never falls",
+              sp.Zip(sp.Skip(1)).All(z => z.Second >= z.First), $"points {string.Join(" ", sp.Select(x => x.ToString("0.#")))}");
+
+        // Task 2: the style setting, a curve per activity in the controller, and fan-curves.json.
+        Check("Curve: --set Fans.SmartStyle target round-trips, and Curve is the default",
+              new AppSettings().With("Fans.SmartStyle", "target").Fans.SmartStyle == SmartStyle.Target && new FanOptions().SmartStyle == SmartStyle.Curve,
+              $"set: {new AppSettings().With("Fans.SmartStyle", "target").Fans.SmartStyle}, default {new FanOptions().SmartStyle}");
+        var owner = new FakeFans();
+        using (var fc = owner.Make(new FanOptions { Mode = FanMode.Smart }, range: (30, 100)))
+        {
+            fc.CurveFor(ActivityKind.Gaming).Learn(64, 68);
+            bool copied = fc.LearnedCopy().Curves[ActivityKind.Gaming].SequenceEqual(fc.CurveFor(ActivityKind.Gaming).Percents);
+            fc.ResetLearning();
+            bool reset = fc.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(LearnedCurve.StartPercents);
+            double[] desktop = [30, 31, 32, 33, 34, 35, 36, 37, 38, 100];
+            fc.LoadCurves(new Dictionary<ActivityKind, double[]> { [ActivityKind.Gaming] = [.. LearnedCurve.StartPercents.Take(9)], [ActivityKind.Desktop] = desktop });
+            bool loaded = fc.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(LearnedCurve.StartPercents)
+                          && fc.CurveFor(ActivityKind.Desktop).Percents.SequenceEqual(desktop);
+            Check("Curve: the controller keeps a curve per activity, copies it for saving, resets it, and refuses a bad saved one",
+                  copied && reset && loaded, $"copied {copied}, reset {reset}, bad Gaming kept the start and Desktop loaded {loaded}");
+        }
+        string curveDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), $"retweak-curves-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(curveDir);
+            bool missing = AirflowStore.LoadCurves("Sim GPU", curveDir) is null;
+            var saved = new Dictionary<ActivityKind, double[]> { [ActivityKind.Gaming] = [30, 33.123, 37, 42, 48, 55, 63, 72, 86, 100] };
+            string? why = AirflowStore.SaveCurves("Sim GPU", saved, DiagLevel.Debug, curveDir);
+            var back = AirflowStore.LoadCurves("Sim GPU", curveDir);
+            bool roundTrip = why is null && back is not null && back[ActivityKind.Gaming].SequenceEqual(saved[ActivityKind.Gaming]);
+            Check("Curve: fan-curves.json is missing at first (no curves, no error), then saves and loads per GPU",
+                  missing && roundTrip, $"missing gives none {missing}; saved and read back {roundTrip} {why}");
+        }
+        finally { try { Directory.Delete(curveDir, recursive: true); } catch (IOException) { } }
+
+        // Task 3: Curve style in SmartTick, on the simulated card.
+        var gamingOpts = new FanOptions
+        {
+            Mode = FanMode.Smart,
+            Activities = new Dictionary<ActivityKind, ActivityProfile>(FanOptions.DefaultActivities) { [ActivityKind.Gaming] = new(68, SmartPriority.Tight, 5) },
+        };
+        static ActivitySample Game(int _) => new(95, 50, 0, 0, 0.65, true, "Frostpunk");
+        // A move starts where the fans were still, or where they turn round: a ramp counts once, 1 Hz pumping every second.
+        static int Moves(IReadOnlyList<int> fan, int from) =>
+            Enumerable.Range(Math.Max(from, 2), fan.Count - Math.Max(from, 2))
+                      .Count(i => fan[i] != fan[i - 1] && (fan[i - 1] == fan[i - 2] || Math.Sign(fan[i] - fan[i - 1]) != Math.Sign(fan[i - 1] - fan[i - 2])));
+        var steady = RunPlant(gamingOpts, _ => 260, 20 * 60, startC: 45, activity: Game);
+        int moves = Moves(steady.FanPercent, 15 * 60);
+        Check("Curve: steady 260 W, the fans move at most 5 times in minutes 15-20 and the curve has learned",
+              moves <= 5 && steady.Statuses[^1].Text.Contains("curve") && !steady.Curves![ActivityKind.Gaming].SequenceEqual(LearnedCurve.StartPercents) && steady.Curves[ActivityKind.Gaming][^1] == 100,
+              $"{moves} moves; Gaming curve {string.Join(" ", steady.Curves![ActivityKind.Gaming].Select(x => x.ToString("0.#")))}; " +
+              $"status \"{steady.Statuses[^1].Text}\"");
+        var settled = RunPlant(gamingOpts, _ => 260, 3 * 3600, startC: 45, activity: Game);
+        double settledC = settled.Statuses.Skip(settled.Statuses.Count - 600).Average(s => s.SourceTempC ?? 0);
+        Check("Curve: after 3 hours at steady 260 W the input settles within the band around the 68 °C target (66-69 °C)",
+              settledC is >= 66 and <= 69 && settled.Statuses[^1].Text.Contains("curve"), $"last 10 min average {settledC:F1} °C, fan {settled.FanPercent.Skip(settled.FanPercent.Count - 600).Average():F0} %");
+
+        var chips = RunPlant(gamingOpts, _ => 260, 20 * 60, startC: 45, activity: Game, memoryChips: (t, _, _) => t >= 600 ? 100 : 60);
+        double plainFan = steady.FanPercent.Skip(700).Average(), chipsFan = chips.FanPercent.Skip(700).Average();
+        Check("Curve: memory chips over their target add fan above the curve",
+              chipsFan > plainFan + 5, $"fan {chipsFan:F0} % with hot chips against {plainFan:F0} % without");
+        var burst = RunPlant(gamingOpts with { CeilingC = 70 }, t => t < 300 ? 200 : 420, 900, startC: 45, activity: Game);
+        Check("Curve: a 420 W burst over the hotspot ceiling (70 °C here) still reaches 100 %, with the ceiling steering",
+              burst.FanPercent.Skip(300).Max() == 100 && burst.Statuses.Any(st => st.Text.Contains("ceiling over its target")),
+              $"max {burst.FanPercent.Skip(300).Max()} %; ceiling named {burst.Statuses.Any(st => st.Text.Contains("ceiling over its target"))}");
+
+        var noHot = RunPlant(gamingOpts, _ => 260, 20 * 60, startC: 45, activity: Game, hasHotspot: false);
+        double coreGap = noHot.Statuses.Skip(noHot.Statuses.Count - 60).Average(st => st.SourceTempC ?? 0)
+                         - noHot.HotspotC.Skip(noHot.HotspotC.Count - 60).Average(h => h - 7);
+        Check("Curve: without a hotspot the core stands in 8 °C higher on hotspot input",
+              Math.Abs(coreGap - 8) < 1, $"input runs {coreGap:F1} °C above the core");
+        Check("Curve: without a hotspot it runs on the core and learns nothing",
+              noHot.Statuses[^1].Text.Contains("curve core") && noHot.Curves![ActivityKind.Gaming].SequenceEqual(LearnedCurve.StartPercents),
+              $"\"{noHot.Statuses[^1].Text}\"; curve {string.Join(" ", noHot.Curves![ActivityKind.Gaming].Select(x => x.ToString("0.#")))}");
+
+        // Gaming runs ~170 s (the game's 60 s hold included), then Desktop ~15 s: no single activity fills a 3-minute window.
+        // Both targets far above the 60 °C input, so a window carried across the switch would learn.
+        var flipper = new FakeFans();
+        var flipOpts = gamingOpts with
+        {
+            Activities = new Dictionary<ActivityKind, ActivityProfile>(gamingOpts.Activities) { [ActivityKind.Desktop] = new(70, SmartPriority.Quiet, 0) },
+        };
+        using (var fc = flipper.Make(flipOpts, range: (30, 100)))
+        {
+            for (int t = 0; t < 1200; t++)
+            {
+                flipper.Now += TimeSpan.FromSeconds(1);
+                var smp = t / 90 % 2 == 0 ? Game(t) : new ActivitySample(20, 10, 0, 0, 0.65, false, "explorer");
+                fc.Tick(new FanTemps(52, 60, null, 60.5, 0.65, Activity: smp));
+            }
+            bool untouched = fc.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(LearnedCurve.StartPercents)
+                             && fc.CurveFor(ActivityKind.Desktop).Percents.SequenceEqual(LearnedCurve.StartPercents);
+            Check("Curve: switching activity before a 3-minute window fills learns nothing, in either activity",
+                  untouched, $"Gaming and Desktop curves at the start: {untouched}");
+        }
+
+        var idle = RunPlant(gamingOpts with { SmartIdleStop = true, SmartIdleStopBelowC = 50 }, _ => 30, 15 * 60, startC: 40,
+                            activity: _ => new ActivitySample(3, 5, 0, 0, 0.075, false, "explorer"));
+        Check("Curve: idle 0 RPM still hands the fans to the driver",
+              idle.Statuses[^1].Percent is null && idle.Statuses[^1].Text.Contains("0 RPM"), $"\"{idle.Statuses[^1].Text}\"");
+
+        var switched = RunPlant(gamingOpts, _ => 260, 15 * 60, startC: 45, activity: Game, style: t => t < 300 ? SmartStyle.Target : SmartStyle.Curve);
+        int jump = Enumerable.Range(300, 120).Max(i => Math.Abs(switched.FanPercent[i] - switched.FanPercent[i - 1]));
+        Check("Curve: switching from Target to Curve while running moves the fans by ramps, no jump",
+              jump <= 5 && switched.Statuses[^1].Text.Contains("curve"), $"largest one-second change after the switch {jump} %");
+
+        var resumed = new FakeFans();
+        using (var fc = resumed.Make(gamingOpts, range: (30, 100)))
+        {
+            FanTemps At60() => new(52, 60, null, 60.5, 0.65, Activity: Game(0));
+            for (int t = 0; t < 100; t++) { resumed.Now += TimeSpan.FromSeconds(1); fc.Tick(At60()); }
+            fc.ForgetLastReading();
+            for (int t = 0; t < 100; t++) { resumed.Now += TimeSpan.FromSeconds(1); fc.Tick(At60()); }
+            bool notYet = fc.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(LearnedCurve.StartPercents);
+            for (int t = 0; t < 100; t++) { resumed.Now += TimeSpan.FromSeconds(1); fc.Tick(At60()); }
+            bool later = !fc.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(LearnedCurve.StartPercents);
+            Check("Curve: after a resume the 3-minute window starts again (nothing learned at 200 s), then learns",
+                  notYet && later, $"unchanged at 200 s {notYet}, learned by 300 s {later}");
+        }
+
+        // Fix pass (final review, 2026-11-09).
+        // Real game power swings more than 5 % second to second: judged per reading, 1 window in 5 h of Gaming completed.
+        var noisy = RunPlant(gamingOpts, t => 260 * (1 + 0.08 * Math.Sin(t * 1.7)), 30 * 60, startC: 45, activity: Game);
+        Check("Curve: power swinging ±8 % second to second around a steady 260 W still counts as steady, so the curve learns",
+              !noisy.Curves![ActivityKind.Gaming].SequenceEqual(LearnedCurve.StartPercents),
+              $"Gaming curve {string.Join(" ", noisy.Curves![ActivityKind.Gaming].Select(x => x.ToString("0.#")))}");
+
+        var leaving = new FakeFans();
+        using (var fc = leaving.Make(gamingOpts, range: (30, 100)))
+        {
+            for (int t = 0; t < 5; t++) { leaving.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(52, 60, null, 60.5, 0.65, Activity: Game(0))); }
+            bool had = fc.CurveTick is not null;
+            fc.Options = fc.Options with { Mode = FanMode.Driver };
+            leaving.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(52, 60, null, 60.5, 0.65));
+            Check("Curve: leaving Auto clears the curve tick, so no stale curve minutes are logged",
+                  had && fc.CurveTick is null, $"tick in Auto {had}, after switching to Driver {(fc.CurveTick is null ? "none" : "still there")}");
+        }
+
+        // Idle with 0 RPM at 40 °C: the fans only run from 40 to 45 °C, so an Idle target of 40 always read as over.
+        var bandFans = new FakeFans();
+        var bandOpts = gamingOpts with
+        {
+            SmartIdleStop = true, SmartIdleStopBelowC = 40,
+            Activities = new Dictionary<ActivityKind, ActivityProfile>(gamingOpts.Activities) { [ActivityKind.Idle] = new(40, SmartPriority.Quiet, 0) },
+        };
+        using (var fc = bandFans.Make(bandOpts, range: (30, 100)))
+        {
+            for (int t = 0; t < 400; t++) { bandFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(36, 43, null, 43.5, 0.05, Activity: new ActivitySample(1, 2, 0, 0, 0.05, false, "explorer"))); }
+            Check("Curve: inside the 0 RPM band (40-45 °C here) the Idle curve doesn't learn upwards",
+                  fc.CurveFor(ActivityKind.Idle).Percents.SequenceEqual(LearnedCurve.StartPercents), $"Idle curve {Show(Deltas(fc.CurveFor(ActivityKind.Idle)))}");
+        }
+
+        // A light Roblox lobby runs on Desktop's profile: its lessons belong to Desktop's curve, not Gaming's.
+        var lobbyFans = new FakeFans();
+        using (var fc = lobbyFans.Make(gamingOpts with { Games = ["RobloxPlayerBeta"] }, range: (30, 100)))
+        {
+            for (int t = 0; t < 600; t++) { lobbyFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(44, 50, null, 50.5, 0.05, Activity: new ActivitySample(10, 5, 0, 0, 0.05, false, "RobloxPlayerBeta"))); }
+            bool gamingKept = fc.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(LearnedCurve.StartPercents);
+            bool desktopLearned = !fc.CurveFor(ActivityKind.Desktop).Percents.SequenceEqual(LearnedCurve.StartPercents);
+            Check("Curve: a light lobby (Desktop's profile) teaches Desktop's curve and leaves Gaming's alone",
+                  gamingKept && desktopLearned, $"Gaming untouched {gamingKept}, Desktop learned {desktopLearned}");
+        }
+
+        var resetMid = new FakeFans();
+        using (var fc = resetMid.Make(gamingOpts, range: (30, 100)))
+        {
+            for (int t = 0; t < 170; t++) { resetMid.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(52, 60, null, 60.5, 0.65, Activity: Game(0))); }
+            fc.ResetLearning();
+            for (int t = 0; t < 20; t++) { resetMid.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(52, 60, null, 60.5, 0.65, Activity: Game(0))); }
+            Check("Curve: a reset 170 s into a window starts the window again, so nothing from before it is learned",
+                  fc.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(LearnedCurve.StartPercents), $"Gaming {Show(Deltas(fc.CurveFor(ActivityKind.Gaming)))}");
+        }
+
+        var failsafeFans = new FakeFans();
+        using (var fc = failsafeFans.Make(gamingOpts, range: (30, 100)))
+        {
+            failsafeFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(55, 60, null, 60.5, 0.65, Activity: Game(0)));
+            failsafeFans.Now += TimeSpan.FromSeconds(1); var st = fc.Tick(new FanTemps(80, 108, null, 110, 0.9, Activity: Game(0)));
+            Check("Curve: a hotspot failsafe still goes straight to 100 %", failsafeFans.Speed == 100 && st.Text.StartsWith("Full speed"),
+                  $"{failsafeFans.Speed} %, \"{st.Text}\"");
+        }
+
+        string keyDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), $"retweak-keys-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(keyDir);
+            File.WriteAllText(Path.Combine(keyDir, "fan-curves.json"),
+                "{\"Sim GPU\":{\"Gaming\":[30,33,37,42,48,55,63,72,86,100],\"Turbo\":[1,2,3]},\"Other GPU\":{\"Idle\":[30,30,30,30,30,30,30,30,30,100]}}");
+            var got = AirflowStore.LoadCurves("Sim GPU", keyDir);
+            Check("Curve: an activity name this build doesn't know is skipped, not the whole file",
+                  got is not null && got.ContainsKey(ActivityKind.Gaming) && got.Count == 1, got is null ? "nothing loaded" : $"loaded {string.Join(",", got.Keys)}");
+        }
+        finally { try { Directory.Delete(keyDir, recursive: true); } catch (IOException) { } }
+
+        var split = new CurveMinute();
+        var split1 = new List<CurveMinuteSummary>();
+        for (int t = 0; t < 30; t++)
+            if (split.Add(TimeSpan.FromSeconds(t), new CurveTick(ActivityKind.Gaming, 68, 64, 50, false, null, null, t, null), 50, pts0()) is { } x) split1.Add(x);
+        for (int t = 100; t < 140; t++)
+            if (split.Add(TimeSpan.FromSeconds(t), new CurveTick(ActivityKind.Desktop, 45, 50, 30, false, null, null, t - 100, null), 30, pts0()) is { } x) split1.Add(x);
+        Check("Curve minute: a gap or an activity change closes the minute, so Gaming's ticks aren't filed under Desktop",
+              split1.Count >= 1 && split1[0].Activity == "Gaming" && split1[0].InputAvgC == 64,
+              split1.Count == 0 ? "no summary" : $"first: {split1[0].Activity}, input {split1[0].InputAvgC}");
+        static double[] pts0() => [.. LearnedCurve.StartPercents];
+
+        // Task 4: the curve minute and --curve-report, on scripted ticks and log lines shaped as Diag writes them.
+        var cm = new CurveMinute();
+        var sums = new List<CurveMinuteSummary>();
+        double[] pts = [.. LearnedCurve.StartPercents];
+        for (int t = 0; t < 130; t++)
+        {
+            var tick = t < 60 ? new CurveTick(ActivityKind.Gaming, 68, 64, 50, Held: t < 20, null, null, t, null)
+                     : t < 90 ? new CurveTick(ActivityKind.Gaming, 68, 70, 50, false, "memory chips", 80, 0, "limit active")
+                     : t < 120 ? new CurveTick(ActivityKind.Gaming, 68, 66, 50, false, null, null, 0, "unsteady power")
+                     : new CurveTick(ActivityKind.Gaming, 68, 66, 50, false, null, null, t - 120, null);
+            if (cm.Add(TimeSpan.FromSeconds(t), tick, t < 60 ? 50 : 80, pts) is { } sum) sums.Add(sum);
+        }
+        int Total(Func<CurveMinuteSummary, int> f) => sums.Sum(f);
+        int Reason(string r) => sums.Sum(x => x.Blocked.GetValueOrDefault(r));
+        Check("Curve minute: held ticks, limit ticks and each blocking reason are counted where they fell",
+              sums.Count == 2 && Total(x => x.HeldTicks) == 20 && Total(x => x.LimitTicks) == 30 && Reason("limit active") == 30
+              && Reason("unsteady power") == 30 && sums[1].Limit == "memory chips" && sums[0].FanChanges == 1 && sums[0].InputMaxC == 70,
+              $"{sums.Count} minutes; held {Total(x => x.HeldTicks)}, limit {Total(x => x.LimitTicks)} ({sums.LastOrDefault()?.Limit}), " +
+              $"limit active {Reason("limit active")}, unsteady {Reason("unsteady power")}, first minute's changes {sums.FirstOrDefault()?.FanChanges}");
+
+        string Line(string msg, object data) =>
+            $"{{\"t\":\"2026-11-09T20:00:00.000-05:00\",\"lvl\":\"Info\",\"cat\":\"Fan\",\"thr\":1,\"msg\":\"{msg}\",\"data\":" +
+            System.Text.Json.JsonSerializer.Serialize(data, data.GetType()) + "}";
+        var lines = sums.Select(x => Line("curve minute", x)).ToList();
+        lines.Add(Line("curve learned", new { activity = "Gaming", step = -2.0, avgC = 64.0, targetC = 68.0, before = pts, after = pts }));
+        lines.Add("{ not json");
+        lines.Add(Line("curve kept", new { activity = "Gaming", avgC = 67.5, targetC = 68.0 }));
+        var report = CurveReport.Read(lines);
+        var gr = report.SingleOrDefault(r => r.Activity == "Gaming");
+        Check("Curve report: minutes, steps, kept, the top blocking reason and the latest curve from the log; a bad line is skipped",
+              gr is { Minutes: 2, StepsDown: 1, StepsUp: 0, Kept: 1, LimitMinutes: 2 } && gr.TopBlocked[0].Ticks == 30 && gr.LatestCurve.SequenceEqual(pts),
+              gr is null ? "no Gaming row" : $"{gr.Minutes} min, down {gr.StepsDown}, up {gr.StepsUp}, kept {gr.Kept}, limit min {gr.LimitMinutes}, top {gr.TopBlocked.FirstOrDefault()}");
+
+        double[] start = [.. LearnedCurve.StartPercents];
+        bool refuses = !new LearnedCurve(30, 100).Load([]) && !new LearnedCurve(30, 100).Load(start[..9])
+                       && !new LearnedCurve(30, 100).Load([.. start[..5], double.NaN, .. start[6..]]);
+        var loads = new LearnedCurve(30, 100);
+        bool accepts = loads.Load(start) && loads.Percents.SequenceEqual(start);
+        // Saved on a card (or range) that differs a little: kept, brought into this range, rather than lost at the next save.
+        var floor35 = new LearnedCurve(35, 100);
+        bool clamped = floor35.Load([30, 31, 37, 42, 48, 55, 63, 72, 86, 95]) && floor35.Percents[0] == 35 && floor35.Percents[1] == 35
+                       && floor35.Percents[2] == 37 && floor35.Percents[^1] == 100;
+        Check("Curve: a saved curve with the wrong count or a non-number is refused; one out of this card's range is brought into it",
+              refuses && accepts && clamped, $"refused {refuses}, took the start {accepts}, clamped into 35-100 {clamped}: {Show(floor35.Percents)}");
+    }
+
     private sealed class FakeFans
     {
         public int? Speed;            // null = driver's automatic curve
@@ -721,7 +1018,7 @@ static class Simulate
     /// it reach ~90 °C, close to an RTX 5080 Astral. Readings get the hotspot's ±1.5 °C jitter.
     /// </summary>
     private sealed record PlantRun(List<double> HotspotC, List<int> FanPercent, List<FanStatus> Statuses, IReadOnlyList<double> Airflow,
-                                   ThermalModel? Thermal = null);
+                                   ThermalModel? Thermal = null, Dictionary<ActivityKind, double[]>? Curves = null);
 
     /// <param name="activity">Load/foreground readings for activity detection each second (null: none).</param>
     /// <param name="memoryChips">Memory-chip temperature given (second, hotspot, fan %), or null.</param>
@@ -732,7 +1029,8 @@ static class Simulate
                                      Func<int, double, int, double?>? memoryChips = null, double cooling = 1,
                                      IReadOnlyList<double>? airflow = null, double peakSpread = 1,
                                      double spreadPerWatt = 0, Func<int, FanMode>? mode = null, bool reportStopped = true,
-                                     ThermalModelState? model = null, bool residual = true, double convection = 1, double fanCurve = 1)
+                                     ThermalModelState? model = null, bool residual = true, double convection = 1, double fanCurve = 1,
+                                     Func<int, SmartStyle>? style = null)
     {
         const double ambient = 30, heatCapacity = 150, powerLimit = 400;
         var fake = new FakeFans { DriverSpeed = driverSpeed, Refuse = refuse ? "needs administrator rights" : null };
@@ -747,6 +1045,7 @@ static class Simulate
         {
             double w = watts(t);
             if (mode?.Invoke(t) is FanMode m && fc.Options.Mode != m) fc.Options = o with { Mode = m };
+            if (style?.Invoke(t) is SmartStyle st && fc.Options.SmartStyle != st) fc.Options = fc.Options with { SmartStyle = st };
             int fan = fake.Speed ?? driverSpeed;
             // W per °C above ambient. fanCurve bends the fans' cooling around 40 %, the speed the plant is calibrated at.
             double conductance = 2 + 10 * cooling * Math.Pow(fan / 100.0, fanCurve) * Math.Pow(0.4, 1 - fanCurve);
@@ -764,7 +1063,8 @@ static class Simulate
             run.HotspotC.Add(hot);
             run.FanPercent.Add(fake.Speed ?? driverSpeed);
         }
-        return run with { Airflow = fc.Airflow.Corrections.ToArray(), Thermal = fc.Thermal };
+        return run with { Airflow = fc.Airflow.Corrections.ToArray(), Thermal = fc.Thermal,
+                          Curves = Enum.GetValues<ActivityKind>().ToDictionary(a => a, a => fc.CurveFor(a).Percents.ToArray()) };
     }
 
     /// <summary>The diagnostic log: rotation by total size, and the per-minute fan summary.</summary>
@@ -1377,7 +1677,7 @@ static class Simulate
     /// <summary>Failure handling found in the 2026-10-20 sweep.</summary>
     private static void HardeningCheck()
     {
-        var smart = new FanOptions { Mode = FanMode.Smart, AdaptToActivity = false };
+        var smart = new FanOptions { Mode = FanMode.Smart, SmartStyle = SmartStyle.Target, AdaptToActivity = false };
 
         // A power fraction of NaN (0 W limit) used to stick in the look-ahead and integral for good.
         var fake = new FakeFans();
@@ -1545,7 +1845,7 @@ static class Simulate
     private static void SmartCheck()
     {
         // The controller's own behaviour at an 80 °C operating point (the defaults are lower now; the ceiling is off here).
-        var smart = new FanOptions { Mode = FanMode.Smart, SmartTargetHotspotC = 80, SmartTargetCoreC = 72, CeilingC = 0 };
+        var smart = new FanOptions { Mode = FanMode.Smart, SmartStyle = SmartStyle.Target, SmartTargetHotspotC = 80, SmartTargetCoreC = 72, CeilingC = 0 };
 
         var steady = RunPlant(smart, _ => 300, 400);
         var tail = steady.HotspotC.Skip(240).ToList();
@@ -1807,7 +2107,7 @@ static class Simulate
         // A recognised game that's light keeps the cooler target (Desktop 40 °C), heavy it uses Gaming's (57 °C).
         var gameOpts = new FanOptions
         {
-            Mode = FanMode.Smart, Games = ["RobloxPlayerBeta"],
+            Mode = FanMode.Smart, SmartStyle = SmartStyle.Target, Games = ["RobloxPlayerBeta"],
             Activities = new Dictionary<ActivityKind, ActivityProfile>(FanOptions.DefaultActivities)
             {
                 [ActivityKind.Desktop] = new(40, SmartPriority.Balanced, 0),
@@ -1967,7 +2267,7 @@ static class Simulate
               $"lobby then alt-tab: {calmLobby.Current}; game then video: {toVideo.Current}; game then render: {toRender.Current}");
 
         // ---- strategy per activity ----
-        var auto = new FanOptions { Mode = FanMode.Smart };
+        var auto = new FanOptions { Mode = FanMode.Smart, SmartStyle = SmartStyle.Target };
         double gTarget = FanOptions.DefaultActivities[ActivityKind.Gaming].TargetHotspotC;
         double cTarget = FanOptions.DefaultActivities[ActivityKind.Compute].TargetHotspotC;
         ActivitySample Game(int t) => S(80 + t % 7, 0.85 + (t % 3) * 0.04, fs: true, app: "game");
