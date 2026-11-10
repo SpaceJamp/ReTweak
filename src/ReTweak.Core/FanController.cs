@@ -241,6 +241,13 @@ public sealed partial class FanController : IDisposable
 
     /// <summary>A sensor was at its failsafe on the last tick (for <see cref="PowerEmergency"/>).</summary>
     public bool FailsafeActive { get; private set; }
+    /// <summary>
+    /// 0 RPM as the controller decided it this tick, on its own input's scale: where the fans stop and come back, and whether
+    /// they're stopped. Null and false on any tick it doesn't apply (another mode, a game, a failsafe, no reading), so the
+    /// dashboard draws the real zone, not one worked out again from the settings (review, 2026-11-09).
+    /// </summary>
+    public (double StopC, double BackOnC)? ZeroRpmZone { get; private set; }
+    public bool ZeroRpmStopped { get; private set; }
 
     public FanOptions Options
     {
@@ -295,6 +302,7 @@ public sealed partial class FanController : IDisposable
         lock (_gate)
         {
             if (_disposed) return;
+            (ZeroRpmZone, ZeroRpmStopped) = (null, false);
             _smartRunning = false;
             _assisting = false;
             Release();
@@ -305,6 +313,7 @@ public sealed partial class FanController : IDisposable
     {
         var before = Status;
         _lastSmart = null;
+        (ZeroRpmZone, ZeroRpmStopped) = (null, false); // set only by a tick that decides 0 RPM
         CurveTick = null; // set only by a Curve-style SmartTick: a stale one kept logging curve minutes in Driver (review)
         var st = TickCore(temps);
         if (Diag.IsOn(DiagLevel.Debug))
@@ -410,6 +419,7 @@ public sealed partial class FanController : IDisposable
             if (o.ZeroRpm)
             {
                 _inZeroRpm = _inZeroRpm ? smooth < o.ZeroRpmBelowC + o.HysteresisC : smooth < o.ZeroRpmBelowC;
+                (ZeroRpmZone, ZeroRpmStopped) = ((o.ZeroRpmBelowC, o.ZeroRpmBelowC + o.HysteresisC), _inZeroRpm);
                 if (_inZeroRpm)
                 {
                     Release();

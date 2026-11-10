@@ -684,6 +684,38 @@ static class Simulate
               split1.Count == 0 ? "no summary" : $"first: {split1[0].Activity}, input {split1[0].InputAvgC}");
         static double[] pts0() => [.. LearnedCurve.StartPercents];
 
+        // The chart's 0 RPM zone is the controller's own, on its own scale, and only while it applies.
+        var zeroFans = new FakeFans();
+        using (var fc = zeroFans.Make(gamingOpts with { SmartIdleStop = true, SmartIdleStopBelowC = 40 }, range: (30, 100)))
+        {
+            var idleSample = new ActivitySample(1, 2, 0, 0, 0.05, false, "explorer");
+            void Run(int secs, FanTemps temps) { for (int t = 0; t < secs; t++) { zeroFans.Now += TimeSpan.FromSeconds(1); fc.Tick(temps); } }
+            Run(30, new FanTemps(33, 38, null, 38.5, 0.05, Activity: idleSample));
+            bool stopped = fc.ZeroRpmStopped;
+            Run(30, new FanTemps(37, 43, null, 43.5, 0.05, Activity: idleSample));
+            var zone = fc.ZeroRpmZone;
+            bool stillStopped = fc.ZeroRpmStopped; // 43 °C: above the 40 °C stop, under the 45 °C back-on
+            Run(30, new FanTemps(41, 47, null, 47.5, 0.05, Activity: idleSample));
+            Check("0 RPM zone: stopped below 40 °C, still stopped at 43 °C (zone 40-45), running from 45 °C",
+                  stopped && stillStopped && zone == (40, 45) && !fc.ZeroRpmStopped, $"38 °C {stopped}, 43 °C {stillStopped} {zone}, 47 °C {fc.ZeroRpmStopped}");
+            Run(30, new FanTemps(33, 38, null, 38.5, 0.05, Activity: idleSample));
+            zeroFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(33, 38, 101, 38.5, 0.05, Activity: idleSample));
+            Check("0 RPM zone: a failsafe while stopped clears it (the fans are at full speed, not in 0 RPM)",
+                  !fc.ZeroRpmStopped && zeroFans.Speed == 100, $"stopped {fc.ZeroRpmStopped}, fans {zeroFans.Speed}%");
+            Run(30, new FanTemps(33, 38, null, 38.5, 0.05, Activity: idleSample)); // stopped again
+            bool stoppedBefore = fc.ZeroRpmStopped;
+            fc.ReleaseToDriver();
+            Check("0 RPM zone: handing stopped fans to the driver clears it", stoppedBefore && fc.ZeroRpmZone is null && !fc.ZeroRpmStopped, $"stopped before {stoppedBefore}, after {fc.ZeroRpmZone}");
+        }
+        var coreZero = new FakeFans();
+        using (var fc = coreZero.Make(gamingOpts with { SmartIdleStop = true, SmartIdleStopBelowC = 40 }, range: (30, 100)))
+        {
+            var idleSample = new ActivitySample(1, 2, 0, 0, 0.05, false, "explorer");
+            for (int t = 0; t < 30; t++) { coreZero.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(30, null, null, null, 0.05, Activity: idleSample)); }
+            Check("0 RPM zone: without a hotspot it's on the core's scale (stop 32, back on 37 °C), as the controller decides",
+                  fc.ZeroRpmZone == (32, 37) && fc.ZeroRpmStopped, $"{fc.ZeroRpmZone}, stopped {fc.ZeroRpmStopped}");
+        }
+
         // Deferred minors (2026-11-09).
         var copier = new FakeFans();
         using (var fc = copier.Make(gamingOpts, range: (30, 100)))

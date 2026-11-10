@@ -369,7 +369,7 @@ public sealed partial class MainWindow : Window
         var autoCurve = ViewModel.AutoCurve;
         // The learned curve too: a point that moved redraws it (rounded, so the dot's tick-to-tick moves don't).
         var key = (w, h, (FanOptions?)o, ViewModel.FanActivity, ViewModel.FanProfile,
-                   autoCurve is null ? "" : string.Join(",", autoCurve.Select(p => Math.Round(p))));
+                   (autoCurve is null ? "" : string.Join(",", autoCurve.Select(p => Math.Round(p)))) + $"|{ViewModel.FanZeroRpmZone}|{ViewModel.FanZeroRpmStopped}");
         if (_dragCurve is null && _fanChartKey == key && _fanNowDot is not null)
         {
             PlaceNowDot(_fanNowDot, o);
@@ -431,13 +431,20 @@ public sealed partial class MainWindow : Window
 
         double? zeroBelow = o.Mode == FanMode.Curve && o.ZeroRpm ? o.ZeroRpmBelowC
                           : o.Mode == FanMode.Smart && o.SmartIdleStop ? o.SmartIdleStopBelowC : null;
+        // The controller's own zone when it drives the fans (its scale: 8 °C lower on the core without a hotspot), else the setting.
+        if (ViewModel.FanZeroRpmZone is { } live) zeroBelow = live.StopC;
         if (zeroBelow is double zb)
         {
-            // Below this the driver has the fans and may stop them (Auto: at light load only).
-            var zone = new Rectangle { Width = Math.Max(0, X(zb) - left), Height = h, Fill = Palette.Muted, Opacity = 0.15 };
+            // Below this the driver has the fans and may stop them (Auto: at light load only). Once stopped they stay
+            // stopped up to the back-on temperature: the zone ended at the stop one, and a stopped dot at 44 °C sat outside
+            // it as if the fans should run (2026-11-09).
+            bool stopped = ViewModel.FanZeroRpmStopped;
+            double backOn = ViewModel.FanZeroRpmZone?.BackOnC ?? zb;
+            double edge = stopped ? backOn : zb;
+            var zone = new Rectangle { Width = Math.Max(0, X(edge) - left), Height = h, Fill = Palette.Muted, Opacity = 0.15 };
             Place(zone, left, top);
             canvas.Children.Add(zone);
-            var t = Label("0 RPM", 12);
+            var t = Label(stopped ? $"0 RPM · back on at {backOn:F0} °C" : "0 RPM", 12);
             Place(t, left + 4, bottom - 18);
             canvas.Children.Add(t);
         }

@@ -161,6 +161,7 @@ public sealed partial class FanController
         if (o.SmartIdleStop && failsafe is null && lightActivity)
         {
             double stopBelow = targetScale ? o.SmartIdleStopBelowC : o.SmartIdleStopBelowC - 8;
+            ZeroRpmZone = (stopBelow, stopBelow + 5);
             double others = votes.Skip(1).Select(v => v.Error).DefaultIfEmpty(double.MinValue).Max();
             // Once the fans come back they run at least a minute, so a card that idles near the threshold
             // cycles slowly instead of stopping and starting every few seconds.
@@ -172,6 +173,7 @@ public sealed partial class FanController
             if (wasIdle && !_smartIdle) _idleExitAt = now;
             if (_smartIdle)
             {
+                ZeroRpmStopped = true;
                 _smartRunning = false;
                 RestartCurve(); // fans stopped: the stretch before isn't steady, and the input comes back from the real reading
                 Release();
