@@ -243,7 +243,7 @@ controller below):
   target ~2.4 °C closer on average with no more fan changes; on bursty light loads the fans move more. The Debug log's
   `model` fields show what it predicts.
 - **0 RPM (optional):** at light load (idle, desktop, video, under 25 % power) and below a temperature you choose,
-  the driver gets the fans so they can stop. They come back 5 °C higher and then run at least a minute. The temperature is
+  the driver gets the fans so they can stop. They come back 5 °C higher (Settings → Auto, or `--set Fans.SmartIdleStopGapC 3`) and then run at least a minute. The temperature is
   Auto's input: the hotspot, or the core/hotspot average if Auto holds that (a few °C below the hotspot tile); the dashboard
   shades the 0 RPM zone on that scale, up to the back-on temperature while the fans are stopped.
 

@@ -707,6 +707,21 @@ static class Simulate
             fc.ReleaseToDriver();
             Check("0 RPM zone: handing stopped fans to the driver clears it", stoppedBefore && fc.ZeroRpmZone is null && !fc.ZeroRpmStopped, $"stopped before {stoppedBefore}, after {fc.ZeroRpmZone}");
         }
+        // A gap you choose: off below 40 °C, on again from 43 °C (asked for 2026-11-09).
+        var gapFans = new FakeFans();
+        using (var fc = gapFans.Make(gamingOpts with { SmartIdleStop = true, SmartIdleStopBelowC = 40, SmartIdleStopGapC = 3 }, range: (30, 100)))
+        {
+            var idleSample = new ActivitySample(1, 2, 0, 0, 0.05, false, "explorer");
+            void Run(int secs, double hot) { for (int t = 0; t < secs; t++) { gapFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(hot - 5, hot, null, hot + 0.5, 0.05, Activity: idleSample)); } }
+            Run(30, 38);
+            bool off = fc.ZeroRpmStopped;
+            Run(30, 42.2);
+            bool stillOff = fc.ZeroRpmStopped;
+            var zone = fc.ZeroRpmZone;
+            Run(30, 43.6);
+            Check("0 RPM gap: with a 3 °C gap the fans stop below 40 °C, stay off at 42 °C and come back from 43 °C",
+                  off && stillOff && zone == (40, 43) && !fc.ZeroRpmStopped, $"38 °C off {off}, 42 °C off {stillOff} {zone}, 43.6 °C off {fc.ZeroRpmStopped}");
+        }
         var coreZero = new FakeFans();
         using (var fc = coreZero.Make(gamingOpts with { SmartIdleStop = true, SmartIdleStopBelowC = 40 }, range: (30, 100)))
         {

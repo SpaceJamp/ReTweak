@@ -161,14 +161,14 @@ public sealed partial class FanController
         if (o.SmartIdleStop && failsafe is null && lightActivity)
         {
             double stopBelow = targetScale ? o.SmartIdleStopBelowC : o.SmartIdleStopBelowC - 8;
-            ZeroRpmZone = (stopBelow, stopBelow + 5);
+            ZeroRpmZone = (stopBelow, stopBelow + o.SmartIdleStopGapC);
             double others = votes.Skip(1).Select(v => v.Error).DefaultIfEmpty(double.MinValue).Max();
             // Once the fans come back they run at least a minute, so a card that idles near the threshold
             // cycles slowly instead of stopping and starting every few seconds.
             var now = _clock();
             bool wasIdle = _smartIdle;
             _smartIdle = _smartIdle
-                ? temp < stopBelow + 5 && power < 0.30 && others < -5
+                ? temp < stopBelow + o.SmartIdleStopGapC && power < 0.30 && others < -5
                 : temp < stopBelow && power < 0.25 && others < -10 && !(now - _idleExitAt < TimeSpan.FromSeconds(60));
             if (wasIdle && !_smartIdle) _idleExitAt = now;
             if (_smartIdle)
@@ -180,7 +180,7 @@ public sealed partial class FanController
                 // Stopped fans are a fan speed too (0 %): without these the model never saw its "no fan" end and read light
                 // loads 3-5 °C too cool (log, 2026-10-29). While they spin down after the handover, no lesson.
                 Learn(t.FansStopped ? 0 : null);
-                return Status = new(FanMode.Smart, null, $"Auto · 0 RPM, driver can stop the fans ({input} {temp:F0} °C, back on at {stopBelow + 5:F0} °C)", SourceTempC: temp,
+                return Status = new(FanMode.Smart, null, $"Auto · 0 RPM, driver can stop the fans ({input} {temp:F0} °C, back on at {stopBelow + o.SmartIdleStopGapC:F0} °C)", SourceTempC: temp,
                                     Activity: activity);
             }
         }
@@ -212,7 +212,7 @@ public sealed partial class FanController
             _curveLimitWas = limitActive;
             // With 0 RPM on, the fans run only from the stop temperature to 5 °C above it at light load: an average there
             // always read as over a nearby target, and the curve only ever went up (review, 2026-11-09).
-            double zeroBand = (targetScale ? o.SmartIdleStopBelowC : o.SmartIdleStopBelowC - 8) + 5;
+            double zeroBand = (targetScale ? o.SmartIdleStopBelowC : o.SmartIdleStopBelowC - 8) + o.SmartIdleStopGapC;
             string? why = failsafe is not null ? "failsafe" : !readable ? "no reading" : limitActive ? "limit active" : noHotspot ? "no hotspot"
                         : !powerKnown ? "unsteady power"
                         : o.SmartIdleStop && lightActivity && curveIn < zeroBand ? "0 RPM band"
