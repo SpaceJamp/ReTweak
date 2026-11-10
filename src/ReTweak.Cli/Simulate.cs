@@ -641,6 +641,17 @@ static class Simulate
             Check("Curve: a light lobby (Desktop's profile) teaches Desktop's curve and leaves Gaming's alone",
                   gamingKept && desktopLearned, $"Gaming untouched {gamingKept}, Desktop learned {desktopLearned}");
         }
+        // A light listed game gets 0 RPM like the desktop: a game on the list kept the fans on at 37 °C (log, 2026-11-10).
+        var lobbyZero = new FakeFans();
+        using (var fc = lobbyZero.Make(gamingOpts with { Games = ["RobloxPlayerBeta"], SmartIdleStop = true, SmartIdleStopBelowC = 40, SmartIdleStopGapC = 3 }, range: (30, 100)))
+        {
+            for (int t = 0; t < 30; t++) { lobbyZero.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(34, 38, null, 38.5, 0.1, Activity: new ActivitySample(10, 5, 0, 0, 0.1, false, "RobloxPlayerBeta"))); }
+            bool lobbyStopped = fc.ZeroRpmStopped;
+            var lobbyActivity = fc.Status.Activity;
+            for (int t = 0; t < 60; t++) { lobbyZero.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(34, 38, null, 38.5, 0.6, Activity: new ActivitySample(70, 60, 0, 0, 0.6, false, "RobloxPlayerBeta"))); }
+            Check("0 RPM: a light listed game stops the fans below 40 °C; a busy one doesn't",
+                  lobbyStopped && lobbyActivity == ActivityKind.Gaming && !fc.ZeroRpmStopped, $"light: stopped {lobbyStopped} ({lobbyActivity}); busy: stopped {fc.ZeroRpmStopped}");
+        }
 
         var resetMid = new FakeFans();
         using (var fc = resetMid.Make(gamingOpts, range: (30, 100)))

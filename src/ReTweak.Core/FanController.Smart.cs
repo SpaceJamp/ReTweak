@@ -140,7 +140,7 @@ public sealed partial class FanController
         // 0 RPM: an absolute threshold, like the curve's, rather than a distance below the target. The old rule
         // (20 °C under target, under 15% power, idle only) never engaged on an RTX 5080 Astral: it idles at
         // ~60 W (16% of its limit) with the hotspot ~40 °C, and the desktop counts as its own activity.
-        // Leaves SmartIdleStopGapC above the threshold (5 °C by default), at 30% power, when another sensor nears its target, or on a game.
+        // Leaves SmartIdleStopGapC above the threshold (5 °C by default), at 30% power, when another sensor nears its target, or on a busy game.
         // The thermal model learns the temperature's rate of change at this power and fan speed, on the smoothed reading before
         // the hold above (the card's real trajectory). Only from back-to-back Auto ticks: after a stretch in another mode or
         // without a reading, the last reading is minutes old while dt is one tick, and a game's warm-up read as a 15 °C/s
@@ -157,7 +157,9 @@ public sealed partial class FanController
             (_modelLastC, _modelLastTick) = (smoothedC, _ticks);
         }
 
-        bool lightActivity = activity is ActivityKind.Idle or ActivityKind.Desktop or ActivityKind.Video or ActivityKind.Unknown;
+        // A light listed game too: Roblox flipping Gaming/Video with a video window started and stopped the fans 7 times in
+        // 5 min at a 37 °C average, under the 40 °C stop (log, 2026-11-10).
+        bool lightActivity = lightGame || activity is ActivityKind.Idle or ActivityKind.Desktop or ActivityKind.Video or ActivityKind.Unknown;
         if (o.SmartIdleStop && failsafe is null && lightActivity)
         {
             double stopBelow = targetScale ? o.SmartIdleStopBelowC : o.SmartIdleStopBelowC - 8;
@@ -185,7 +187,7 @@ public sealed partial class FanController
                 // loads 3-5 °C too cool (log, 2026-10-29). While they spin down after the handover, no lesson.
                 Learn(t.FansStopped ? 0 : null);
                 return Status = new(FanMode.Smart, null, $"Auto · 0 RPM, driver can stop the fans ({input} {temp:F0} °C, back on at {stopBelow + o.SmartIdleStopGapC:F0} °C)", SourceTempC: temp + chartShift,
-                                    Curve: o.SmartStyle == SmartStyle.Curve ? CurveCopy(activity) : null,
+                                    Curve: o.SmartStyle == SmartStyle.Curve ? CurveCopy(lightGame ? ActivityKind.Desktop : activity) : null,
                                     Activity: activity);
             }
         }
