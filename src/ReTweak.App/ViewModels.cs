@@ -518,14 +518,19 @@ public sealed partial class MainViewModel : Observable, IDisposable
     /// <summary>What Auto thinks you're doing right now, and the profile it's holding for it.</summary>
     public ActivityKind FanActivity => _fan?.Status.Activity ?? ActivityKind.Unknown;
     /// <summary>The controller's 0 RPM zone and state this tick; null when this copy doesn't drive the fans.</summary>
-    public (double StopC, double BackOnC)? FanZeroRpmZone => _control.InControl ? _fan?.ZeroRpmZone : null;
+    public (double StopC, double BackOnC)? FanZeroRpmZone => _control.InControl ? _fan?.Status.ZeroRpmZone : null;
+    /// <summary>This copy drives the fans: its controller's zone is the truth, and none means 0 RPM can't engage now.</summary>
+    public bool FanInControl => _control.InControl && _fan is not null;
+    /// <summary>Zone and state from one status read, so one repaint can't mix two ticks.</summary>
+    public ((double StopC, double BackOnC)? Zone, bool Stopped) FanZeroRpm =>
+        _control.InControl && _fan?.Status is { } st ? (st.ZeroRpmZone, st.ZeroRpmStopped) : (null, false);
     public bool FanFailsafeActive => _fan?.FailsafeActive ?? false;
-    public bool FanZeroRpmStopped => _control.InControl && (_fan?.ZeroRpmStopped ?? false);
+    public bool FanZeroRpmStopped => _control.InControl && (_fan?.Status.ZeroRpmStopped ?? false);
     /// <summary>Auto's learned curve for the activity now (Curve style), on <see cref="LearnedCurve.TempsC"/>; null otherwise.</summary>
     /// At 0 RPM, after a refused write, or in a copy that isn't driving the fans, the status has none: the curve this copy
     /// holds for the activity then, so the chart doesn't fall back to Target style's (review, 2026-11-09).
     public IReadOnlyList<double>? AutoCurve => FanOptions is { Mode: FanMode.Smart, SmartStyle: SmartStyle.Curve } && _fan is { } f
-        ? f.Status.Curve ?? f.CurveCopy(FanActivity) : null;
+        ? f.Status.Curve ?? (_control.InControl ? f.CurveCopy(FanActivity) : null) : null; // another copy's curve isn't in effect
     /// <summary>From the controller, not worked out again here: a light listed game runs on the Desktop profile.</summary>
     public ActivityProfile FanProfile => _fan?.SmartProfile ?? new ActivityProfile(FanOptions.SmartTargetHotspotC, FanOptions.SmartPriority, 3);
     /// <summary>Which sensors Auto can use: more with PawnIO (hotspot, its sensors, memory chips).</summary>

@@ -244,7 +244,8 @@ controller below):
   `model` fields show what it predicts.
 - **0 RPM (optional):** at light load (idle, desktop, video, under 25 % power) and below a temperature you choose,
   the driver gets the fans so they can stop. They come back 5 °C higher (Settings → Auto, or `--set Fans.SmartIdleStopGapC 3`) and then run at least a minute. The temperature is
-  Auto's input: the hotspot, or the core/hotspot average if Auto holds that (a few °C below the hotspot tile); the dashboard
+  Auto's input: the hotspot, or the core/hotspot average if Auto holds that (a few °C below the hotspot tile); 8 °C lower on
+  the core when there's no hotspot reading; the dashboard
   shades the 0 RPM zone on that scale, up to the back-on temperature while the fans are stopped.
 
 With PawnIO (Windows) or the kernel module (Linux), Auto also sees the hotspot and per-chip memory temperatures.

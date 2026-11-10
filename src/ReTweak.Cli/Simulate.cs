@@ -673,6 +673,12 @@ static class Simulate
         }
         finally { try { Directory.Delete(keyDir, recursive: true); } catch (IOException) { } }
 
+        var gappy = new CurveMinute();
+        CurveMinuteSummary? gs = null;
+        for (int t = 0; t <= 60; t++)
+            gs ??= gappy.Add(TimeSpan.FromSeconds(t), new CurveTick(ActivityKind.Gaming, 68, t < 30 ? double.NaN : 64, 50, false, null, null, t, null), 50, pts0());
+        Check("Curve minute: seconds without a readable input are left out of its input average", gs is { InputAvgC: 64, InputMaxC: 64 },
+              $"input avg {gs?.InputAvgC}, max {gs?.InputMaxC}");
         var split = new CurveMinute();
         var split1 = new List<CurveMinuteSummary>();
         for (int t = 0; t < 30; t++)
@@ -705,7 +711,8 @@ static class Simulate
             Run(30, new FanTemps(33, 38, null, 38.5, 0.05, Activity: idleSample)); // stopped again
             bool stoppedBefore = fc.ZeroRpmStopped;
             fc.ReleaseToDriver();
-            Check("0 RPM zone: handing stopped fans to the driver clears it", stoppedBefore && fc.ZeroRpmZone is null && !fc.ZeroRpmStopped, $"stopped before {stoppedBefore}, after {fc.ZeroRpmZone}");
+            Check("0 RPM zone: handing stopped fans to the driver clears it, in the status too", stoppedBefore && fc.ZeroRpmZone is null && !fc.ZeroRpmStopped
+                  && fc.Status.ZeroRpmZone is null && !fc.Status.ZeroRpmStopped, $"stopped before {stoppedBefore}, after {fc.ZeroRpmZone}, status {fc.Status.ZeroRpmZone}");
         }
         // A gap you choose: off below 40 °C, on again from 43 °C (asked for 2026-11-09).
         var gapFans = new FakeFans();
@@ -742,9 +749,55 @@ static class Simulate
         {
             var idleSample = new ActivitySample(1, 2, 0, 0, 0.05, false, "explorer");
             for (int t = 0; t < 30; t++) { coreZero.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(30, null, null, null, 0.05, Activity: idleSample)); }
-            Check("0 RPM zone: without a hotspot it's on the core's scale (stop 32, back on 37 °C), as the controller decides",
-                  fc.ZeroRpmZone == (32, 37) && fc.ZeroRpmStopped, $"{fc.ZeroRpmZone}, stopped {fc.ZeroRpmStopped}");
+            // Stops at core 32 (40 - 8); in Curve style the chart's axis is the curve's input, core + 8: the zone is drawn there.
+            Check("0 RPM zone: without a hotspot, in Curve style, it's on the curve's scale (40-45 °C), where the dot is",
+                  fc.ZeroRpmZone == (40, 45) && fc.ZeroRpmStopped && fc.Status.SourceTempC == 38, $"{fc.ZeroRpmZone}, stopped {fc.ZeroRpmStopped}, dot at {fc.Status.SourceTempC}");
+            Check("0 RPM zone: the status carries the zone and state with the reading (one snapshot for the chart)",
+                  fc.Status.ZeroRpmZone == fc.ZeroRpmZone && fc.Status.ZeroRpmStopped, $"{fc.Status.ZeroRpmZone}, {fc.Status.ZeroRpmStopped}");
         }
+
+        // Review of 389282d..8aa5801 (2026-11-09).
+        var keep = new FakeFans();
+        using (var fc = keep.Make(gamingOpts, range: (30, 100)))
+        {
+            void At60(int secs) { for (int t = 0; t < secs; t++) { keep.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(52, 60, null, 60.5, 0.65, Activity: Game(0))); } }
+            At60(100);
+            // What every settings save does: the same settings, read again, a new Activities dictionary.
+            fc.Options = fc.Options with { Activities = new Dictionary<ActivityKind, ActivityProfile>(fc.Options.Activities) };
+            At60(100);
+            Check("Curve: saving unchanged settings mid-window doesn't restart the window (it learns at 180 s)",
+                  !fc.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(LearnedCurve.StartPercents), $"Gaming {Show(Deltas(fc.CurveFor(ActivityKind.Gaming)))}");
+        }
+        var backFans = new FakeFans();
+        using (var fc = backFans.Make(gamingOpts, range: (30, 100)))
+        {
+            for (int t = 0; t < 20; t++) { backFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(70, 86, null, 87, 0.9, Activity: Game(0))); }
+            fc.Options = fc.Options with { Mode = FanMode.Fixed, FixedPercent = 60 };
+            for (int t = 0; t < 120; t++) { backFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(45, 50, null, 50.5, 0.3)); }
+            fc.Options = fc.Options with { Mode = FanMode.Smart };
+            backFans.Now += TimeSpan.FromSeconds(1); var first = fc.Tick(new FanTemps(45, 50, null, 50.5, 0.3, Activity: Game(0)));
+            Check("Curve: back in Auto after a cool spell, an old ceiling high doesn't push the fans",
+                  !first.Text.Contains("ceiling"), $"\"{first.Text}\"");
+        }
+        var blind = new FakeFans();
+        using (var fc = blind.Make(gamingOpts, range: (30, 100)))
+        {
+            blind.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(55, 62, null, 62.5, 0.65, Activity: Game(0)));
+            blind.Now += TimeSpan.FromSeconds(1); var st = fc.Tick(new FanTemps(55, double.NaN, null, double.NaN, 0.65, Activity: Game(0)));
+            Check("Curve: an unreadable input doesn't show as 0 °C", st.SourceTempC is not 0 && !st.Text.Contains("0.0 °C"), $"shown {st.SourceTempC?.ToString() ?? "nothing"}, \"{st.Text}\"");
+        }
+        string dupDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), $"retweak-dup-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(dupDir);
+            File.WriteAllText(Path.Combine(dupDir, "fan-curves.json"),
+                "{\"Sim GPU\":{\"1\":[30,30,30,30,30,30,30,30,30,100],\"Desktop\":[30,31,32,33,34,35,36,37,38,100],\"Idle,Gaming\":[30,30,30,30,30,30,30,30,30,100]}}");
+            Dictionary<ActivityKind, double[]>? dup = null; string? crash = null;
+            try { dup = AirflowStore.LoadCurves("Sim GPU", dupDir); } catch (Exception ex) { crash = ex.GetType().Name; }
+            Check("Curve: number keys and name lists in fan-curves.json are skipped, not a crash",
+                  crash is null && dup is { Count: 1 } && dup[ActivityKind.Desktop][1] == 31, crash ?? $"loaded {(dup is null ? "nothing" : string.Join(",", dup.Keys))}");
+        }
+        finally { try { Directory.Delete(dupDir, recursive: true); } catch (IOException) { } }
 
         // Deferred minors (2026-11-09).
         var copier = new FakeFans();
@@ -825,10 +878,13 @@ static class Simulate
         lines.Add(Line("curve learned", new { activity = "Gaming", step = -2.0, avgC = 64.0, targetC = 68.0, before = pts, after = pts }));
         lines.Add("{ not json");
         lines.Add(Line("curve kept", new { activity = "Gaming", avgC = 67.5, targetC = 68.0 }));
+        lines.Add(Line("curve minute", sums[0] with { Activity = "Video", Ticks = 30 }));
         var report = CurveReport.Read(lines);
         var gr = report.SingleOrDefault(r => r.Activity == "Gaming");
+        var vr = report.SingleOrDefault(r => r.Activity == "Video");
+        Check("Curve report: a closed-early minute counts by its ticks (30 s is half a minute)", vr is { Minutes: 0.5 }, $"Video {vr?.Minutes} min");
         Check("Curve report: minutes, steps, kept, the top blocking reason and the latest curve from the log; a bad line is skipped",
-              gr is { Minutes: 2, StepsDown: 1, StepsUp: 0, Kept: 1, LimitMinutes: 2 } && gr.TopBlocked[0].Ticks == 30 && gr.LatestCurve.SequenceEqual(pts),
+              gr is { Minutes: 2, StepsDown: 1, StepsUp: 0, Kept: 1, LimitMinutes: 0.5 } && gr.TopBlocked[0].Ticks == 30 && gr.LatestCurve.SequenceEqual(pts),
               gr is null ? "no Gaming row" : $"{gr.Minutes} min, down {gr.StepsDown}, up {gr.StepsUp}, kept {gr.Kept}, limit min {gr.LimitMinutes}, top {gr.TopBlocked.FirstOrDefault()}");
 
         double[] start = [.. LearnedCurve.StartPercents];

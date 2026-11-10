@@ -435,14 +435,16 @@ public sealed partial class MainWindow : Window
         double? zeroBelow = o.Mode == FanMode.Curve && o.ZeroRpm ? o.ZeroRpmBelowC
                           : o.Mode == FanMode.Smart && o.SmartIdleStop ? o.SmartIdleStopBelowC : null;
         // The controller's own zone when it drives the fans (its scale: 8 °C lower on the core without a hotspot), else the setting.
-        if (ViewModel.FanZeroRpmZone is { } live) zeroBelow = live.StopC;
+        // While this copy drives the fans, only the controller's zone: none (a game, a failsafe) means 0 RPM can't engage now.
+        var zeroRpm = ViewModel.FanZeroRpm;
+        if (ViewModel.FanInControl && zeroBelow is not null) zeroBelow = zeroRpm.Zone?.StopC;
         if (zeroBelow is double zb)
         {
             // Below this the driver has the fans and may stop them (Auto: at light load only). Once stopped they stay
             // stopped up to the back-on temperature: the zone ended at the stop one, and a stopped dot at 44 °C sat outside
             // it as if the fans should run (2026-11-09).
-            bool stopped = ViewModel.FanZeroRpmStopped;
-            double backOn = ViewModel.FanZeroRpmZone?.BackOnC ?? zb;
+            bool stopped = zeroRpm.Stopped;
+            double backOn = zeroRpm.Zone?.BackOnC ?? zb;
             double edge = stopped ? backOn : zb;
             var zone = new Rectangle { Width = Math.Max(0, X(edge) - left), Height = h, Fill = Palette.Muted, Opacity = 0.15 };
             Place(zone, left, top);

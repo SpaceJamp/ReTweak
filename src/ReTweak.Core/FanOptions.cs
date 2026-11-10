@@ -302,4 +302,5 @@ public sealed record FanOptions
 public sealed record FanStatus(FanMode Mode, int? Percent, string Text, AlertSeverity Severity = AlertSeverity.None,
                                bool NeedsAdmin = false, double? SourceTempC = null, bool Assisting = false,
                                ActivityKind Activity = ActivityKind.Unknown, string? Steering = null,
-                               IReadOnlyList<double>? Curve = null);
+                               IReadOnlyList<double>? Curve = null,
+                               (double StopC, double BackOnC)? ZeroRpmZone = null, bool ZeroRpmStopped = false);
