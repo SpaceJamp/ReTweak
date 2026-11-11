@@ -200,7 +200,7 @@ internal sealed class SettingsWindow : Window
             MinWidth = 220, SelectedIndex = Math.Max(0, Array.IndexOf(MainViewModel.FanModeOrder, f.Mode)),
             ItemsSource = new[] { "Auto (ReTweak holds a target)", "Driver (card's curve + safety net)", "Fixed speed", "Curve" },
         }, "Fan mode");
-        var smartHot = Num("Auto: hold the hotspot at (°C)", f.SmartTargetHotspotC, 1);
+        var smartHot = Num("Auto: target (°C, on Auto's input)", f.SmartTargetHotspotC, 1);
         var smartCore = Num("Auto: without a hotspot, hold the core at (°C)", f.SmartTargetCoreC, 1);
         var smartStyle = H(new ComboBox
         {
@@ -222,7 +222,7 @@ internal sealed class SettingsWindow : Window
             MinWidth = 220, SelectedIndex = (int)f.SmartPriority,
             ItemsSource = new[] { "Quiet (slow, rare changes)", "Balanced", "Tight (holds within ~1 °C)" },
         }, "Auto: favour");
-        var smartIdle = new ToggleSwitch { Content = "Auto: 0 RPM at light load (idle, desktop, video)", IsChecked = f.SmartIdleStop };
+        var smartIdle = new ToggleSwitch { Content = "Auto: 0 RPM at light load (idle, desktop, video, a light listed game)", IsChecked = f.SmartIdleStop };
         var learnedModel = new ToggleSwitch { Content = "Auto: learn a thermal model of this card (experimental)", IsChecked = f.SmartLearnedModel };
         var resetLearned = new Button { Content = "Reset what Auto learned…" };
         ToolTip.SetTip(resetLearned, "Forgets the airflow table, the thermal model and its correction, here and in their saved files. " +
@@ -260,6 +260,7 @@ internal sealed class SettingsWindow : Window
         clockCap.IsEnabled = current.UndervoltEnabled && undervolt.IsEnabled;
         undervolt.IsCheckedChanged += (_, _) => clockCap.IsEnabled = On(undervolt);
         var smartIdleBelow = Num("Auto: 0 RPM below (°C, on Auto's input)", f.SmartIdleStopBelowC, 1);
+        ToolTip.SetTip(smartIdleBelow, "Without a hotspot reading Auto's input is the core, and it stops 8 °C lower on it.");
         var smartIdleGap = Num("Auto: fans back on this far above it (°C)", f.SmartIdleStopGapC, 1);
         var ceiling = Num("Auto: keep the hotspot under (°C, 0 = no ceiling)", f.CeilingC, 1);
         var adapt = new ToggleSwitch { Content = "Auto: adapt to what you're doing (idle, video, gaming, rendering)", IsChecked = f.AdaptToActivity };
@@ -305,7 +306,8 @@ internal sealed class SettingsWindow : Window
         }
         foreach (var k in kinds)
         {
-            actTargets[k] = Num($"{k}: hotspot target (°C)", 0, 1);
+            actTargets[k] = Num($"{k}: target (°C, on Auto's input)", 0, 1);
+            ToolTip.SetTip(actTargets[k], "Without a hotspot reading Auto's input is the core: Target style holds it 8 °C lower.");
             actStyles[k] = H(new ComboBox { ItemsSource = styles, MinWidth = 150 }, $"{k}: style");
             // Empty: your own power limit. Only Auto knows the activity, so only Auto applies these.
             // No Minimum: a cleared box could be clipped to it, and empty (yours) unreachable. The range is checked on save.
@@ -515,8 +517,9 @@ internal sealed class SettingsWindow : Window
         items.AddRange([
             activityGrid,
             activityPower, activityCap,
+            Pairs((smartStyle, smartInput)), smartIdle, Pairs((smartIdleBelow, smartIdleGap)), learnedModel, resetLearned,
             Caption("When Auto can't tell what you're doing (no load readings), it uses these:"),
-            Pairs((smartHot, smartCore), (smartPriority, smartInput), (smartStyle, null)), smartIdle, Pairs((smartIdleBelow, smartIdleGap)), learnedModel, resetLearned,
+            Pairs((smartHot, smartCore), (smartPriority, null)),
             curveFold,
             Section("Failsafes (all modes that write)"), Pairs((failCore, failHot), (failMem, null)),
             assistFold,

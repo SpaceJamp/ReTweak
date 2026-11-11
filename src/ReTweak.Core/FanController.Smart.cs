@@ -94,6 +94,19 @@ public sealed partial class FanController
         string ceilingName = t.HotspotC is not null ? "hotspot" : "core";
         double? ceilingInput = t.HotspotC ?? t.CoreC;
         double ceiling = t.HotspotC is not null ? o.CeilingC : o.CeilingC - 8;
+        // The chart's x axis is Auto's input; in Curve style without a hotspot, the core plus the curve's offset.
+        double chartShift = o.SmartStyle == SmartStyle.Curve && input == "core"
+            ? (o.SmartInput == SmartInput.Average ? CoreToAverageC : CoreToHotspotC) : 0;
+        // The ceiling on that axis: checked on the hotspot, so with the average as input it sits half the core-hotspot
+        // spread lower, and the red line drawn at CeilingC was ~4 °C right of where it trips (review, 2026-11-10).
+        double? inputNow = input == "average" ? (t.CoreC + t.HotspotC) / 2 : input == "hotspot" ? t.HotspotC : t.CoreC;
+        ChartCeilingC = o.CeilingC > 0 && inputNow is double inNow && ceilingInput is double ceilNow ? ceiling + (inNow - ceilNow) + chartShift : null;
+        // A light listed game runs on Desktop's profile: its curve and lessons are Desktop's too (review, 2026-11-09).
+        CurveActivity = lightGame ? ActivityKind.Desktop : activity;
+        // The dashed target on that axis: Target style steers the core to the target - 8 without a hotspot, and the line at
+        // the hotspot target sat 8 °C right of the dot (review, 2026-11-10). Under the failsafe cap like the steering, but
+        // not eased: the line shows the new target at once. Curve style's input carries its own offset.
+        ChartTargetC = o.SmartStyle == SmartStyle.Curve ? profile.TargetHotspotC : Math.Min(SmartTargetC ?? primaryTarget, primaryLimit - 3);
         // Held like the target's high: rises count at once, readings within the normal jitter keep the high, and only a
         // real drop eases in. The raw reading jumps ~0.75 °C a second, which flipped steering between the ceiling and
         // the target and swung the fans 44-100% (simulation).
@@ -163,10 +176,8 @@ public sealed partial class FanController
         if (o.SmartIdleStop && failsafe is null && lightActivity)
         {
             double stopBelow = targetScale ? o.SmartIdleStopBelowC : o.SmartIdleStopBelowC - 8;
-            // Curve style draws its chart on the curve's input, which is the core plus the offset without a hotspot: the
-            // zone and the stopped dot go there too, or they sat 8 °C left of the dot (review, 2026-11-09).
-            double chartShift = o.SmartStyle == SmartStyle.Curve && input == "core"
-                ? (o.SmartInput == SmartInput.Average ? CoreToAverageC : CoreToHotspotC) : 0;
+            // Curve style draws its chart on the curve's input (chartShift above): the zone and the stopped dot go there
+            // too, or they sat 8 °C left of the dot (review, 2026-11-09).
             ZeroRpmZone = (stopBelow + chartShift, stopBelow + o.SmartIdleStopGapC + chartShift);
             double others = votes.Skip(1).Select(v => v.Error).DefaultIfEmpty(double.MinValue).Max();
             // Once the fans come back they run at least a minute, so a card that idles near the threshold
@@ -187,7 +198,7 @@ public sealed partial class FanController
                 // loads 3-5 °C too cool (log, 2026-10-29). While they spin down after the handover, no lesson.
                 Learn(t.FansStopped ? 0 : null);
                 return Status = new(FanMode.Smart, null, $"Auto · 0 RPM, driver can stop the fans ({input} {temp:F0} °C, back on at {stopBelow + o.SmartIdleStopGapC:F0} °C)", SourceTempC: temp + chartShift,
-                                    Curve: o.SmartStyle == SmartStyle.Curve ? CurveCopy(lightGame ? ActivityKind.Desktop : activity) : null,
+                                    Curve: o.SmartStyle == SmartStyle.Curve ? CurveCopy(CurveActivity) : null,
                                     Activity: activity);
             }
         }
@@ -208,8 +219,7 @@ public sealed partial class FanController
             if (readable) _curveInputC = _curveInputC is double ci ? ci + (raw - ci) * dt / (CurveSmoothSeconds + dt) : raw;
             else _curveInputC = null;
             curveIn = _curveInputC ?? 0;
-            // A light listed game runs on Desktop's profile: its lessons are Desktop's too (review, 2026-11-09).
-            var curveActivity = lightGame ? ActivityKind.Desktop : activity;
+            var curveActivity = CurveActivity;
             curve = CurveFor(curveActivity);
             curveDemand = readable ? curve.PercentAt(curveIn) : _range.Max;
             var limits = votes.Skip(1).Where(v => v.Error > 0).ToList();

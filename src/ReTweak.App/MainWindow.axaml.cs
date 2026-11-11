@@ -371,7 +371,9 @@ public sealed partial class MainWindow : Window
         var autoCurve = ViewModel.AutoCurve;
         // The learned curve too: a point that moved redraws it (rounded, so the dot's tick-to-tick moves don't).
         var key = (w, h, (FanOptions?)o, ViewModel.FanActivity, ViewModel.FanProfile,
-                   (autoCurve is null ? "" : string.Join(",", autoCurve.Select(p => Math.Round(p)))) + $"|{ViewModel.FanZeroRpmZone}|{ViewModel.FanZeroRpmStopped}");
+                   (autoCurve is null ? "" : string.Join(",", autoCurve.Select(p => Math.Round(p)))) + $"|{ViewModel.FanZeroRpmZone}|{ViewModel.FanZeroRpmStopped}"
+                   // whole degrees: the ceiling follows the live core-hotspot spread, which jitters tick to tick
+                   + $"|{ViewModel.FanCurveActivity}|{Math.Round(ViewModel.FanChartCeilingC ?? 0)}|{Math.Round(ViewModel.FanChartTargetC ?? 0)}");
         if (_dragCurve is null && _fanChartKey == key && _fanNowDot is not null)
         {
             PlaceNowDot(_fanNowDot, o);
@@ -459,12 +461,16 @@ public sealed partial class MainWindow : Window
         {
             // No curve: Auto finds the speed itself. Show the target for the current activity, its dead band
             // and the ceiling.
-            var activity = ViewModel.FanActivity;
+            var activity = ViewModel.FanCurveActivity; // a light lobby runs on Desktop's curve and target: say so
             var priority = ViewModel.FanProfile.Priority;
             var tune = FanOptions.SmartTuning.For(priority);
             double target = ViewModel.FanProfile.TargetHotspotC;
-            if (o.CeilingC > 0)
-                canvas.Children.Add(Rule(X(o.CeilingC), top, X(o.CeilingC), bottom, Palette.Critical, 1.5, 4, 4));
+            // The lines where they act on this axis (the controller's own), the captions in the settings' terms (review, 2026-11-10).
+            // While driving the fans only the controller's (none: no line, the setting's scale may not be this axis);
+            // another copy's chart shows the settings.
+            double? lineAt = ViewModel.FanInControl ? ViewModel.FanChartTargetC : target;
+            if (o.CeilingC > 0 && (ViewModel.FanInControl ? ViewModel.FanChartCeilingC : o.CeilingC) is double ceilAt)
+                canvas.Children.Add(Rule(X(ceilAt), top, X(ceilAt), bottom, Palette.Critical, 1.5, 4, 4));
             if (autoCurve is { Count: > 0 })
             {
                 // Curve style: the activity's learned curve (not draggable: it moves itself), flat outside its points.
@@ -474,7 +480,7 @@ public sealed partial class MainWindow : Window
                 line.Add(new Point(X(FanChartMaxC), Y(autoCurve[^1])));
                 canvas.Children.Add(new Polyline { Points = line, Stroke = Palette.Info, StrokeThickness = 2, StrokeJoin = PenLineJoin.Round });
                 for (int i = 0; i < temps.Count; i++) canvas.Children.Add(Dot(X(temps[i]), Y(autoCurve[i]), 6, Palette.Info));
-                canvas.Children.Add(Rule(X(target), top, X(target), bottom, Palette.Info, 1, 4, 3));
+                if (lineAt is double la) canvas.Children.Add(Rule(X(la), top, X(la), bottom, Palette.Info, 1, 4, 3));
                 FanChartCaption.Text = (activity == ActivityKind.Unknown ? "" : $"{activity}: ") +
                     $"Auto's learned curve, aiming the {(o.SmartInput == SmartInput.Average ? "core/hotspot average" : "hotspot")} at {target:F0} °C " +
                     "(dashed line). It lowers itself while the card stays cooler and rises while it runs warmer" +
@@ -491,14 +497,17 @@ public sealed partial class MainWindow : Window
                 Glide(_fanRealRing);
                 return;
             }
-            var band = new Rectangle
+            if (lineAt is double at)
             {
-                Width = Math.Max(1, X(target + tune.DeadbandC) - X(target - tune.DeadbandC)), Height = h,
-                Fill = Palette.Info, Opacity = 0.12,
-            };
-            Place(band, X(target - tune.DeadbandC), top);
-            canvas.Children.Add(band);
-            canvas.Children.Add(Rule(X(target), top, X(target), bottom, Palette.Info, 2, 4, 3));
+                var band = new Rectangle
+                {
+                    Width = Math.Max(1, X(at + tune.DeadbandC) - X(at - tune.DeadbandC)), Height = h,
+                    Fill = Palette.Info, Opacity = 0.12,
+                };
+                Place(band, X(at - tune.DeadbandC), top);
+                canvas.Children.Add(band);
+                canvas.Children.Add(Rule(X(at), top, X(at), bottom, Palette.Info, 2, 4, 3));
+            }
             caption = (activity == ActivityKind.Unknown ? "" : $"{activity}: ") +
                       $"Auto holds the {(o.SmartInput == SmartInput.Average ? "core/hotspot average" : "hotspot")} at {target:F0} °C ({priority}, blue line)" +
                       (o.CeilingC > 0 ? $" and keeps the hotspot under {o.CeilingC:F0} °C (red line)." : ".") +

@@ -231,6 +231,12 @@ public sealed record AppSettings
             problems.Add("Auto's 0 RPM gap was brought into 1-15 °C");
             fans = fans with { SmartIdleStopGapC = double.IsNaN(fans.SmartIdleStopGapC) ? 5 : Math.Clamp(fans.SmartIdleStopGapC, 1, 15) };
         }
+        // The stop temperature too: one value out of 25-70 lost the mode, the curve and every target (review, 2026-11-10).
+        if (fans is not null && fans.SmartIdleStopBelowC is < 25 or > 70 or double.NaN)
+        {
+            problems.Add("Auto's 0 RPM temperature was brought into 25-70 °C");
+            fans = fans with { SmartIdleStopBelowC = double.IsNaN(fans.SmartIdleStopBelowC) ? new FanOptions().SmartIdleStopBelowC : Math.Clamp(fans.SmartIdleStopBelowC, 25, 70) };
+        }
         string? fanProblem;
         try { fanProblem = fans is null || fans.Curve is null || fans.Activities is null ? "missing" : fans.Validate(); }
         catch (Exception ex) { fanProblem = ex.Message; }
