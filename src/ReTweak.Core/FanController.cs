@@ -200,6 +200,12 @@ public sealed partial class FanController : IDisposable
     private long _ticks, _modelLastTick; // ticks so far (any mode), and the one _modelLastC is from
     /// <summary>The target Auto steers towards right now, on its steering input's scale (before easing); null outside Auto.</summary>
     public double? SmartTargetC { get; private set; }
+    /// <summary>Auto's target and hotspot ceiling on the chart's x axis (its input; Curve style's offset without a
+    /// hotspot), from its last tick; null outside Auto or without the readings.</summary>
+    public double? ChartTargetC { get; private set; }
+    public double? ChartCeilingC { get; private set; }
+    /// <summary>The activity whose learned curve Auto used on its last tick (Desktop for a light listed game).</summary>
+    public ActivityKind CurveActivity { get; private set; }
     private bool _usedModel;         // the model is correcting the table this tick
     private double _modelOffset;     // the model's correction to the table, eased in (fan %)
     private const double ModelEaseSeconds = 120;
@@ -353,6 +359,7 @@ public sealed partial class FanController : IDisposable
         _lastTick = now;
         _ticks++;
         if (o.Mode != FanMode.Smart) SmartTargetC = null;
+        (ChartTargetC, ChartCeilingC) = (null, null); // only a tick that reaches Auto's steering draws them (blocked, no reading: none)
         // Before any early return: PowerEmergency ends a cut only when this goes false, and a stale "true" left
         // there by an early return kept a cut on for good after a switch to Driver mode (audit, 2026-10-22).
         string? failsafe = Failsafe(o, temps);

@@ -448,7 +448,8 @@ public sealed partial class MainViewModel : Observable, IDisposable
             return;
         }
         var st = _control.Tick(s)!; // fans exist: checked above
-        FanTempC = st.SourceTempC ?? s.CoreTempC;
+        // Auto's chart is on its input: a status without one (a refused write) put the raw core there (review, 2026-11-10).
+        FanTempC = st.SourceTempC ?? (st.Mode == FanMode.Smart ? null : s.CoreTempC);
         // Unelevated, Auto is simply the driver's curve; mention the safety net quietly instead of
         // nagging with the restart button (that's for Fixed and Curve, which can't work at all).
         bool autoUnelevated = st.Mode == FanMode.Driver && !Elevation.IsAdmin;
@@ -525,12 +526,17 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public ((double StopC, double BackOnC)? Zone, bool Stopped) FanZeroRpm =>
         _control.InControl && _fan?.Status is { } st ? (st.ZeroRpmZone, st.ZeroRpmStopped) : (null, false);
     public bool FanFailsafeActive => _fan?.FailsafeActive ?? false;
+    /// <summary>Auto's target and ceiling on the chart's axis, while this copy drives the fans.</summary>
+    public double? FanChartTargetC => _control.InControl ? _fan?.ChartTargetC : null;
+    public double? FanChartCeilingC => _control.InControl ? _fan?.ChartCeilingC : null;
+    /// <summary>Whose curve and profile Auto runs on (Desktop for a light listed game), for the chart's caption.</summary>
+    public ActivityKind FanCurveActivity => _fan?.CurveActivity ?? ActivityKind.Unknown;
     public bool FanZeroRpmStopped => _control.InControl && (_fan?.Status.ZeroRpmStopped ?? false);
     /// <summary>Auto's learned curve for the activity now (Curve style), on <see cref="LearnedCurve.TempsC"/>; null otherwise.</summary>
     /// At 0 RPM, after a refused write, or in a copy that isn't driving the fans, the status has none: the curve this copy
     /// holds for the activity then, so the chart doesn't fall back to Target style's (review, 2026-11-09).
     public IReadOnlyList<double>? AutoCurve => FanOptions is { Mode: FanMode.Smart, SmartStyle: SmartStyle.Curve } && _fan is { } f
-        ? f.Status.Curve ?? (_control.InControl ? f.CurveCopy(FanActivity) : null) : null; // another copy's curve isn't in effect
+        ? f.Status.Curve ?? (_control.InControl ? f.CurveCopy(f.CurveActivity) : null) : null; // another copy's curve isn't in effect
     /// <summary>From the controller, not worked out again here: a light listed game runs on the Desktop profile.</summary>
     public ActivityProfile FanProfile => _fan?.SmartProfile ?? new ActivityProfile(FanOptions.SmartTargetHotspotC, FanOptions.SmartPriority, 3);
     /// <summary>Which sensors Auto can use: more with PawnIO (hotspot, its sensors, memory chips).</summary>

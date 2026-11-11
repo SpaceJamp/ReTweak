@@ -749,6 +749,55 @@ static class Simulate
                   gapLoaded.SmartIdleStopGapC == 1 && gapLoaded.FailsafeTempC == 80, $"gap {gapLoaded.SmartIdleStopGapC}, core failsafe {gapLoaded.FailsafeTempC}");
         }
         finally { File.Delete(gapFile); File.Delete(gapFile + ".bad"); }
+        // Review of the graph and settings (2026-11-10): each line where the controller acts, on the chart's axis.
+        string stopFile = Path.Combine(Path.GetTempPath(), $"retweak-stop-{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(stopFile, "{ \"Fans\": { \"SmartIdleStopBelowC\": 75, \"FailsafeTempC\": 80 } }");
+            var stopLoaded = AppSettings.Load(stopFile).Fans;
+            Check("0 RPM temperature: out of range in settings.json is clamped, not a reason to reset the whole fan section",
+                  stopLoaded.SmartIdleStopBelowC == 70 && stopLoaded.FailsafeTempC == 80, $"stop {stopLoaded.SmartIdleStopBelowC}, core failsafe {stopLoaded.FailsafeTempC}");
+        }
+        finally { File.Delete(stopFile); File.Delete(stopFile + ".bad"); }
+        double? ChartLines(FanOptions opts, FanTemps temps, Func<FanController, double?> read)
+        {
+            var ff = new FakeFans();
+            using var fc = ff.Make(opts, range: (30, 100));
+            for (int t = 0; t < 5; t++) { ff.Now += TimeSpan.FromSeconds(1); fc.Tick(temps); }
+            return read(fc);
+        }
+        var busy = new ActivitySample(95, 50, 0, 0, 0.65, true, "Frostpunk");
+        var avgOpts = gamingOpts with { SmartInput = SmartInput.Average };
+        double? avgCeil = ChartLines(avgOpts, new FanTemps(50, 60, null, 60.5, 0.65, Activity: busy), f => f.ChartCeilingC);
+        double? hotCeil = ChartLines(gamingOpts, new FanTemps(50, 60, null, 60.5, 0.65, Activity: busy), f => f.ChartCeilingC);
+        Check("Chart: the hotspot ceiling sits half the core-hotspot spread lower on the average's axis, at itself on the hotspot's",
+              avgCeil == 75 && hotCeil == 80, $"average axis {avgCeil} (80 - 5), hotspot axis {hotCeil}");
+        double? coreCurveCeil = ChartLines(avgOpts, new FanTemps(50, null, null, null, 0.65, Activity: busy), f => f.ChartCeilingC);
+        double? coreTargetCeil = ChartLines(gamingOpts with { SmartStyle = SmartStyle.Target }, new FanTemps(50, null, null, null, 0.65, Activity: busy), f => f.ChartCeilingC);
+        Check("Chart: without a hotspot the ceiling is the core's (80 - 8), plus the curve's offset in Curve style",
+              coreCurveCeil == 76 && coreTargetCeil == 72, $"Curve, average offset {coreCurveCeil}; Target style {coreTargetCeil}");
+        double? coreTarget = ChartLines(gamingOpts with { SmartStyle = SmartStyle.Target }, new FanTemps(50, null, null, null, 0.65, Activity: busy), f => f.ChartTargetC);
+        double? hotTarget = ChartLines(gamingOpts with { SmartStyle = SmartStyle.Target }, new FanTemps(50, 60, null, 60.5, 0.65, Activity: busy), f => f.ChartTargetC);
+        Check("Chart: Target style without a hotspot draws the target on the core's scale (Gaming 68 - 8), where Auto steers",
+              coreTarget == 60 && hotTarget == 68, $"core {coreTarget}, hotspot {hotTarget}");
+        var hotGame = gamingOpts with
+        {
+            SmartStyle = SmartStyle.Target,
+            Activities = new Dictionary<ActivityKind, ActivityProfile>(gamingOpts.Activities) { [ActivityKind.Gaming] = new(100, SmartPriority.Tight, 5) },
+        };
+        double? cappedTarget = ChartLines(hotGame, new FanTemps(50, null, null, null, 0.65, Activity: busy), f => f.ChartTargetC);
+        Check("Chart: the target line is capped under the failsafe like the steering (core 100 - 8 = 92, held at 88 - 3)",
+              cappedTarget == hotGame.FailsafeTempC - 3, $"line at {cappedTarget}, failsafe {hotGame.FailsafeTempC}");
+        var refusedFans = new FakeFans();
+        using (var fc = refusedFans.Make(gamingOpts with { Games = ["RobloxPlayerBeta"] }, range: (30, 100)))
+        {
+            var lobby = new FanTemps(44, 50, null, 50.5, 0.1, Activity: new ActivitySample(10, 5, 0, 0, 0.1, false, "RobloxPlayerBeta"));
+            for (int t = 0; t < 10; t++) { refusedFans.Now += TimeSpan.FromSeconds(1); fc.Tick(lobby); }
+            refusedFans.Refuse = "driver reset";
+            for (int t = 0; t < 10; t++) { refusedFans.Now += TimeSpan.FromSeconds(1); fc.Tick(lobby with { CoreC = 58, HotspotC = 64, HotspotMaxC = 64.5 }); } // warmer: a new speed to write
+            Check("Chart: after a refused write the curve to show is still the lobby's (Desktop's), not Unknown's",
+                  fc.Status.Curve is null && fc.CurveActivity == ActivityKind.Desktop, $"status curve {(fc.Status.Curve is null ? "none" : "set")}, curve activity {fc.CurveActivity}");
+        }
         // The dashboard puts the dot where the curve is at the input: the same lookup the controller uses.
         var lookup = new LearnedCurve(30, 100);
         lookup.Learn(64, 68);
