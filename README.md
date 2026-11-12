@@ -184,7 +184,8 @@ controller below):
 - The ceiling, the failsafes and the memory, memory-chip and VRM limits still watch each sensor: when one is over its
   target, Auto's controller runs for it and the fans get the higher of that and the curve.
 - The dashboard shows the activity's curve, the target (dashed) and where the card is now. The curves are kept per GPU
-  in `fan-curves.json` next to `airflow.json`; **Reset what Auto learned** resets them too.
+  in `fan-curves.json` next to `airflow.json`; **Reset what Auto learned** resets them too, and so does changing Auto's
+  input (hotspot or average), since a curve learned on one runs a few °C off on the other.
 - To fine-tune: the diagnostic log (Events or more) has a **curve minute** a minute (the curve, fan average and changes,
   input against target, how long a limit was over its target, and every reason a window couldn't learn) and a **curve learned** /
   **curve kept** line per window. `ReTweak.Cli --curve-report` sums them up per activity.

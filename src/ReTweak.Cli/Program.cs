@@ -360,7 +360,7 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
     }
     // Your choice about the boost cap stands in a test: the defaults wrote it even with it turned off.
     else if (mode.Equals("curve", StringComparison.OrdinalIgnoreCase)) settings = new() { Fans = new() { Mode = FanMode.Curve }, CapAtRatedBoost = AppSettings.Load().CapAtRatedBoost };
-    else if (mode.Equals("smart", StringComparison.OrdinalIgnoreCase)) settings = new() { Fans = new() { Mode = FanMode.Smart }, CapAtRatedBoost = AppSettings.Load().CapAtRatedBoost };
+    else if (mode.Equals("smart", StringComparison.OrdinalIgnoreCase)) settings = new() { Fans = new() { Mode = FanMode.Smart, SmartInput = AppSettings.Load().Fans.SmartInput }, CapAtRatedBoost = AppSettings.Load().CapAtRatedBoost };
     else if (int.TryParse(mode, out int pct) && pct is >= 0 and <= 100) settings = new() { Fans = new() { Mode = FanMode.Fixed, FixedPercent = pct }, CapAtRatedBoost = AppSettings.Load().CapAtRatedBoost };
     else { Console.WriteLine("Usage: --fan <0-100> | curve | smart | auto  [--duration secs]"); return 1; }
     var options = settings.Fans;

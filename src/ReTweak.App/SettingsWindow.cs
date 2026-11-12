@@ -643,11 +643,14 @@ internal sealed class SettingsWindow : Window
             // Only what was changed here goes onto the settings as they are now: the tray, the dashboard or the CLI may
             // have changed others while this was open, and saving the copy from when it opened undid them.
             AppSettings? saved = null;
+            string? notSaved = null; // in use but not written (unreadable file, failed save)
             if (problem is null)
             {
-                saved = AppSettings.Update(latest => AppSettings.Merge(latest, current, updated), current, out string? why);
-                // A rule the merge broke (something changed elsewhere meanwhile), an unreadable file or a failed save.
-                if (why is not null) problem = $"Not saved: {why}";
+                saved = AppSettings.Update(latest => AppSettings.Merge(latest, current, updated), current, out string? why, out bool inForce);
+                // A rule the merge broke (something changed elsewhere meanwhile): stay open. An unreadable file or a failed
+                // save: in use anyway, like the dashboard's quick settings, and said once the window has closed.
+                if (why is not null && !inForce) problem = $"Not saved: {why}";
+                else notSaved = why;
             }
 
             // The logon task after the settings are saved: before, a refused save left it changed while saying "Not saved".
@@ -671,7 +674,8 @@ internal sealed class SettingsWindow : Window
                 // Saved either way: the main window gets them, and the start-up problem is said once the dialog has closed.
                 if (startProblem is not null) Diag.Warn(DiagCategory.Settings, "autostart not changed", new { startProblem });
                 if (startProblem is not null && Owner is Window owner)
-                    Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = Message(owner, "Settings saved", startProblem));
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = Message(owner, notSaved is null ? "Settings saved" : "Settings in use, not saved",
+                                                                                  notSaved is null ? startProblem : $"{notSaved}. {startProblem}"));
             }
             if (problem is not null)
             {
@@ -683,6 +687,9 @@ internal sealed class SettingsWindow : Window
                 error.Box.BringIntoView();
                 return; // stay open so the user can fix it
             }
+            // Said once, after any start-up message: a second one over the first hid it (review, 2026-11-10).
+            if (notSaved is not null && startProblem is null && Owner is Window notSavedOwner)
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = Message(notSavedOwner, "Settings in use, not saved", notSaved));
             Close(saved);
         };
     }
