@@ -109,14 +109,14 @@ public sealed class ConnectorSampler : IDisposable
         if (raw is null)
         {
             Diag.Warn(DiagCategory.Connector, "connector read failed");
-            Alerts.ReadFailed(uptime);
+            Alerts.ReadFailed();
             return;
         }
         if (_lastRaw is not null && raw.Pins.SequenceEqual(_lastRaw.Pins))
         {
             // Reads succeed but the chip hasn't published anything new.
             // A chip at idle repeats itself: an RTX 5080 showed gaps of 10-24 s under 120 W, 66 against 1 under load (logs, 2026-11-05).
-            Alerts.NoNewData(uptime, StaleQuiet(_lastRaw.TotalAmps, BoardWatts, uptime - _lastChange, Alerts.Options.MinLoadAmpsForBalance));
+            Alerts.NoNewData(StaleQuiet(_lastRaw.TotalAmps, BoardWatts, uptime - _lastChange, Alerts.Options.MinLoadAmpsForBalance));
             return;
         }
 

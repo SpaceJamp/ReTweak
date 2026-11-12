@@ -177,6 +177,9 @@ public sealed partial class MainWindow : Window
             if (cut.IsChecked != ViewModel.Settings.ConnectorPowerCut) cut.IsChecked = ViewModel.Settings.ConnectorPowerCut;
             if (_linuxTray.ToolTipText != ViewModel.TrayText) _linuxTray.ToolTipText = ViewModel.TrayText;
         }
+        // As Windows' menu: not while another copy (the service) drives the fans, no cut without power limits (review).
+        foreach (var m in modes) m.IsEnabled = ViewModel.FanControlsEnabled;
+        cut.IsEnabled = ViewModel.FanControlsEnabled && (ViewModel.PowerLimitInfo is not null || ViewModel.Settings.ConnectorPowerCut); // on: still switchable off
         Refresh();
         ViewModel.FanChanged += Refresh;
         Closed += (_, _) => _linuxTray.Dispose();
@@ -206,26 +209,33 @@ public sealed partial class MainWindow : Window
         {
             Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
             {
-                bool tray = await LinuxDesktop.HasTrayHostAsync();
+                // Our icon too: a host that came up after the start has no icon of ours, and hiding left no way back (review).
+                bool tray = _linuxTray is not null && await LinuxDesktop.HasTrayHostAsync();
+                if (_exiting) return; // Exit chosen from the tray meanwhile: it's closing, don't hide it or ask
                 // No tray, so no Exit item: the first close minimizes, the next one exits. Minimizing every time left no
                 // way to stop it (review, 2026-11-09).
                 if (!tray && _minimizedForNoTray) { ExitApp(); return; }
+                await TellOnce(tray ? "It's in the tray. Choose Exit in the icon's menu to stop."
+                                    : "It's minimized (there's no tray to put it in). Close it again to stop.");
+                if (_exiting) return;
                 if (tray) Hide();
                 else { WindowState = WindowState.Minimized; _minimizedForNoTray = true; }
-                TellOnce(tray ? "It's in the tray. Choose Exit in the icon's menu to stop."
-                              : "It's minimized (there's no tray to put it in). Close it again to stop.");
             });
         }
         else
-        {
-            Hide();
-            TellOnce("It's in the notification area. Right-click the icon and choose Exit to stop.");
-        }
-        void TellOnce(string where)
+            Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
+            {
+                await TellOnce("It's in the notification area. Right-click the icon and choose Exit to stop.");
+                if (!_exiting) Hide();
+            });
+        // With notifications off the notice went nowhere and the flag said it was told: asked in the window instead, before
+        // it hides (review, 2026-11-11).
+        async Task TellOnce(string where)
         {
             if (_toldAboutTray) return;
             _toldAboutTray = true;
-            Notifications.ShowInfo("ReTweak is still monitoring", where);
+            if (Notifications.Enabled) Notifications.ShowInfo("ReTweak is still monitoring", where);
+            else await SettingsWindow.Message(this, "ReTweak is still monitoring", where);
         }
     }
 

@@ -96,6 +96,14 @@ public sealed class GpuControl : IDisposable
         };
     }
 
+    /// <summary>An offset found on the card at start, to count as applied: null for none (0, or no reading). Public for the simulation.</summary>
+    public static int? LeftOnCard(int? onCard, bool ours) => ours && onCard is int o && o != 0 ? o : null;
+
+    /// <summary>Whether to write the power cut this tick: when it starts, and again while it's on but the driver refused it
+    /// (it was tried once, and a refusal left full power for the whole emergency, review 2026-11-11). Public for the simulation.</summary>
+    public static bool WriteCut(bool cutStarts, bool cutActive, bool lastFailed, bool retryDue) => cutStarts || cutActive && lastFailed && retryDue;
+    private long _nextCutRetry; // every 5 s, not every tick: a refusal that lasts was retried and logged each second (review)
+
     /// <summary>Applies settings live: fan options and the power limit.</summary>
     public void Apply(AppSettings settings)
     {
@@ -105,6 +113,11 @@ public sealed class GpuControl : IDisposable
         // A limit an earlier run held that isn't yours (an activity's, a cut), left by a crash or End task: treat it as
         // ours, so yours goes back even at 100 %, which the start otherwise leaves alone (review, 2026-11-01).
         if (!_appliedOnce && InControl && ReadHeld() is int held) _powerLimitApplied = held;
+        // A core offset our undervolt left on the card (its cap's marker says so) is ours: with 0 set, the start left +200
+        // there and then took the cap off over it, an overclock (review, 2026-11-11). Known, the 0 is written before the cap
+        // comes off. Without our marker it's another tool's, left alone as before.
+        if (!_appliedOnce && InControl)
+            _coreOffsetApplied = LeftOnCard(_monitor.ClockOffset(_gpu, memory: false)?.Offset, ours: File.Exists(CapHeldFile)) ?? _coreOffsetApplied;
         // A cap an earlier run set stays on the card after exit (until a reboot): with none wanted now (the setting turned off
         // by --set, or in Settings without ReTweak running), remove it at start instead of leaving the card capped.
         bool capMaybeLeft = !_appliedOnce && File.Exists(CapHeldFile);
@@ -267,9 +280,6 @@ public sealed class GpuControl : IDisposable
     private int WantedPowerLimit => EffectivePowerLimit(_settings, Fan?.SmartProfile);
 
     /// <summary>
-    /// The undervolt's clock cap to hold now (MHz): the activity's own, like <see cref="EffectivePowerLimit"/>; otherwise yours.
-    /// </summary>
-    /// <summary>
     /// The clock cap to hold now (MHz), or null for none: the undervolt's (or the activity's), and never above the rated
     /// boost while <see cref="AppSettings.CapAtRatedBoost"/> is on and the driver reports it.
     /// </summary>
@@ -296,6 +306,9 @@ public sealed class GpuControl : IDisposable
     /// <summary>The card's rated boost clock (MHz), or null where the driver won't say (Linux).</summary>
     public int? RatedBoost => _monitor.RatedCoreClocks(_gpu)?.Boost;
 
+    /// <summary>
+    /// The undervolt's clock cap to hold now (MHz): the activity's own, like <see cref="EffectivePowerLimit"/>; otherwise yours.
+    /// </summary>
     public static int EffectiveCap(AppSettings s, ActivityProfile? profile) =>
         s.Fans.Mode == FanMode.Smart && s.Fans.AdaptToActivity && profile?.CoreClockCapMhz is int c ? c : s.CoreClockCapMhz;
 
@@ -351,7 +364,6 @@ public sealed class GpuControl : IDisposable
         return error is null;
     }
 
-    /// <summary>Sets a clock offset when it changes, clamped to the driver's range. 0 at startup leaves the card alone, like the power limit.</summary>
     /// <summary>
     /// Sets the undervolt's core clock cap (the card's lowest clock up to <paramref name="mhz"/>, never above its own top
     /// clock), or removes it with 0. Off at startup leaves the card alone, like the offsets. The cap stays on while a
@@ -386,6 +398,7 @@ public sealed class GpuControl : IDisposable
                    new { mhz, cap, range = $"{min}-{max}", undervolt = _settings.UndervoltEnabled, boostCap = _settings.CapAtRatedBoost, error });
     }
 
+    /// <summary>Sets a clock offset when it changes, clamped to the driver's range. 0 at startup leaves the card alone, like the power limit.</summary>
     private void ApplyClockOffset(bool memory, int mhz, ref int? applied, bool changed = false)
     {
         if (!InControl || mhz == applied || (applied is null && mhz == 0 && !changed)) return;
@@ -472,13 +485,22 @@ public sealed class GpuControl : IDisposable
                                 TimeSpan.FromMilliseconds(Environment.TickCount64));
         // A restore that failed (the driver refused, or no limits for a tick) is tried again each tick, not just once.
         if (!_cuts.Active && !step.Restore && _powerLimitApplied == 0) ApplyPowerLimit(WantedPowerLimit);
-        if (step.Cut)
+        if (InControl && WriteCut(step.Cut, _cuts.Active, EmergencyFailed, Environment.TickCount64 >= _nextCutRetry))
         {
+            bool retry = !step.Cut;
             string? error = _monitor.SetPowerLimitPercent(_gpu, 0, out double watts); // 0 % clamps to the driver's minimum
             EmergencyWatts = watts;
             EmergencyFailed = error is not null;
-            _powerLimitApplied = 0; // so the restore always puts the user's limit back, even 100 %
-            RememberHeld(0);
+            if (error is not null) _nextCutRetry = Environment.TickCount64 + 5000;
+            // Only once it's really cut: a refused cut counted as one, and the restore said the limit "couldn't be put
+            // back yet" when it had never moved (review, 2026-11-11). So the restore puts yours back, even 100 %.
+            if (error is null) { _powerLimitApplied = 0; RememberHeld(0); }
+            if (retry && error is null)
+            {
+                Diag.Warn(DiagCategory.Fan, "power cut set on a retry", new { watts = Math.Round(watts) });
+                Notice?.Invoke("ReTweak: power cut now in place", $"The power limit is down to {watts:F0} W after the driver refused it at first.");
+                EmergencyChanged?.Invoke();
+            }
             if (step.HailMary == PowerEmergency.Action.Cut)
             {
                 Diag.Warn(DiagCategory.Fan, "emergency power cut", new { watts = Math.Round(watts), error, status = st?.Text });
@@ -514,7 +536,6 @@ public sealed class GpuControl : IDisposable
         if (step.HailMary != PowerEmergency.Action.None || step.Connector != PowerEmergency.Action.None) EmergencyChanged?.Invoke();
     }
 
-    /// <summary>What Auto learned about this card (airflow table, thermal model, its correction), to airflow.json, thermal.json and airflow-residual.json.</summary>
     /// <summary>
     /// Forgets what Auto learned about this card, here and in the saved files (Settings → Auto), say after a new cooler, a
     /// repaste or a new case: the model and table follow slowly otherwise. The error, or null.
@@ -536,6 +557,7 @@ public sealed class GpuControl : IDisposable
         return error is null ? null : $"it was reset here but not saved ({error}); the next save retries";
     }
 
+    /// <summary>What Auto learned about this card (airflow table, thermal model, its correction), to airflow.json, thermal.json and airflow-residual.json.</summary>
     private void SaveLearned(DiagLevel level = DiagLevel.Info)
     {
         // Only the ReTweak driving the fans: an unelevated window put its stale copy back over the other's learning, and
@@ -571,7 +593,6 @@ public sealed class GpuControl : IDisposable
         _claim?.Dispose();
     }
 
-    /// <summary>The control claim, or null if another process holds it. Public for the simulation.</summary>
     /// <summary>Another process holds the control claim (checked without taking it).</summary>
     internal static bool OtherControls()
     {
@@ -587,6 +608,7 @@ public sealed class GpuControl : IDisposable
     }
 
     /// <param name="name">A mutex name on Windows, the lock file's path elsewhere.</param>
+    /// <summary>The control claim, or null if another process holds it. Public for the simulation.</summary>
     public static IDisposable? TryClaim(string name)
     {
         if (!OperatingSystem.IsWindows())

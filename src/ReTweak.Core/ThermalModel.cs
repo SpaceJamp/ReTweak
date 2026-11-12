@@ -109,7 +109,7 @@ public sealed class ThermalModel
         Samples++;
     }
 
-    /// <summary>Everything the model learned, for saving between sessions (ThermalStore).</summary>
+    /// <summary>Everything the model learned, for saving between sessions (AirflowStore.SaveThermal).</summary>
     public ThermalModelState State =>
         new([.. _theta], [.. Enumerable.Range(0, N * N).Select(k => _p[k / N, k % N])], RoomC, Samples, FanExponent);
 

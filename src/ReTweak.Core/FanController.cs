@@ -213,7 +213,6 @@ public sealed partial class FanController : IDisposable
     private bool _usedModel;         // the model is correcting the table this tick
     private double _modelOffset;     // the model's correction to the table, eased in (fan %)
     private const double ModelEaseSeconds = 120;
-    public string ActivityReason => _activity.Reason;
     /// <summary>The activity profile Auto used on its last tick (after the light-game rule), or null outside Auto.</summary>
     public ActivityProfile? SmartProfile { get; private set; }
     private string? _blocked;        // write failed; retried after BlockedRetry unless it was a permission error
@@ -368,6 +367,7 @@ public sealed partial class FanController : IDisposable
 
     private FanStatus TickCore(FanTemps temps)
     {
+        temps = Finite(temps);
         ObjectDisposedException.ThrowIf(_disposed, this);
         var o = _options;
         var now = _clock();
@@ -534,7 +534,19 @@ public sealed partial class FanController : IDisposable
         t.CoreC >= o.FailsafeTempC ? $"core {t.CoreC:F0} °C is at the {o.FailsafeTempC:F0} °C failsafe"
         : t.HotspotPeakC >= o.FailsafeHotspotC ? $"hotspot {t.HotspotPeakC:F0} °C is at the {o.FailsafeHotspotC:F0} °C failsafe"
         : t.MemoryC >= o.FailsafeMemoryC ? $"memory {t.MemoryC:F0} °C is at the {o.FailsafeMemoryC:F0} °C failsafe"
+        // At their limits too: they only voted, so the fans climbed at the ramp rate from wherever they were (review, 2026-11-11).
+        : t.VrmMaxC >= o.VrmLimitC ? $"VRM {t.VrmMaxC:F0} °C is at its {o.VrmLimitC:F0} °C limit"
+        : t.MemoryChipMaxC >= o.MemoryChipLimitC ? $"memory chips {t.MemoryChipMaxC:F0} °C are at their {o.MemoryChipLimitC:F0} °C limit"
         : null;
+
+    /// <summary>A reading that isn't a number counts as none: NaN slipped past the null checks, stuck in the smoothing for good
+    /// and never tripped a failsafe (every comparison with NaN is false) (review, 2026-11-11).</summary>
+    private static FanTemps Finite(FanTemps t)
+    {
+        static double? F(double? v) => v is double d && double.IsFinite(d) ? d : null;
+        return t with { CoreC = F(t.CoreC), HotspotC = F(t.HotspotC), MemoryC = F(t.MemoryC), HotspotMaxC = F(t.HotspotMaxC),
+                        PowerFraction = F(t.PowerFraction), MemoryChipMaxC = F(t.MemoryChipMaxC), VrmMaxC = F(t.VrmMaxC) };
+    }
 
     /// <summary>Speeds up right away; slows down only once the curve still allows it <see cref="FanOptions.HysteresisC"/> warmer.</summary>
     private int CurveTarget(FanOptions o, double temp)

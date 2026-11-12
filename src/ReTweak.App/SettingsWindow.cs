@@ -25,7 +25,13 @@ internal sealed class SettingsWindow : Window
         var o = current.Alerts;
         // Avalonia's inputs have no Header: each control's caption, added when it's laid out (see Field).
         var headers = new Dictionary<Control, string>();
-        T H<T>(T control, string header) where T : Control { headers[control] = header; return control; }
+        // The caption is its name for screen readers too: shown as a separate TextBlock, ~60 controls had none (review).
+        T H<T>(T control, string header) where T : Control
+        {
+            headers[control] = header;
+            Avalonia.Automation.AutomationProperties.SetName(control, header);
+            return control;
+        }
 
         var startState = Autostart.State;
         var autostart = new ToggleSwitch

@@ -159,7 +159,8 @@ Four modes, on the dashboard and in Settings:
   hotspot, memory or the hottest of them. Speed changes are ramped and the temperature averaged, so the fans don't step
   on short spikes. Optional 0 RPM below a temperature you choose.
 
-Every mode that writes goes to full speed at a core, hotspot or memory **failsafe** (88 / 105 / 100 °C by default).
+Every mode that writes goes to full speed at a core, hotspot or memory **failsafe** (88 / 105 / 100 °C by default),
+and at the memory-chip and VRM limits (105 °C each, with PawnIO).
 
 ### Auto
 

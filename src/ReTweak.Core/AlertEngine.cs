@@ -128,7 +128,7 @@ public sealed class AlertEngine
         get { lock (_lock) return _states.Values.Where(s => s.Current is not null).Select(s => s.Current!).OrderByDescending(a => a.Severity).ToList(); }
     }
 
-    public void ReadFailed(TimeSpan uptime)
+    public void ReadFailed()
     {
         lock (_lock)
         {
@@ -141,7 +141,7 @@ public sealed class AlertEngine
     }
 
     /// <summary>Reads succeed but return the same frame as before.</summary>
-    public void NoNewData(TimeSpan uptime, TimeSpan sinceLastChange)
+    public void NoNewData(TimeSpan sinceLastChange)
     {
         lock (_lock)
         {

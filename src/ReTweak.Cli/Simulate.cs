@@ -131,7 +131,7 @@ static class Simulate
         bool fired = false;
         engine.Raised += a => { if (a.Key == "stale") { fired = true; Console.WriteLine($"  {a.Severity} {a.Title}: {a.Detail}"); } };
         for (double t = 0; t <= 12; t += 0.1)
-            engine.NoNewData(TimeSpan.FromSeconds(t), TimeSpan.FromSeconds(t));
+            engine.NoNewData(TimeSpan.FromSeconds(t));
         if (!fired) _failures++;
         Console.WriteLine($"  {(fired ? "PASS" : "FAIL")}: stale-data alert {(fired ? "fired" : "never fired")}");
     }
@@ -784,6 +784,69 @@ static class Simulate
                   $"input {backIn}, curves {backCurves?.Count}, unsaved input {noneIn?.ToString() ?? "none"}");
         }
         finally { Directory.Delete(inputDir, true); }
+        // Audit, 2026-11-11.
+        var auditGame = new ActivitySample(95, 50, 0, 0, 0.65, true, "Frostpunk");
+        Check("Start: an offset left on the card counts as applied, so a 0 set meanwhile is written before the cap comes off",
+              GpuControl.LeftOnCard(200, ours: true) == 200 && GpuControl.LeftOnCard(0, true) is null && GpuControl.LeftOnCard(null, true) is null
+              && GpuControl.LeftOnCard(200, ours: false) is null, // another tool's offset (no cap marker of ours) is left alone
+              $"ours +200 -> {GpuControl.LeftOnCard(200, true)}, 0 -> {GpuControl.LeftOnCard(0, true)?.ToString() ?? "none"}, another tool's -> {GpuControl.LeftOnCard(200, false)?.ToString() ?? "none"}");
+        Check("Power cut: written when it starts, and again every 5 s while on after the driver refused it",
+              GpuControl.WriteCut(true, true, false, false) && GpuControl.WriteCut(false, true, true, true) && !GpuControl.WriteCut(false, true, true, false)
+              && !GpuControl.WriteCut(false, true, false, true) && !GpuControl.WriteCut(false, false, true, true),
+              "start, refused-and-on when due; not before the retry is due, done-and-on or off");
+        var nanFans = new FakeFans();
+        using (var fc = nanFans.Make(gamingOpts, range: (30, 100)))
+        {
+            // The desktop: its Quiet profile smooths the input, where a NaN stuck (Gaming's Tight one doesn't smooth).
+            var game = new ActivitySample(22, 10, 0, 0, 0.10, false, "explorer");
+            for (int t = 0; t < 5; t++) { nanFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(double.NaN, double.NaN, null, double.NaN, 0.10, Activity: game)); }
+            for (int t = 0; t < 60; t++) { nanFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(40, 46, null, 46.5, 0.10, Activity: game)); }
+            int? afterNaN = fc.Status.Percent;
+            nanFans.Now += TimeSpan.FromSeconds(1);
+            fc.Tick(new FanTemps(95, double.NaN, null, double.NaN, 0.65, Activity: game));
+            Check("NaN readings count as none: good readings bring the fans back off 100 %, and a NaN hotspot doesn't hide a hot core",
+                  afterNaN < 100 && fc.Status.Percent == 100 && fc.Status.Text.Contains("core"), $"after NaN then 58 °C: {afterNaN} %; core 95 °C: {fc.Status.Percent} % \"{fc.Status.Text}\"");
+        }
+        var vrmFans = new FakeFans();
+        using (var fc = vrmFans.Make(gamingOpts, range: (30, 100)))
+        {
+            for (int t = 0; t < 10; t++) { vrmFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(50, 58, null, 58.5, 0.65, VrmMaxC: 70, Activity: auditGame)); }
+            int before = fc.Status.Percent ?? 0;
+            vrmFans.Now += TimeSpan.FromSeconds(1);
+            fc.Tick(new FanTemps(50, 58, null, 58.5, 0.65, VrmMaxC: gamingOpts.VrmLimitC + 1, Activity: auditGame));
+            Check("Failsafe: a VRM at its limit sends the fans straight to 100 %, not up at the ramp rate",
+                  before < 100 && fc.Status.Percent == 100 && fc.Status.Text.Contains("VRM"), $"{before} % -> {fc.Status.Percent} % \"{fc.Status.Text}\"");
+        }
+        var guardFans = new FakeFans();
+        var guardOpts = gamingOpts with { SmartIdleStop = true, SmartIdleStopBelowC = 40 };
+        using (var fc = guardFans.Make(guardOpts, range: (30, 100)))
+        {
+            var idleSample = new ActivitySample(1, 2, 0, 0, 0.05, false, "explorer");
+            var cool = new FanTemps(33, 36, null, 36.5, 0.05, Activity: idleSample);
+            for (int t = 0; t < 30; t++) { guardFans.Now += TimeSpan.FromSeconds(1); fc.Tick(cool); }
+            bool stopped = fc.ZeroRpmStopped;
+            fc.Options = guardOpts with { SmartIdleStop = false };
+            for (int t = 0; t < 5; t++) { guardFans.Now += TimeSpan.FromSeconds(1); fc.Tick(cool); }
+            fc.Options = guardOpts;
+            bool againSoon = false;
+            for (int t = 0; t < 20; t++) { guardFans.Now += TimeSpan.FromSeconds(1); fc.Tick(cool); againSoon |= fc.ZeroRpmStopped; }
+            Check("0 RPM: once the fans come back, by any route (here 0 RPM turned off and on), they run a minute before stopping again",
+                  stopped && !againSoon, $"stopped first {stopped}, stopped again within 20 s {againSoon}");
+        }
+        var stepFans = new FakeFans();
+        using (var fc = stepFans.Make(gamingOpts, range: (30, 100)))
+        {
+            // Steady 62 °C on the hotspot against Gaming's 68: each 3-minute window steps the curve down 2 %, under the 5 % hold.
+            var steadyGame = new FanTemps(55, 62, null, 62.5, 0.65, Activity: auditGame);
+            int? firstStep = null, fanAtStep = null;
+            fc.CurveDecided += d => { if (d.Step is not null && firstStep is null) firstStep = 1; };
+            int st = 0;
+            for (; st < 400 && firstStep is null; st++) { stepFans.Now += TimeSpan.FromSeconds(1); fc.Tick(steadyGame); fanAtStep = fc.Status.Percent; }
+            for (int i = 0; i < 15; i++) { stepFans.Now += TimeSpan.FromSeconds(1); fc.Tick(steadyGame); }
+            Check("Curve: a learning step reaches the fans at once, not held back by the 5 % output hold until the next window",
+                  firstStep is not null && fc.CurveTick is { } ct && Math.Abs((fc.Status.Percent ?? 0) - ct.DemandPercent) < 1,
+                  $"step after {st} s; fans {fanAtStep} % at the step, {fc.Status.Percent} % 15 s later, curve wants {fc.CurveTick?.DemandPercent:F1} %");
+        }
         // Review of the graph and settings (2026-11-10): each line where the controller acts, on the chart's axis.
         string stopFile = Path.Combine(Path.GetTempPath(), $"retweak-stop-{Guid.NewGuid():N}.json");
         try
@@ -2190,7 +2253,7 @@ static class Simulate
 
         var hot = RunPlant(smart, _ => 300, 3, startC: 104);
         bool failsafeHit = hot.Statuses.Any(s => s.Text.StartsWith("Full speed")) && hot.FanPercent.Contains(100);
-        Check("Auto (smart): hotspot failsafe still goes straight to 100%", failsafeHit, hot.Statuses.First(s => s.Text.StartsWith("Full") || true).Text);
+        Check("Auto (smart): hotspot failsafe still goes straight to 100%", failsafeHit, hot.Statuses.First().Text);
 
         var denied = RunPlant(smart, _ => 300, 3, refuse: true);
         Check("Auto (smart) without administrator rights", denied.Statuses[^1].NeedsAdmin && denied.FanPercent.All(f => f == 30), denied.Statuses[^1].Text);
