@@ -109,6 +109,9 @@ public sealed partial class FanController : IDisposable
     }
 
     private readonly Dictionary<ActivityKind, LearnedCurve> _curves = [];
+    /// <summary>The Auto input the curves were learned on (saved with them); null until known (an older file: then the first
+    /// settings' input). A different one starts them over.</summary>
+    public SmartInput? CurvesInput { get; private set; }
 
     /// <summary>Curve style: Auto's input smoothed over this long, so steady load gives steady fans (spec, 2026-11-09).</summary>
     public const double CurveSmoothSeconds = 15;
@@ -150,8 +153,9 @@ public sealed partial class FanController : IDisposable
     }
 
     /// <summary>The curves saved last time (fan-curves.json). One that breaks the rules stays at the start, and says so.</summary>
-    public void LoadCurves(IReadOnlyDictionary<ActivityKind, double[]>? saved)
+    public void LoadCurves(IReadOnlyDictionary<ActivityKind, double[]>? saved, SmartInput? learnedOn = null)
     {
+        lock (_gate) CurvesInput = learnedOn ?? CurvesInput;
         if (saved is null) return;
         foreach (var (activity, points) in saved)
             if (!CurveFor(activity).Load(points))
@@ -285,6 +289,18 @@ public sealed partial class FanController : IDisposable
         // Another mode, or new targets: a window from before would be judged against the wrong target (review, 2026-11-09).
         // By content: every settings save reads the file again, a new dictionary with the same targets (review, 2026-11-09).
         if (value.Mode != previous.Mode || !value.Activities.OrderBy(a => a.Key).SequenceEqual(previous.Activities.OrderBy(a => a.Key))) RestartCurve();
+        // The curves map Auto's input to fan %: learned on the hotspot they ran 2-5 °C low against the cooler average
+        // until relearned, and the other way too warm. A new input starts them over (review, 2026-11-10).
+        // Against the input the curves were learned on, not the previous settings: a change made while nothing ran (--set, the
+        // Linux service starting after the window) or lost to a crash before the save still counts (review, 2026-11-10).
+        // Only in Auto: the curves aren't in use in another mode, and a test run (--fan 50) is built on the defaults' input.
+        if (value.Mode == FanMode.Smart && CurvesInput is SmartInput learnedOn && value.SmartInput != learnedOn)
+        {
+            foreach (var c in _curves.Values) c.Reset();
+            RestartCurve();
+            Diag.Info(DiagCategory.Fan, "learned curves reset: Auto's input changed", new { from = learnedOn.ToString(), to = value.SmartInput.ToString() });
+        }
+        if (value.Mode == FanMode.Smart) CurvesInput = value.SmartInput;
         if (value.Mode != FanMode.Smart) _smartIdle = false; // back in Auto, 0 RPM is entered by its own rule (60 s guard)
         if (value.Mode != previous.Mode) // entering Auto starts afresh, not from old values: a game's envelope and look-ahead ran the fans high for 20-40 s
         {

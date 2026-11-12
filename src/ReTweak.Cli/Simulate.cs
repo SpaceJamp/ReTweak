@@ -749,6 +749,41 @@ static class Simulate
                   gapLoaded.SmartIdleStopGapC == 1 && gapLoaded.FailsafeTempC == 80, $"gap {gapLoaded.SmartIdleStopGapC}, core failsafe {gapLoaded.FailsafeTempC}");
         }
         finally { File.Delete(gapFile); File.Delete(gapFile + ".bad"); }
+        // A new Auto input starts the curves over, judged against the input they were learned on (saved with them), so a
+        // change made while nothing ran counts too; startup on the same input and other settings keep them (2026-11-10).
+        double[] learnedPts = LearnedCurve.StartPercents.Select(p => Math.Min(100, p + 5)).ToArray();
+        var fresh = new LearnedCurve(30, 100).Percents;
+        bool Starts(SmartInput? learnedOn, Action<FanController> then)
+        {
+            var at = TimeSpan.Zero;
+            using var fc = new FanController(_ => null, () => null, () => null, (30, 100), () => at);
+            fc.LoadCurves(new Dictionary<ActivityKind, double[]> { [ActivityKind.Gaming] = learnedPts }, learnedOn); // as GpuControl: load, then settings
+            then(fc);
+            return fc.CurveCopy(ActivityKind.Gaming).SequenceEqual(learnedPts);
+        }
+        bool keptAtStart = Starts(SmartInput.Average, fc => fc.Options = gamingOpts with { SmartInput = SmartInput.Average });
+        bool keptOldFile = Starts(null, fc => fc.Options = gamingOpts with { SmartInput = SmartInput.Average });
+        bool keptOnOther = Starts(SmartInput.Average, fc => { fc.Options = gamingOpts with { SmartInput = SmartInput.Average }; fc.Options = gamingOpts with { SmartInput = SmartInput.Average, CeilingC = 79 }; });
+        bool keptInTest = Starts(SmartInput.Average, fc => fc.Options = new FanOptions { Mode = FanMode.Fixed, FixedPercent = 50 }); // --fan 50: defaults' input
+        bool resetOnChange = !Starts(SmartInput.Average, fc => { fc.Options = gamingOpts with { SmartInput = SmartInput.Average }; fc.Options = gamingOpts with { SmartInput = SmartInput.Hotspot }; });
+        bool resetWhileOff = !Starts(SmartInput.Hotspot, fc => fc.Options = gamingOpts with { SmartInput = SmartInput.Average }); // --set while nothing ran
+        Check("Curve: a new Auto input starts the learned curves over (also one set while nothing ran); same input, other settings and other modes keep them",
+              keptAtStart && keptOldFile && keptOnOther && keptInTest && resetOnChange && resetWhileOff,
+              $"kept: startup {keptAtStart}, old file {keptOldFile}, other setting {keptOnOther}, Fixed test {keptInTest}; reset: change {resetOnChange}, set while off {resetWhileOff}");
+        string inputDir = Path.Combine(Path.GetTempPath(), $"retweak-curves-input-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(inputDir);
+            AirflowStore.SaveCurves("Sim GPU", new() { [ActivityKind.Gaming] = learnedPts }, DiagLevel.Debug, inputDir, SmartInput.Average);
+            var backIn = AirflowStore.LoadCurvesInput("Sim GPU", inputDir);
+            var backCurves = AirflowStore.LoadCurves("Sim GPU", inputDir);
+            AirflowStore.SaveCurves("Sim GPU", new() { [ActivityKind.Gaming] = learnedPts }, DiagLevel.Debug, inputDir);
+            var noneIn = AirflowStore.LoadCurvesInput("Sim GPU", inputDir);
+            Check("Curve: fan-curves.json keeps the input beside the curves, and the curves read back without it as an activity",
+                  backIn == SmartInput.Average && backCurves is { Count: 1 } && backCurves[ActivityKind.Gaming].SequenceEqual(learnedPts) && noneIn is null,
+                  $"input {backIn}, curves {backCurves?.Count}, unsaved input {noneIn?.ToString() ?? "none"}");
+        }
+        finally { Directory.Delete(inputDir, true); }
         // Review of the graph and settings (2026-11-10): each line where the controller acts, on the chart's axis.
         string stopFile = Path.Combine(Path.GetTempPath(), $"retweak-stop-{Guid.NewGuid():N}.json");
         try
@@ -1971,18 +2006,20 @@ static class Simulate
         {
             var inForce = new AppSettings { PowerLimitPercent = 85 };
             File.WriteAllText(updFile, "{ broken");
-            var onBroken = AppSettings.Update(s => s with { ConnectorPowerCut = true }, inForce, out string? brokenWhy, updFile);
+            var onBroken = AppSettings.Update(s => s with { ConnectorPowerCut = true }, inForce, out string? brokenWhy, out bool brokenInForce, updFile);
             bool fileLeft = File.ReadAllText(updFile) == "{ broken";
             new AppSettings { Fans = new FanOptions { FailsafeHotspotC = 95 } }.Save(updFile); // the CLI lowered the failsafe
             var windowOpened = new AppSettings { Fans = new FanOptions { FailsafeHotspotC = 105 } };
             var windowEdited = windowOpened with { Fans = windowOpened.Fans with { SmartTargetHotspotC = 98 } };
-            var refusedMerge = AppSettings.Update(l => AppSettings.Merge(l, windowOpened, windowEdited), windowOpened, out string? mergeWhy, updFile);
+            var refusedMerge = AppSettings.Update(l => AppSettings.Merge(l, windowOpened, windowEdited), windowOpened, out string? mergeWhy, out bool mergeInForce, updFile);
             var fine = AppSettings.Update(s => s with { PowerLimitPercent = 90 }, windowOpened, out string? fineWhy, updFile);
             updOk = onBroken is { PowerLimitPercent: 85, ConnectorPowerCut: true } && brokenWhy is not null && fileLeft
                     && mergeWhy is not null && refusedMerge.Fans.FailsafeHotspotC == 95 && refusedMerge.Fans.SmartTargetHotspotC != 98
-                    && fineWhy is null && fine.PowerLimitPercent == 90 && AppSettings.Load(updFile).PowerLimitPercent == 90;
+                    && fineWhy is null && fine.PowerLimitPercent == 90 && AppSettings.Load(updFile).PowerLimitPercent == 90
+                    // what the Settings window goes by: an unreadable file's change is in force, a refused one isn't (2026-11-10)
+                    && brokenInForce && !mergeInForce;
             updDetail = $"broken file: power {onBroken.PowerLimitPercent} %, cut {onBroken.ConnectorPowerCut}, file left {fileLeft}; " +
-                        $"rule-breaking merge refused: {mergeWhy ?? "no"}; clean change saved: {fineWhy ?? "yes"}";
+                        $"in force {brokenInForce}; rule-breaking merge refused: {mergeWhy ?? "no"}, in force {mergeInForce}; clean change saved: {fineWhy ?? "yes"}";
         }
         finally { File.Delete(updFile); File.Delete(updFile + ".bad"); }
         Check("Settings: Update keeps the settings in force for an unreadable file and refuses a rule-breaking merge", updOk, updDetail);

@@ -371,8 +371,14 @@ public sealed record AppSettings
     /// - the save itself failed: the change is in force for this session.
     /// </summary>
     /// <param name="path">This user's settings.json by default; the simulation passes its own.</param>
-    public static AppSettings Update(Func<AppSettings, AppSettings> change, AppSettings current, out string? error, string? path = null)
+    public static AppSettings Update(Func<AppSettings, AppSettings> change, AppSettings current, out string? error, string? path = null) =>
+        Update(change, current, out error, out _, path);
+
+    /// <param name="inForce">False only when the change broke a rule and nothing changed; true when it's in force, saved or
+    /// not (the Settings window applied nothing over an unreadable file while the dashboard's quick settings did, review).</param>
+    public static AppSettings Update(Func<AppSettings, AppSettings> change, AppSettings current, out string? error, out bool inForce, string? path = null)
     {
+        inForce = false;
         bool existed = File.Exists(path ?? FilePath); // before Load: a file created in between must not count as read
         var disk = Load(path);
         bool unreadable = LoadProblems.Any(p => p.StartsWith("settings.json unreadable", StringComparison.Ordinal));
@@ -380,6 +386,7 @@ public sealed record AppSettings
         var basis = unreadable || !existed ? current : disk;
         var updated = change(basis);
         if (updated.Problem() is { } problem) { error = problem; return basis; }
+        inForce = true;
         if (unreadable)
         {
             error = $"settings.json can't be read, so this change isn't saved: {string.Join("; ", LoadProblems)}";

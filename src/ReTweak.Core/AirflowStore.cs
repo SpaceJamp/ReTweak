@@ -44,9 +44,21 @@ public static class AirflowStore
         return curves;
     }
 
-    public static string? SaveCurves(string gpu, Dictionary<ActivityKind, double[]> curves, DiagLevel level = DiagLevel.Info, string? folder = null) =>
-        Save("fan-curves.json", gpu, curves.ToDictionary(c => c.Key.ToString(), c => c.Value.Select(p => Math.Round(p, 3)).ToArray()),
-             "learned fan curves", level, folder);
+    /// <summary>Which Auto input the curves were learned on, saved beside them as <c>"SmartInput": [n]</c>: a number list like
+    /// the curves, so an older build reading the file skips it as a name that isn't an activity. Null: not saved (older file).</summary>
+    public static SmartInput? LoadCurvesInput(string gpu, string? folder = null) =>
+        Load<Dictionary<string, double[]?>>("fan-curves.json", gpu, "learned fan curves", folder) is { } named
+        && named.TryGetValue(InputKey, out var v) && v is [var n] && Enum.IsDefined((SmartInput)(int)n) && n == (int)n ? (SmartInput)(int)n : null;
+
+    private const string InputKey = "SmartInput";
+
+    public static string? SaveCurves(string gpu, Dictionary<ActivityKind, double[]> curves, DiagLevel level = DiagLevel.Info, string? folder = null,
+                                     SmartInput? input = null)
+    {
+        var named = curves.ToDictionary(c => c.Key.ToString(), c => c.Value.Select(p => Math.Round(p, 3)).ToArray());
+        if (input is SmartInput i) named[InputKey] = [(int)i];
+        return Save("fan-curves.json", gpu, named, "learned fan curves", level, folder);
+    }
 
     private static T? Load<T>(string file, string gpu, string what, string? folder = null) where T : class
     {
