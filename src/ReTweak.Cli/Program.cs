@@ -27,6 +27,9 @@ using ReTweak.Core;
 var diagLevel = args.Contains("--debug") ? DiagLevel.Trace : args.Contains("--run") ? RunDiagLevel() : DiagLevel.Off;
 // The followed file through the follower's timed read: a FIFO there blocked the service here, before any fan, power or
 // cut was applied (review, 2026-11-03).
+// Exit handlers run in the order added: --run moves this after its own, or systemctl stop closed the log before the
+// session's last lines (energy, the learned save, a power-restore warning) were written (review, 2026-11-11).
+static void ShutdownLog(object? sender, EventArgs e) => Diag.Shutdown();
 static DiagLevel RunDiagLevel() => OperatingSystem.IsLinux() && new SettingsFollower() is { FollowedPath: not null } f
     ? f.Initial()?.DiagnosticsLevel ?? DiagLevel.Off : AppSettings.Load().DiagnosticsLevel;
 if (diagLevel != DiagLevel.Off)
@@ -41,7 +44,7 @@ if (diagLevel != DiagLevel.Off)
     }
     if (diagFolder.Length > 0) Diag.Configure(diagLevel, diagFolder);
     Diag.Info(DiagCategory.App, "cli started", new { args, admin = Environment.IsPrivilegedProcess });
-    AppDomain.CurrentDomain.ProcessExit += (_, _) => Diag.Shutdown();
+    AppDomain.CurrentDomain.ProcessExit += ShutdownLog;
     if (diagFolder.Length > 0) Console.WriteLine($"Diagnostic log: {diagFolder}");
 }
 
@@ -162,6 +165,7 @@ if (gtIdx >= 0)
         return;
     }
     string settingsFile = (OperatingSystem.IsLinux() ? ServiceLink.FollowedSettings(out _) : null) ?? AppSettings.FilePath;
+    if (RootIntoUserFile(settingsFile) is { } refuse) { Console.WriteLine($"Not imported: {refuse}"); Environment.ExitCode = 1; return; }
     try
     {
         var gt = GpuTweakProfile.Read(args[gtIdx + 1]);
@@ -200,9 +204,8 @@ if (exportIdx >= 0 || importIdx >= 0)
     string file = args[idx + 1];
     // The service follows the window's file once turned on from it (Linux): that's the one in use.
     string settingsFile = (OperatingSystem.IsLinux() ? ServiceLink.FollowedSettings(out _) : null) ?? AppSettings.FilePath;
-    string? why;
-    if (export) why = AppSettings.ExportSaved(file, settingsFile);
-    else if (AppSettings.Import(file, AppSettings.Load(settingsFile), out why) is { } imported)
+    string? why = export ? AppSettings.ExportSaved(file, settingsFile) : RootIntoUserFile(settingsFile);
+    if (!export && why is null && AppSettings.Import(file, AppSettings.Load(settingsFile), out why) is { } imported)
         AppSettings.Update(_ => imported, imported, out why, settingsFile);
     Console.WriteLine(why is null ? (export ? $"Exported {settingsFile} to {file}."
                                            : $"Imported {file} into {settingsFile}. A running --run or app picks it up when restarted.")
@@ -317,6 +320,12 @@ do
     if (watch) { Thread.Sleep(1000); Console.WriteLine(); }
 } while (watch);
 
+// Root writing your settings.json under your home: the folder is yours, so it could be swapped for a link between the
+// check and the write, and Linux has no folder hold to stop it (review, 2026-11-11). It's your file: write it as you.
+static string? RootIntoUserFile(string file) =>
+    OperatingSystem.IsLinux() && Environment.IsPrivilegedProcess && file != AppSettings.FilePath
+        ? $"run this without sudo: {file} is your own settings file, and root won't write into your folder" : null;
+
 static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = false)
 {
     var gpu = monitor.Gpus.FirstOrDefault(g => monitor.FanCount(g.Index) > 0);
@@ -407,7 +416,9 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
     if (connector is not null) control.Connector = alerts; // ConnectorPowerCut acts on these
     var done = new ManualResetEventSlim();
     Console.CancelKeyPress += (_, e) => { e.Cancel = true; done.Set(); };
+    AppDomain.CurrentDomain.ProcessExit -= ShutdownLog;
     AppDomain.CurrentDomain.ProcessExit += (_, _) => control.Dispose(); // console closed: still hand the fans back
+    AppDomain.CurrentDomain.ProcessExit += ShutdownLog;
 
     Console.WriteLine($"Controlling {gpu.Name} fans ({options.Mode}, failsafe {options.FailsafeTempC:F0} °C" +
                       (saved ? $", power limit {settings.PowerLimitPercent} %" : "") + $"){(GpuControl.CanWrite ? "" : " - read-only: run as admin/root to write")}. Ctrl+C to stop.");

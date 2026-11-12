@@ -43,6 +43,7 @@ public partial class App : Application
         if (!first)
         {
             if (OperatingSystem.IsWindows()) TrayIcon.SignalRunningInstance(); // bring the running copy to the front instead
+            else AskToShow();
             desktop.Shutdown();
             return;
         }
@@ -110,7 +111,40 @@ public partial class App : Application
                        findings.Where(x => x.Status != CheckStatus.Pass).Select(x => new { x.Area, x.Title, status = x.Status.ToString(), x.Detail }));
         });
         if (!minimized) _window.Show();
+        if (!OperatingSystem.IsWindows() && _window is MainWindow main) ListenToShow(main);
     }
+
+    // Linux: a second start asks the running copy to show itself, as Windows' window message does; it only shut down, so
+    // the menu entry did nothing while ReTweak sat in the tray (review, 2026-11-11). A pipe in this user's name.
+    private static string ShowPipe => $"ReTweak-show-{Environment.UserName}";
+
+    private static void AskToShow()
+    {
+        try
+        {
+            using var pipe = new System.IO.Pipes.NamedPipeClientStream(".", ShowPipe, System.IO.Pipes.PipeDirection.Out);
+            pipe.Connect(1000);
+        }
+        catch (Exception ex) { Diag.Info(DiagCategory.App, "couldn't ask the running copy to show itself", new { ex.Message }); }
+    }
+
+    private static void ListenToShow(MainWindow window) => Task.Run(async () =>
+    {
+        while (true)
+        {
+            try
+            {
+                using var pipe = new System.IO.Pipes.NamedPipeServerStream(ShowPipe, System.IO.Pipes.PipeDirection.In, 1);
+                await pipe.WaitForConnectionAsync();
+                Avalonia.Threading.Dispatcher.UIThread.Post(window.ShowFromTray);
+            }
+            catch (Exception ex)
+            {
+                Diag.Info(DiagCategory.App, "show-window pipe failed; trying again in 30 s", new { ex.Message });
+                await Task.Delay(TimeSpan.FromSeconds(30));
+            }
+        }
+    });
 
     /// <summary>A normal copy is exiting (asked to, or after starting this one); take its place once it has.</summary>
     private static bool WaitForPreviousInstance(Mutex mutex, TimeSpan timeout)

@@ -202,7 +202,12 @@ public sealed partial class FanController
                                     Activity: activity);
             }
         }
-        else _smartIdle = false;
+        else
+        {
+            // Left by a game, a failsafe or 0 RPM turned off: the minute's guard still applies (review, 2026-11-11).
+            if (_smartIdle) _idleExitAt = _clock();
+            _smartIdle = false;
+        }
 
         // Curve style: the fans follow the activity's learned curve on the input smoothed over 15 s; the PI below only runs
         // for a limit (memory, chips, VRM, core, the ceiling) over its own target, and can only add fan (spec, 2026-11-09).
@@ -254,6 +259,9 @@ public sealed partial class FanController
                     double[] before = [.. curve.Percents];
                     double? step = curve.Learn(avg, curveTarget);
                     CurveDecided?.Invoke(new CurveDecision(curveActivity, avg, curveTarget, step, before, [.. curve.Percents]));
+                    // A step is under the 5 % output hold: held, it never reached the fans, and the next window saw the same
+                    // temperature and stepped again, 6 % before they moved (review, 2026-11-11).
+                    if (step is not null) (curveDemand, _heldDemand) = (readable ? curve.PercentAt(curveIn) : _range.Max, null); // this tick on the new curve
                     ResetWindow(curveActivity);
                 }
             }

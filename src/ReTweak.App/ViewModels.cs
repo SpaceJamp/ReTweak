@@ -289,8 +289,8 @@ public sealed partial class MainViewModel : Observable, IDisposable
         Apply(settings);
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += (_, _) => PollGpu();
+        PollGpu(); // before the timer: a throw here left it polling a disposed monitor behind the error window (review)
         _timer.Start();
-        PollGpu();
         // Last: started before the control and Apply, a throw there left its thread reading a disposed monitor (review).
         _sampler?.Start();
     }

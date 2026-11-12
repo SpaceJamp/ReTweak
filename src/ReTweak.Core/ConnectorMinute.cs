@@ -3,7 +3,7 @@ namespace ReTweak.Core;
 /// <summary>
 /// One minute of the 12V-2x6 connector, summed up for the Info-level log: the worst of each thing the alerts watch. Kept
 /// for weeks, a cable or contact getting worse shows as these creeping up long before an alert; the 10-a-second frames
-/// in the Detailed log rotate away within days. Imbalance and spread only count under load (MinLoadAmps), as for the alerts.
+/// in the Detailed log rotate away within days. Imbalance and spread only count under load (MinLoadAmpsForBalance), as for the alerts.
 /// </summary>
 public sealed record ConnectorMinuteSummary(
     int Frames, double MaxPinAmps, int MaxAmpsPin, double MinPinVolts, int MinVoltsPin,
