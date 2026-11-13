@@ -9,7 +9,7 @@ public static class CurveReport
 {
     public sealed record ActivityReport(string Activity, double Minutes, double FanChangesPerMinute, double? FanAvg, double InputAvgC,
                                         double TargetC, double LimitMinutes, int StepsDown, int StepsUp, int Kept,
-                                        IReadOnlyList<(string Reason, int Ticks)> TopBlocked, double[] LatestCurve);
+                                        IReadOnlyList<(string Reason, int Ticks)> TopBlocked, double[] LatestCurve, double TopC = 72);
 
     private sealed class Acc
     {
@@ -17,6 +17,7 @@ public static class CurveReport
         public double LimitTicks, InputTicks;
         public double Ticks, FanTicks, Changes, Fan, Input, Target; // weighted by ticks: a minute closed early counts for less
         public double[] Curve = [];
+        public double TopC = 72;
         public Dictionary<string, int> Blocked = [];
     }
 
@@ -48,6 +49,7 @@ public static class CurveReport
                     a.Target = m.TargetC;
                     a.LimitTicks += m.LimitTicks;
                     a.Curve = m.Curve ?? a.Curve; // a damaged line
+                    a.TopC = m.TopC;
                     foreach (var (reason, n) in m.Blocked) a.Blocked[reason] = a.Blocked.GetValueOrDefault(reason) + n;
                 }
                 else if (msg is "curve learned" or "curve kept")
@@ -66,7 +68,7 @@ public static class CurveReport
                 kv.Value.FanTicks > 0 ? Math.Round(kv.Value.Fan / kv.Value.FanTicks, 1) : null,
                 Math.Round(kv.Value.InputTicks > 0 ? kv.Value.Input / kv.Value.InputTicks : 0, 1), kv.Value.Target, Math.Round(kv.Value.LimitTicks / 60, 1),
                 kv.Value.Down, kv.Value.Up, kv.Value.Kept,
-                kv.Value.Blocked.OrderByDescending(b => b.Value).Take(3).Select(b => (b.Key, b.Value)).ToList(), kv.Value.Curve))
+                kv.Value.Blocked.OrderByDescending(b => b.Value).Take(3).Select(b => (b.Key, b.Value)).ToList(), kv.Value.Curve, kv.Value.TopC))
             .OrderByDescending(r => r.Minutes).ToList();
     }
 
@@ -96,7 +98,7 @@ public static class CurveReport
     public static void Print(IReadOnlyList<ActivityReport> report, TextWriter w)
     {
         if (report.Count == 0) { w.WriteLine("No Curve-style minutes in these logs yet (Auto with Auto style: Curve, diagnostics at Events or more)."); return; }
-        w.WriteLine($"Starting curve, {string.Join(" ", LearnedCurve.TempsC.Select(t => $"{t:0}°"))}:");
+        w.WriteLine($"Starting curve, {string.Join(" ", LearnedCurve.Spread(report[0].TopC).Select(t => $"{t:0}°"))}:");
         w.WriteLine($"  {string.Join(" ", LearnedCurve.StartPercents.Select(p => $"{p,3:0}"))}");
         foreach (var r in report)
         {
@@ -105,7 +107,8 @@ public static class CurveReport
                         $"{r.FanChangesPerMinute:F1} fan changes a minute, a limit over its target for {r.LimitMinutes:0.#} min");
             w.WriteLine($"  tuning: {r.StepsDown} down, {r.StepsUp} up, {r.Kept} kept in the band");
             if (r.TopBlocked.Count > 0) w.WriteLine($"  blocked most by: {string.Join(", ", r.TopBlocked.Select(b => $"{b.Reason} ({b.Ticks} s)"))}");
-            if (r.LatestCurve.Length > 0) w.WriteLine($"  curve now: {string.Join(" ", r.LatestCurve.Select(p => $"{p,3:0}"))}");
+            if (r.LatestCurve.Length > 0) w.WriteLine($"  curve now: {string.Join(" ", r.LatestCurve.Select(p => $"{p,3:0}"))}" +
+                                                      (r.TopC != report[0].TopC ? $" (45-{r.TopC:0} °C)" : ""));
         }
     }
 }

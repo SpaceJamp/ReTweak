@@ -532,7 +532,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
     /// <summary>Whose curve and profile Auto runs on (Desktop for a light listed game), for the chart's caption.</summary>
     public ActivityKind FanCurveActivity => _fan?.CurveActivity ?? ActivityKind.Unknown;
     public bool FanZeroRpmStopped => _control.InControl && (_fan?.Status.ZeroRpmStopped ?? false);
-    /// <summary>Auto's learned curve for the activity now (Curve style), on <see cref="LearnedCurve.TempsC"/>; null otherwise.</summary>
+    /// <summary>Auto's learned curve for the activity now (Curve style), on <see cref="LearnedCurve.Spread"/> of the top point; null otherwise.</summary>
     /// At 0 RPM, after a refused write, or in a copy that isn't driving the fans, the status has none: the curve this copy
     /// holds for the activity then, so the chart doesn't fall back to Target style's (review, 2026-11-09).
     public IReadOnlyList<double>? AutoCurve => FanOptions is { Mode: FanMode.Smart, SmartStyle: SmartStyle.Curve } && _fan is { } f

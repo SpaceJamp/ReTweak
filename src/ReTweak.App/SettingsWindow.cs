@@ -269,6 +269,10 @@ internal sealed class SettingsWindow : Window
         ToolTip.SetTip(smartIdleBelow, "Without a hotspot reading Auto's input is the core, and it stops 8 °C lower on it.");
         var smartIdleGap = Num("Auto: fans back on this far above it (°C)", f.SmartIdleStopGapC, 1);
         var ceiling = Num("Auto: keep the hotspot under (°C, 0 = no ceiling)", f.CeilingC, 1);
+        // The curve's last point, never learned (asked for 2026-11-12): the 10 points spread evenly from 45 °C to it.
+        var curveTopC = Num("Auto curve: top point (°C, on Auto's input)", f.SmartCurveTopC, 1);
+        var curveTopPct = Num("Auto curve: fan at the top point (%)", f.SmartCurveTopPercent, 1);
+        ToolTip.SetTip(curveTopPct, "The learned curve never goes above this. The limits (memory, VRM, the ceiling) can still push the fans higher, and the failsafes go to 100 %.");
         var adapt = new ToggleSwitch { Content = "Auto: adapt to what you're doing (idle, video, gaming, rendering)", IsChecked = f.AdaptToActivity };
         var foreground = new ToggleSwitch
         {
@@ -322,7 +326,8 @@ internal sealed class SettingsWindow : Window
             actCap[k] = H(new NumericUpDown { Increment = 15, MinWidth = 150 }, $"{k}: undervolt cap (MHz, empty or 0 = yours)");
         }
         FillActivities(f.Activities);
-        var activityGrid = Pairs(kinds.Select(k => ((Control)actTargets[k], (Control?)actStyles[k])).ToArray());
+        var activityGrid = Pairs(kinds.Chunk(2).Select(c => ((Control)actTargets[c[0]], c.Length > 1 ? (Control?)actTargets[c[1]] : null)).ToArray());
+        var activityStyles = Pairs(kinds.Chunk(2).Select(c => ((Control)actStyles[c[0]], c.Length > 1 ? (Control?)actStyles[c[1]] : null)).ToArray());
         var activityPower = Pairs(kinds.Chunk(2).Select(c => ((Control)actPower[c[0]], c.Length > 1 ? (Control?)actPower[c[1]] : null)).ToArray());
         var activityCap = Pairs(kinds.Chunk(2).Select(c => ((Control)actCap[c[0]], c.Length > 1 ? (Control?)actCap[c[1]] : null)).ToArray());
         var fanSource = H(new ComboBox
@@ -425,6 +430,7 @@ internal sealed class SettingsWindow : Window
             fanSource.SelectedIndex = (int)d.Source;
             smartHot.Value = (decimal)d.SmartTargetHotspotC; smartCore.Value = (decimal)d.SmartTargetCoreC;
             smartPriority.SelectedIndex = (int)d.SmartPriority; smartIdle.IsChecked = d.SmartIdleStop; smartIdleBelow.Value = (decimal)d.SmartIdleStopBelowC; smartIdleGap.Value = (decimal)d.SmartIdleStopGapC;
+            curveTopC.Value = (decimal)d.SmartCurveTopC; curveTopPct.Value = d.SmartCurveTopPercent;
             smartInput.SelectedIndex = (int)d.SmartInput; smartStyle.SelectedIndex = (int)d.SmartStyle;
             ceiling.Value = (decimal)d.CeilingC; adapt.IsChecked = d.AdaptToActivity; foreground.IsChecked = d.UseForegroundApp;
             games.Text = Lines(d.Games); gameFolders.Text = Lines(d.GameFolders);
@@ -452,6 +458,11 @@ internal sealed class SettingsWindow : Window
         }
         var curveFold = Fold("Curve", f.Mode == FanMode.Curve,
                              presetRow, curveGrid, Pairs((fanHyst, smoothing), (rampUp, rampDown)), zeroRpm, zeroBelow);
+        // What only Auto's older Target style really uses, out of the way (asked for 2026-11-12); open while it's in use.
+        var advancedFold = Fold("Advanced (mostly Target style)", f.SmartStyle == SmartStyle.Target,
+                                Caption("Target style steers by these. In Curve style the style and favour only set how much the input " +
+                                        "is smoothed and how hard a limit pushes; the model only feeds a limit's estimate."),
+                                activityStyles, Pairs((smartPriority, smartCore)), learnedModel);
         var assistFold = Fold("Auto safety net (Driver mode)", f.Mode == FanMode.Driver,
                               assistNote, assist, Pairs((assistHot, assistMem), (assistGap, assistBoost), (assistHold, assistMargin)));
         var exportSettings = new Button { Content = "Export…" };
@@ -523,9 +534,10 @@ internal sealed class SettingsWindow : Window
         items.AddRange([
             activityGrid,
             activityPower, activityCap,
-            Pairs((smartStyle, smartInput)), smartIdle, Pairs((smartIdleBelow, smartIdleGap)), learnedModel, resetLearned,
-            Caption("When Auto can't tell what you're doing (no load readings), it uses these:"),
-            Pairs((smartHot, smartCore), (smartPriority, null)),
+            Pairs((smartStyle, smartInput), (curveTopC, curveTopPct)), smartIdle, Pairs((smartIdleBelow, smartIdleGap)), resetLearned,
+            Caption("When Auto can't tell what you're doing (no load readings), it uses this target:"),
+            Pairs((smartHot, null)),
+            advancedFold,
             curveFold,
             Section("Failsafes (all modes that write)"), Pairs((failCore, failHot), (failMem, null)),
             assistFold,
@@ -574,7 +586,7 @@ internal sealed class SettingsWindow : Window
 
             var fanBoxes = curveTemps.Concat(curvePcts).Concat(new[]
             {
-                fanFixed, fanHyst, rampUp, rampDown, smoothing, zeroBelow, failCore, failHot, failMem, smartHot, smartCore, ceiling, smartIdleBelow, smartIdleGap,
+                fanFixed, fanHyst, rampUp, rampDown, smoothing, zeroBelow, failCore, failHot, failMem, smartHot, smartCore, ceiling, smartIdleBelow, smartIdleGap, curveTopC, curveTopPct,
                 assistHot, assistMem, assistGap, assistBoost, assistHold, assistMargin,
             }).Concat(actTargets.Values);
             if (problem is null && fanBoxes.Any(b => double.IsNaN(V(b)))) problem = "Every fan setting needs a number.";
@@ -590,6 +602,8 @@ internal sealed class SettingsWindow : Window
                 SmartLearnedModel = On(learnedModel),
                 SmartIdleStopBelowC = V(smartIdleBelow),
                 SmartIdleStopGapC = V(smartIdleGap),
+                SmartCurveTopC = V(curveTopC),
+                SmartCurveTopPercent = (int)Math.Round(V(curveTopPct)),
                 CeilingC = V(ceiling),
                 AdaptToActivity = On(adapt),
                 UseForegroundApp = On(foreground),
@@ -688,7 +702,7 @@ internal sealed class SettingsWindow : Window
                 Diag.Warn(DiagCategory.Settings, "settings not saved", new { problem });
                 error.Message.Text = problem;
                 error.Box.IsVisible = true;
-                curveFold.IsExpanded = assistFold.IsExpanded = true; // the box at fault may be folded away
+                curveFold.IsExpanded = assistFold.IsExpanded = advancedFold.IsExpanded = true; // the box at fault may be folded away
                 // It sits at the top of a long, scrolled window: Save was pressed 20+ times with it out of sight (log, 2026-10-21).
                 error.Box.BringIntoView();
                 return; // stay open so the user can fix it

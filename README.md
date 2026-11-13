@@ -170,11 +170,14 @@ each with its own tuning: Quiet, Balanced or Tight) under an **80 °C hotspot ce
 loading screens, menus and alt-tabs: it drops to Desktop a minute after the game was last seen (a video still counts as
 Video at once).
 
-**Auto style: Curve** (the default from November 2026; Settings → Auto → Auto style, or `--set Fans.SmartStyle Target` for the
-controller below):
+**Auto style: Curve** (the default from November 2026; Settings → Auto → Auto style, or `--set Fans.SmartStyle Target`
+for the controller below):
 
-- Each activity has its own **learned fan curve** on Auto's input: 10 points from 45 to 72 °C, every 3 °C, starting at
-  30 33 37 42 48 55 63 72 86 100 %. 72 °C is always 100 %; the curve never falls as the temperature rises.
+- Each activity has its own **learned fan curve** on Auto's input: 10 points from 45 °C to the **top point** (72 °C by default,
+  every 3 °C), starting at 30 33 37 42 48 55 63 72 86 100 %. The top point is yours, never learned: Settings → Auto → "Auto
+  curve: top point" (60-90 °C) and "fan at the top point" (100 % by default), which also caps the curve below it. The limits
+  can still push the fans higher and the failsafes go to 100 %. A new top reshapes the learned curves onto the new spacing
+  instead of resetting them. The curve never falls as the temperature rises.
 - The curve reads the input smoothed over 15 s; the fans move only once the curve's answer is 5 % or more away, at up to
   5 %/s up and 1.5 %/s down. Steady load gives steady fans.
 - **It learns:** after 3 minutes of steady load (one activity, power within ±5 %), it compares the average with the
@@ -228,7 +231,7 @@ controller below):
   light profiles (idle, desktop, video, a light game) the load estimate follows power averaged over about 20 s instead,
   so a few seconds' burst doesn't swing the fans.
 - **Learning:** Auto learns how much airflow your card needs at each power level, per GPU.
-- **Learned thermal model (experimental, off by default; Settings → Auto, or `--set Fans.SmartLearnedModel true`):** Auto
+- **Learned thermal model (experimental, off by default; Settings → Auto → Advanced, or `--set Fans.SmartLearnedModel true`):** Auto
   also fits a small physical model of your card while it runs: how fast power heats it and how much the fans cool it,
   relative to the room, with cooling growing faster than the fan % (fan^1.5, fixed; recursive least squares, older readings
   fading over minutes). It answers "what fan holds this

@@ -784,6 +784,56 @@ static class Simulate
                   $"input {backIn}, curves {backCurves?.Count}, unsaved input {noneIn?.ToString() ?? "none"}");
         }
         finally { Directory.Delete(inputDir, true); }
+        // Your own top point for Auto's curve (asked for 2026-11-12).
+        bool sameSpread = LearnedCurve.Spread(72).SequenceEqual(new double[] { 45, 48, 51, 54, 57, 60, 63, 66, 69, 72 }) && LearnedCurve.Spread(80)[^1] == 80;
+        var topCurve = new LearnedCurve(30, 85, 80);
+        for (int i = 0; i < 30; i++) topCurve.Learn(78, 60); // hot: steps up again and again
+        bool pinned = topCurve.Percents[^1] == 85 && topCurve.Percents.All(p => p <= 85) && topCurve.PercentAt(80) == 85 && topCurve.PercentAt(90) == 85
+                      && Math.Abs(topCurve.PercentAt(76.5) - (topCurve.Percents[8] + topCurve.Percents[9]) / 2) < 1e-9; // 76.5 halfway on the 80 °C spacing
+        Check("Curve top: the points spread from 45 °C to your top (72 as before), and learning never moves the top or goes over it",
+              sameSpread && pinned, $"72 spread same {sameSpread}; top {topCurve.Percents[^1]} %, highest {topCurve.Percents.Max()} %");
+        var topFans = new FakeFans();
+        using (var fc = topFans.Make(gamingOpts with { SmartCurveTopC = 80, SmartCurveTopPercent = 85 }, range: (30, 100)))
+        {
+            var g = fc.CurveFor(ActivityKind.Gaming);
+            bool made = g.Temps[^1] == 80 && g.Percents[^1] == 85;
+            fc.Options = gamingOpts with { SmartCurveTopC = 75, SmartCurveTopPercent = 70 };
+            bool reshaped = g.Temps[^1] == 75 && g.Percents[^1] == 70 && g.Percents.All(p => p <= 70);
+            var topGame = new ActivitySample(95, 50, 0, 0, 0.65, true, "Frostpunk");
+            topFans.Now += TimeSpan.FromSeconds(1);
+            fc.Tick(new FanTemps(70, 106, null, 106.5, 0.65, Activity: topGame));
+            Check("Curve top: the controller's curves take your top, a new one reshapes them, and a failsafe still goes to 100 %",
+                  made && reshaped && fc.Status.Percent == 100, $"made {made}, reshaped {reshaped}, failsafe {fc.Status.Percent} %");
+        }
+        string topFile = Path.Combine(Path.GetTempPath(), $"retweak-top-{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(topFile, "{ \"Fans\": { \"SmartCurveTopC\": 95, \"SmartCurveTopPercent\": 150, \"FailsafeTempC\": 80 } }");
+            var topLoaded = AppSettings.Load(topFile).Fans;
+            Check("Curve top: out of range in settings.json is clamped, not a reason to reset the fan section",
+                  topLoaded is { SmartCurveTopC: 90, SmartCurveTopPercent: 100, FailsafeTempC: 80 }, $"top {topLoaded.SmartCurveTopC} °C {topLoaded.SmartCurveTopPercent} %, core failsafe {topLoaded.FailsafeTempC}");
+        }
+        finally { File.Delete(topFile); File.Delete(topFile + ".bad"); }
+        string lowFailFile = Path.Combine(Path.GetTempPath(), $"retweak-lowfail-{Guid.NewGuid():N}.json");
+        try
+        {
+            // A hotspot failsafe of 71 °C (above every default target) was valid before the top point existed: still valid, not a reset of the fans (review).
+            File.WriteAllText(lowFailFile, "{ \"Fans\": { \"FailsafeHotspotC\": 71, \"SmartTargetHotspotC\": 60, \"FailsafeTempC\": 80 } }");
+            var lowLoaded = AppSettings.Load(lowFailFile).Fans;
+            Check("Curve top: a hotspot failsafe under the top (71 °C here) is still valid and keeps the fan section",
+                  lowLoaded is { FailsafeHotspotC: 71, FailsafeTempC: 80 }, $"hotspot failsafe {lowLoaded.FailsafeHotspotC}, core failsafe {lowLoaded.FailsafeTempC}");
+        }
+        finally { File.Delete(lowFailFile); File.Delete(lowFailFile + ".bad"); }
+        var topMinute = new CurveMinute();
+        CurveMinuteSummary? topSum = null;
+        for (int t = 0; t <= 61 && topSum is null; t++)
+            topSum = topMinute.Add(TimeSpan.FromSeconds(t), new CurveTick(ActivityKind.Gaming, 68, 64, 50, false, null, null, t, null), 50, LearnedCurve.StartPercents, 80);
+        var topLine = System.Text.Json.JsonSerializer.Serialize(new { msg = "curve minute", data = topSum });
+        var topReport = CurveReport.Read([topLine]);
+        var topText = new StringWriter();
+        CurveReport.Print(topReport, topText);
+        Check("Curve top: curve minutes carry the top, and --curve-report labels the points on it",
+              topSum?.TopC == 80 && topReport is [{ TopC: 80 }] && topText.ToString().Contains("80°"), topText.ToString().Trim());
         // Audit, 2026-11-11.
         var auditGame = new ActivitySample(95, 50, 0, 0, 0.65, true, "Frostpunk");
         Check("Start: an offset left on the card counts as applied, so a 0 set meanwhile is written before the cap comes off",

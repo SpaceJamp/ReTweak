@@ -144,6 +144,10 @@ public sealed record FanOptions
     public double SmartIdleStopBelowC { get; init; } = 50;
     /// <summary>Stopped fans come back this far above <see cref="SmartIdleStopBelowC"/> (was a fixed 5 °C until 2026-11-09).</summary>
     public double SmartIdleStopGapC { get; init; } = 5;
+    /// <summary>Curve style's last point, never learned: this temperature on Auto's input (the 10 points spread evenly from
+    /// 45 °C to it) at <see cref="SmartCurveTopPercent"/>, which also caps the curve below it (asked for 2026-11-12).</summary>
+    public double SmartCurveTopC { get; init; } = 72;
+    public int SmartCurveTopPercent { get; init; } = 100;
 
     /// <summary>Auto picks a target and style for what you're doing (<see cref="Activities"/>).</summary>
     public bool AdaptToActivity { get; init; } = true;
@@ -221,6 +225,9 @@ public sealed record FanOptions
         if (ZeroRpm && ZeroRpmBelowC >= sourceFailsafe) return "Zero RPM threshold must be below the failsafe for the curve's input.";
         if (SmartIdleStopBelowC is < 25 or > 70) return "Auto's 0 RPM threshold must be 25-70 °C.";
         if (SmartIdleStopGapC is < 1 or > 15) return "Auto's 0 RPM: the fans must come back 1-15 °C above the stop temperature.";
+        // Not tied to the failsafe: one at 72 °C or below was valid before, and a top above it only means the failsafe comes first.
+        if (SmartCurveTopC is < 60 or > 90) return "Auto's curve: the top temperature must be 60-90 °C.";
+        if (SmartCurveTopPercent is < 20 or > 100) return "Auto's curve: the fan speed at the top must be 20-100 %.";
         if (RampUpPerSecond is < 0 or > 100 || RampDownPerSecond is < 0 or > 100) return "Ramp rates must be 0-100 %/s.";
         if (SmoothingSeconds is < 0 or > 30) return "Temperature smoothing must be 0-30 s.";
         // A failsafe at or below a safety-net threshold is fine: full speed simply arrives first.
