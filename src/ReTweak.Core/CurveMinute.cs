@@ -6,7 +6,8 @@ namespace ReTweak.Core;
 /// </summary>
 public sealed record CurveMinuteSummary(
     string Activity, double TargetC, double[] Curve, double? InputAvgC, double? InputMaxC, double? FanAvg, int FanChanges, double FanTravel,
-    int HeldTicks, int LimitTicks, string? Limit, int WindowSeconds, IReadOnlyDictionary<string, int> Blocked, int Ticks = 60);
+    int HeldTicks, int LimitTicks, string? Limit, int WindowSeconds, IReadOnlyDictionary<string, int> Blocked, int Ticks = 60,
+    double TopC = 72); // the curve's top point: its 10 points spread from 45 °C to it (older logs: 72)
 
 public sealed class CurveMinute
 {
@@ -18,19 +19,20 @@ public sealed class CurveMinute
     private TimeSpan _lastNow;
     private CurveTick _lastTick;
     private double[] _lastCurve = [];
+    private double _lastTopC = 72;
     /// <summary>More than this between ticks (sleep, another mode, the log off) closes the minute.</summary>
     public static readonly TimeSpan Gap = TimeSpan.FromSeconds(5);
     private readonly Dictionary<string, int> _limits = [], _blocked = [];
 
     /// <summary>Adds one Curve-style tick; returns the summary on the tick a minute after the first one of this minute.</summary>
-    public CurveMinuteSummary? Add(TimeSpan now, CurveTick tick, int? appliedPercent, IReadOnlyList<double> curve)
+    public CurveMinuteSummary? Add(TimeSpan now, CurveTick tick, int? appliedPercent, IReadOnlyList<double> curve, double topC = 72)
     {
         // A gap or another activity closes the minute so far: one minute's ticks filed under the next activity mixed a
         // game's input and blocks into Desktop's (review, 2026-11-09).
         CurveMinuteSummary? closed = _start is not null && (now - _lastNow > Gap || tick.Activity != _lastTick.Activity) ? Summarize() : null;
         if (closed is not null) _lastFan = null;
         _start ??= now;
-        (_lastNow, _lastTick, _lastCurve) = (now, tick, curve.ToArray());
+        (_lastNow, _lastTick, _lastCurve, _lastTopC) = (now, tick, curve.ToArray(), topC);
         _ticks++;
         if (double.IsFinite(tick.InputC)) (_inputTicks, _inputSum, _inputMax) = (_inputTicks + 1, _inputSum + tick.InputC, Math.Max(_inputMax, tick.InputC));
         if (appliedPercent is int fan)
@@ -51,7 +53,7 @@ public sealed class CurveMinute
         var summary = new CurveMinuteSummary(_lastTick.Activity.ToString(), _lastTick.TargetC, _lastCurve.Select(p => Math.Round(p, 1)).ToArray(),
             _inputTicks > 0 ? Math.Round(_inputSum / _inputTicks, 1) : null, _inputTicks > 0 ? Math.Round(_inputMax, 1) : null, _fanTicks > 0 ? Math.Round(_fanSum / _fanTicks, 1) : null,
             _changes, _travel, _held, _limitTicks, _limits.Count > 0 ? _limits.MaxBy(x => x.Value).Key : null, _lastTick.WindowSeconds,
-            new Dictionary<string, int>(_blocked), _ticks);
+            new Dictionary<string, int>(_blocked), _ticks, _lastTopC);
         // The next minute carries the last fan on, so a change right at the boundary still counts once.
         (_start, _ticks, _fanTicks, _changes, _held, _limitTicks, _inputSum, _inputMax, _fanSum, _travel, _inputTicks) =
             (null, 0, 0, 0, 0, 0, 0, double.MinValue, 0, 0, 0);

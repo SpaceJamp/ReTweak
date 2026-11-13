@@ -7,7 +7,10 @@ namespace ReTweak.Core;
 /// </summary>
 public sealed class LearnedCurve
 {
-    public static IReadOnlyList<double> TempsC { get; } = [45, 48, 51, 54, 57, 60, 63, 66, 69, 72];
+    /// <summary>The default points (top 72 °C); a curve with another top has its own <see cref="Temps"/>.</summary>
+    public static IReadOnlyList<double> TempsC { get; } = Spread(72);
+    /// <summary>10 points evenly from 45 °C to <paramref name="topC"/> (72 gives 45, 48 ... 72).</summary>
+    public static double[] Spread(double topC) => [.. Enumerable.Range(0, 10).Select(i => Math.Round(45 + i * (topC - 45) / 9, 3))];
     /// <summary>Rising steadily, no flat run at the bottom and no jump at the top (the user's pick, 2026-11-09).</summary>
     public static IReadOnlyList<double> StartPercents { get; } = [30, 33, 37, 42, 48, 55, 63, 72, 86, 100];
 
@@ -16,12 +19,23 @@ public sealed class LearnedCurve
     public const double StepDownPercent = 2, StepUpPercent = 3;
 
     private readonly double[] _p = new double[10];
-    private readonly int _min, _max;
+    private int _min, _max;
+    private double[] _temps;
 
-    public LearnedCurve(int minPercent, int maxPercent)
+    /// <param name="maxPercent">The last point's speed, and the cap under it (the top point's fan %, within the fans' range).</param>
+    public LearnedCurve(int minPercent, int maxPercent, double topC = 72)
     {
-        (_min, _max) = (minPercent, maxPercent);
+        (_min, _max, _temps) = (minPercent, maxPercent, Spread(topC));
         Reset();
+    }
+
+    public IReadOnlyList<double> Temps => _temps;
+
+    /// <summary>A new top point: the 10 values keep their shape on the new spacing, pulled under a lower top speed.</summary>
+    public void Reshape(int maxPercent, double topC)
+    {
+        (_max, _temps) = (Math.Max(_min, maxPercent), Spread(topC));
+        Tidy(up: true);
     }
 
     public IReadOnlyList<double> Percents => _p;
@@ -32,17 +46,18 @@ public sealed class LearnedCurve
         Tidy(up: true);
     }
 
-    public double PercentAt(double tempC) => PercentAt(_p, tempC);
+    public double PercentAt(double tempC) => PercentAt(_p, tempC, _temps);
 
     /// <summary>Fan % on these 10 points at <paramref name="tempC"/>: linear between them, flat beyond the ends. The dashboard
     /// uses it on the status's copy of the curve, so its dot sits where the controller's curve is.</summary>
-    public static double PercentAt(IReadOnlyList<double> points, double tempC)
+    public static double PercentAt(IReadOnlyList<double> points, double tempC, IReadOnlyList<double>? temps = null)
     {
-        if (tempC <= TempsC[0]) return points[0];
-        if (tempC >= TempsC[^1]) return points[^1];
+        var t = temps ?? TempsC;
+        if (tempC <= t[0]) return points[0];
+        if (tempC >= t[^1]) return points[^1];
         int i = 0;
-        while (TempsC[i + 1] < tempC) i++;
-        double f = (tempC - TempsC[i]) / (TempsC[i + 1] - TempsC[i]);
+        while (t[i + 1] < tempC) i++;
+        double f = (tempC - t[i]) / (t[i + 1] - t[i]);
         return points[i] + f * (points[i + 1] - points[i]);
     }
 
@@ -57,9 +72,9 @@ public sealed class LearnedCurve
         if (step == 0) return null;
         int last = _p.Length - 1;
         int lo = 0;
-        while (lo + 1 < TempsC.Count && TempsC[lo + 1] <= avgTempC) lo++;
-        // Below 45 °C the first point is the nearest; from 69 °C the 69 °C point (72 °C is pinned).
-        int hi = avgTempC < TempsC[0] ? 0 : Math.Min(lo + 1, last - 1);
+        while (lo + 1 < _temps.Length && _temps[lo + 1] <= avgTempC) lo++;
+        // Below 45 °C the first point is the nearest; past the last-but-one, that one (the top is pinned).
+        int hi = avgTempC < _temps[0] ? 0 : Math.Min(lo + 1, last - 1);
         lo = Math.Min(lo, last - 1);
         for (int i = 0; i < last; i++)
         {

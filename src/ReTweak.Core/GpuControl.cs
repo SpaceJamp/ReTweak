@@ -219,7 +219,7 @@ public sealed class GpuControl : IDisposable
             var o = Fan.Options;
             double? target = o.Mode != FanMode.Smart ? null : Fan.SmartProfile?.TargetHotspotC; // the one actually used (light-game rule included)
             if (Fan.CurveTick is { } ct
-                && _curveMinute.Add(TimeSpan.FromMilliseconds(Environment.TickCount64), ct, st.Percent, Fan.CurveCopy(ct.Activity)) is { } curveSummary)
+                && _curveMinute.Add(TimeSpan.FromMilliseconds(Environment.TickCount64), ct, st.Percent, Fan.CurveCopy(ct.Activity), _settings.Fans.SmartCurveTopC) is { } curveSummary)
                 Diag.Info(DiagCategory.Fan, "curve minute", curveSummary);
             if (_minute.Add(TimeSpan.FromMilliseconds(Environment.TickCount64), s, st, Fan.FailsafeActive, target) is { } summary)
             {

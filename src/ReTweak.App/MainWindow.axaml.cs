@@ -484,12 +484,12 @@ public sealed partial class MainWindow : Window
             if (autoCurve is { Count: > 0 })
             {
                 // Curve style: the activity's learned curve (not draggable: it moves itself), flat outside its points.
-                var temps = LearnedCurve.TempsC;
+                var temps = LearnedCurve.Spread(o.SmartCurveTopC); // your top point's spacing, as the controller's
                 var line = new List<Point> { new(X(FanChartMinC), Y(autoCurve[0])) };
                 line.AddRange(temps.Select((c, i) => new Point(X(c), Y(autoCurve[i]))));
                 line.Add(new Point(X(FanChartMaxC), Y(autoCurve[^1])));
                 canvas.Children.Add(new Polyline { Points = line, Stroke = Palette.Info, StrokeThickness = 2, StrokeJoin = PenLineJoin.Round });
-                for (int i = 0; i < temps.Count; i++) canvas.Children.Add(Dot(X(temps[i]), Y(autoCurve[i]), 6, Palette.Info));
+                for (int i = 0; i < temps.Length; i++) canvas.Children.Add(Dot(X(temps[i]), Y(autoCurve[i]), 6, Palette.Info));
                 if (lineAt is double la) canvas.Children.Add(Rule(X(la), top, X(la), bottom, Palette.Info, 1, 4, 3));
                 FanChartCaption.Text = (activity == ActivityKind.Unknown ? "" : $"{activity}: ") +
                     $"Auto's learned curve, aiming the {(o.SmartInput == SmartInput.Average ? "core/hotspot average" : "hotspot")} at {target:F0} °C " +
@@ -572,7 +572,7 @@ public sealed partial class MainWindow : Window
         // Only while the curve drives the fans: at 0 RPM or with the driver in charge, the dot shows the real speed alone.
         bool onCurve = _fanRealRing is not null && ViewModel.FanAppliedPercent is not null && !ViewModel.FanZeroRpmStopped
                        && !ViewModel.FanFailsafeActive; // a failsafe runs them at 100 %, not on the curve
-        double dotPct = onCurve && ViewModel.AutoCurve is { Count: 10 } curve ? LearnedCurve.PercentAt(curve, now) : pct;
+        double dotPct = onCurve && ViewModel.AutoCurve is { Count: 10 } curve ? LearnedCurve.PercentAt(curve, now, LearnedCurve.Spread(o.SmartCurveTopC)) : pct;
         Place(dot, FanX(now) - dot.Width / 2, FanY(dotPct) - dot.Height / 2);
         if (_fanRealRing is { } ring)
         {

@@ -231,6 +231,16 @@ public sealed record AppSettings
             problems.Add("Auto's 0 RPM gap was brought into 1-15 °C");
             fans = fans with { SmartIdleStopGapC = double.IsNaN(fans.SmartIdleStopGapC) ? 5 : Math.Clamp(fans.SmartIdleStopGapC, 1, 15) };
         }
+        // The curve's top point too, for the same reason (2026-11-12).
+        if (fans is not null && (fans.SmartCurveTopC is < 60 or > 90 || double.IsNaN(fans.SmartCurveTopC) || fans.SmartCurveTopPercent is < 20 or > 100))
+        {
+            problems.Add("Auto's curve top was brought into 60-90 °C and 20-100 %");
+            fans = fans with
+            {
+                SmartCurveTopC = double.IsNaN(fans.SmartCurveTopC) ? new FanOptions().SmartCurveTopC : Math.Clamp(fans.SmartCurveTopC, 60, 90),
+                SmartCurveTopPercent = Math.Clamp(fans.SmartCurveTopPercent, 20, 100),
+            };
+        }
         // The stop temperature too: one value out of 25-70 lost the mode, the curve and every target (review, 2026-11-10).
         if (fans is not null && fans.SmartIdleStopBelowC is < 25 or > 70 or double.NaN)
         {

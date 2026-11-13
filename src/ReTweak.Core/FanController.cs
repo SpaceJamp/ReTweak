@@ -109,6 +109,7 @@ public sealed partial class FanController : IDisposable
     }
 
     private readonly Dictionary<ActivityKind, LearnedCurve> _curves = [];
+    private int CurveTopPercent(FanOptions o) => Math.Clamp(o.SmartCurveTopPercent, _range.Min, _range.Max);
     /// <summary>The Auto input the curves were learned on (saved with them); null until known (an older file: then the first
     /// settings' input). A different one starts them over.</summary>
     public SmartInput? CurvesInput { get; private set; }
@@ -140,7 +141,7 @@ public sealed partial class FanController : IDisposable
     {
         lock (_gate)
         {
-            if (!_curves.TryGetValue(activity, out var c)) _curves[activity] = c = new LearnedCurve(_range.Min, _range.Max);
+            if (!_curves.TryGetValue(activity, out var c)) _curves[activity] = c = new LearnedCurve(_range.Min, CurveTopPercent(_options), _options.SmartCurveTopC);
             return c;
         }
     }
@@ -300,6 +301,12 @@ public sealed partial class FanController : IDisposable
             Diag.Info(DiagCategory.Fan, "learned curves reset: Auto's input changed", new { from = learnedOn.ToString(), to = value.SmartInput.ToString() });
         }
         if (value.Mode == FanMode.Smart) CurvesInput = value.SmartInput;
+        // A new top point reshapes the curves (asked for 2026-11-12): the learning stays, on the new spacing.
+        if (value.SmartCurveTopC != previous.SmartCurveTopC || value.SmartCurveTopPercent != previous.SmartCurveTopPercent)
+        {
+            foreach (var c in _curves.Values) c.Reshape(CurveTopPercent(value), value.SmartCurveTopC);
+            RestartCurve(); // a window so far was judged on the old curve
+        }
         if (value.Mode != FanMode.Smart) _smartIdle = false; // back in Auto, 0 RPM is entered by its own rule (60 s guard)
         if (value.Mode != previous.Mode) // entering Auto starts afresh, not from old values: a game's envelope and look-ahead ran the fans high for 20-40 s
         {
