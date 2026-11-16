@@ -108,6 +108,60 @@ public sealed class LearnedCurve
     }
 }
 
+/// <summary>
+/// Curve style's tuning window, beside the curve it teaches: Auto's input smoothed over <see cref="SmoothSeconds"/>, and
+/// the steady stretch so far. A full <see cref="WindowSeconds"/> with nothing blocking it moves the curve one step.
+/// </summary>
+public sealed class CurveTuner
+{
+    /// <summary>Curve style: Auto's input smoothed over this long, so steady load gives steady fans (spec, 2026-11-09).</summary>
+    public const double SmoothSeconds = 15;
+    public const double WindowSeconds = 180;
+    private double? _inputC;
+    private ActivityKind? _activity;
+    private int _ticks;
+    private double _seconds, _tempSum, _powerSum;
+    private double? _powerSmooth; // power over 15 s: per second, a game's swings reset nearly every window (1 in 5 h, log 2026-11-09)
+
+    /// <summary>How long the window has run so far (whole seconds).</summary>
+    public int Seconds => (int)_seconds;
+
+    /// <summary>The curve's input and window start again: after a gap, a reset, a new scale or another mode.</summary>
+    public void Restart() { (_inputC, _powerSmooth) = (null, null); ResetWindow(null); }
+
+    private void ResetWindow(ActivityKind? activity) => (_activity, _ticks, _seconds, _tempSum, _powerSum) = (activity, 0, 0, 0, 0);
+
+    /// <summary>This tick's input averaged over <see cref="SmoothSeconds"/>; a non-number drops the average (null).</summary>
+    public double? Smooth(double rawC, double dt) => _inputC = double.IsFinite(rawC) ? Ema.Next(_inputC, rawC, dt, SmoothSeconds) : null;
+
+    /// <summary>
+    /// One tick of <paramref name="activity"/>'s window. <paramref name="why"/>: what keeps this tick from counting (null: it
+    /// counts). Returns that reason, or "activity changed" / "unsteady power" found here, and the decision once a full window
+    /// taught <paramref name="curve"/> (null otherwise).
+    /// </summary>
+    public (string? Why, CurveDecision? Decision) Step(LearnedCurve curve, ActivityKind activity, double inputC, double targetC,
+                                                        string? why, double power, double dt)
+    {
+        double powerSmooth = Ema.Next(_powerSmooth, power, dt, SmoothSeconds);
+        _powerSmooth = powerSmooth;
+        bool changed = _activity != activity;
+        if (changed && _activity is not null) why ??= "activity changed";
+        // Steady: the 15 s power within 5 % of the window's mean, and at least 1 % of the limit (4 W) at idle.
+        else if (!changed && why is null && _ticks > 0
+                 && Math.Abs(powerSmooth - _powerSum / _ticks) > Math.Max(0.05 * (_powerSum / _ticks), 0.01))
+            why = "unsteady power";
+        if (changed || why is not null) ResetWindow(activity);
+        if (why is not null) return (why, null);
+        (_ticks, _seconds, _tempSum, _powerSum) = (_ticks + 1, _seconds + dt, _tempSum + inputC, _powerSum + powerSmooth);
+        if (_seconds < WindowSeconds) return (null, null);
+        double avg = _tempSum / _ticks;
+        double[] before = [.. curve.Percents];
+        double? step = curve.Learn(avg, targetC);
+        ResetWindow(activity);
+        return (null, new CurveDecision(activity, avg, targetC, step, before, [.. curve.Percents]));
+    }
+}
+
 /// <summary>One Curve-style tick, for the curve minute and the debug log. <see cref="Blocked"/>: why it couldn't learn.</summary>
 public readonly record struct CurveTick(ActivityKind Activity, double TargetC, double InputC, double DemandPercent, bool Held,
                                         string? Limit, double? LimitPercent, int WindowSeconds, string? Blocked);

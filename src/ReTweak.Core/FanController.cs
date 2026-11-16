@@ -23,7 +23,7 @@ public sealed partial class FanController : IDisposable
     /// <summary>The safety net creeps the speed up by this much per second while it's still too hot.</summary>
     private const double AssistCreepPerSecond = 2;
 
-    private readonly Func<int, string?> _set;
+    private readonly Func<int, FanWrite> _set;
     private readonly Func<string?> _restore;
     private bool _restorePending; // the driver refused to take the fans back: they may still be at ReTweak's speed
     private TimeSpan _restoreRefusedAt;
@@ -42,70 +42,42 @@ public sealed partial class FanController : IDisposable
     private bool _inZeroRpm, _assisting;
     private double _assistTarget;
     private TimeSpan? _coolSince;
-    private double _integral;        // Smart: accumulated correction, % fan
-    private bool _smartRunning, _smartIdle;
-    private double? _envelope;
-    private TimeSpan _envelopeHeldUntil, _powerHeldUntil;
-    private bool _loadWasLow;
-    private double? _easedTarget;
-    private double _easeTo; // the target being eased towards; a new one may start the ease from the temperature
-    private bool _wasGaming, _wasLightGame; // last tick's Gaming state, to log light <-> busy switches
-    /// <summary>How long a change of target (another activity, or a new setting) takes to arrive in full.</summary>
-    public const double TargetEaseSeconds = 20;
-    /// <summary>
-    /// While gaming or rendering, a high is held this long before a drop starts to count, then eases in over
-    /// HeavyEaseDownSeconds (see SmartTick). Without the hold, a 5 s loading screen (~50 W) still eased the fans
-    /// 86% → 68% in a real game (log, 2026-10-20); a longer ease alone didn't fix it.
-    /// </summary>
-    public const double HeavyEaseDownSeconds = 8, HeavyHoldSeconds = 6, HoldBandC = 1.5;
-    /// <summary>
-    /// Auto keeps the fans where they are until its target moves at least this far. At a steady 310 W the temperature
-    /// wanders ~2 °C every 30 s, and following it moved the fans 84 times (88-100%) in 11 minutes (log, 2026-10-27).
-    /// The integral still builds on a lasting error, so a real change crosses the band within seconds.
-    /// </summary>
-    public const int OutputHoldPercent = 5;
-
-    /// <summary>
-    /// Auto's output hold: a demand within <see cref="OutputHoldPercent"/> of the held one stays put, except when it reaches
-    /// the end of the range the held one isn't at. Held at 97 with the ceiling asking 101.5, the fans never got to 100 % and
-    /// "can't hold the ceiling" never showed (review, 2026-11-09); the same at the bottom.
-    /// </summary>
-    public static bool Holds(double demand, double? held, (int Min, int Max) range) =>
-        held is double h && Math.Abs(demand - h) < OutputHoldPercent
-        && !(demand >= range.Max && h < range.Max) && !(demand <= range.Min && h > range.Min);
-    /// <summary>How much more urgent each °C over the ceiling's start (3 °C below it) is than a °C over the target.</summary>
-    public const double CeilingGain = 2;
-    private double? _ceilingEnv;
-    private TimeSpan _ceilingHeldUntil;
-    private double? _heldDemand;
-    private TimeSpan? _idleExitAt;
-    private string? _smartInput;     // "hotspot" or "core": switching resets the controller
     private object? _lastSmart;      // this tick's controller terms, for the diagnostic log
-    private readonly ActivityClassifier _activity = new();
-    private readonly Queue<double> _powerTrend = new(); // last few power readings, for look-ahead
-    private int _stableTicks;        // consecutive ticks on target, for learning
-    private double _leadHold;        // projected power, fading out after a ramp
-    private double? _slowPower;      // power averaged over LightPowerSeconds, for the light profiles' load estimate
-    /// <summary>How long the light profiles (idle, desktop, video, a light game) average power over for the load estimate.</summary>
-    public const double LightPowerSeconds = 20;
-    private int _ceilingTicks;       // + seconds over the ceiling at full fans, - seconds under it
-    private bool _ceilingWarning;
+    private long _ticks;             // ticks so far (any mode)
 
-    /// <summary>Airflow the card needs per power level, learned in Auto; persist it with <see cref="AirflowModel.Corrections"/>.</summary>
+    /// <summary>Airflow the card needs per power level, learned in Auto; saved in <see cref="LearnedState"/>.</summary>
     public AirflowModel Airflow { get; } = new();
     /// <summary>
-    /// What the thermal model gets wrong per power level, learned on top of it while it steers (persist it with
-    /// <see cref="AirflowModel.Corrections"/>). The model fits one linear heat path; a bursty game's real card ran ~31 %
+    /// What the thermal model gets wrong per power level, learned on top of it while it steers (saved in
+    /// <see cref="LearnedState"/>). The model fits one linear heat path; a bursty game's real card ran ~31 %
     /// fan at a temperature the model wanted 50-73 % for, and nothing corrected it: the table doesn't learn while the model
     /// steers, and the integral stops while the fans are pinned at their floor (log, 2026-10-31 to 11-03).
     /// </summary>
     public AirflowModel Residual { get; } = new(maxCorrection: 50);
-    /// <summary>Forgets everything Auto learned about this card: the airflow table, the thermal model and its correction.</summary>
-    /// <summary>The learned table, model and correction, copied under the lock (for saving while ticks run).</summary>
-    public (double[] Airflow, ThermalModelState Thermal, double[] Residual, Dictionary<ActivityKind, double[]> Curves) LearnedCopy()
+    /// <summary>Learned whenever Auto writes the fans, used only with <see cref="FanOptions.SmartLearnedModel"/>.</summary>
+    public ThermalModel Thermal { get; } = new();
+    /// <summary>The learned table, model, correction and curves, copied under the lock (for saving while ticks run).</summary>
+    public LearnedState LearnedCopy()
     {
-        lock (_gate) return ([.. Airflow.Corrections], Thermal.State, [.. Residual.Corrections],
-                             _curves.ToDictionary(c => c.Key, c => c.Value.Percents.ToArray()));
+        lock (_gate) return new([.. Airflow.Corrections], Thermal.State, [.. Residual.Corrections],
+                                _curves.ToDictionary(c => c.Key, c => c.Value.Percents.ToArray()), CurvesInput);
+    }
+
+    /// <summary>
+    /// What was learned last time, taken by the constructor only: before any <see cref="Options"/>, so the first settings'
+    /// Auto input is judged against the input the curves were learned on (SmartOptionsChanged).
+    /// </summary>
+    private void Load(LearnedState learned)
+    {
+        Airflow.Load(learned.Airflow);
+        Thermal.Load(learned.Thermal);
+        // The correction belongs to the model it corrected: a model that wasn't loaded (a new fan curve) relearns without it.
+        if (Thermal.Samples > 0) Residual.Load(learned.Residual);
+        CurvesInput = learned.CurvesInput;
+        // One that breaks the rules stays at the start, and says so.
+        foreach (var (activity, points) in learned.Curves ?? new Dictionary<ActivityKind, double[]>())
+            if (!CurveFor(activity).Load(points))
+                Diag.Warn(DiagCategory.Fan, "a saved fan curve was refused; starting it fresh", new { activity = activity.ToString(), points });
     }
 
     private readonly Dictionary<ActivityKind, LearnedCurve> _curves = [];
@@ -113,28 +85,6 @@ public sealed partial class FanController : IDisposable
     /// <summary>The Auto input the curves were learned on (saved with them); null until known (an older file: then the first
     /// settings' input). A different one starts them over.</summary>
     public SmartInput? CurvesInput { get; private set; }
-
-    /// <summary>Curve style: Auto's input smoothed over this long, so steady load gives steady fans (spec, 2026-11-09).</summary>
-    public const double CurveSmoothSeconds = 15;
-    /// <summary>Without a hotspot the core stands in this much higher: the core-to-average gap in Frostpunk (2026-11-09), and
-    /// the core-to-hotspot one Target style uses for hotspot input.</summary>
-    public const double CoreToAverageC = 4, CoreToHotspotC = 8;
-    public const double CurveWindowSeconds = 180, CurveRampUpPerSecond = 5, CurveRampDownPerSecond = 1.5;
-    private double? _curveInputC;
-    private ActivityKind? _winActivity;
-    private int _winTicks;
-    private double _winSeconds, _winTempSum, _winPowerSum;
-    private double? _winPowerSmooth; // power over 15 s: per second, a game's swings reset nearly every window (1 in 5 h, log 2026-11-09)
-    private bool _curveLimitWas;
-    private void ResetWindow(ActivityKind? activity) =>
-        (_winActivity, _winTicks, _winSeconds, _winTempSum, _winPowerSum) = (activity, 0, 0, 0, 0);
-    /// <summary>The curve's input and window start again: after a gap, a reset, a new scale or another mode.</summary>
-    private void RestartCurve() { (_curveInputC, _winPowerSmooth) = (null, null); ResetWindow(null); }
-
-    /// <summary>The last Curve-style tick (null in any other mode or style).</summary>
-    public CurveTick? CurveTick { get; private set; }
-    /// <summary>Raised at the end of every full tuning window, learned or kept.</summary>
-    public event Action<CurveDecision>? CurveDecided;
 
     /// <summary>Auto's learned curve for <paramref name="activity"/> (Curve style), starting from the default on first use.</summary>
     public LearnedCurve CurveFor(ActivityKind activity)
@@ -153,16 +103,6 @@ public sealed partial class FanController : IDisposable
         lock (_gate) return [.. CurveFor(activity).Percents];
     }
 
-    /// <summary>The curves saved last time (fan-curves.json). One that breaks the rules stays at the start, and says so.</summary>
-    public void LoadCurves(IReadOnlyDictionary<ActivityKind, double[]>? saved, SmartInput? learnedOn = null)
-    {
-        lock (_gate) CurvesInput = learnedOn ?? CurvesInput;
-        if (saved is null) return;
-        foreach (var (activity, points) in saved)
-            if (!CurveFor(activity).Load(points))
-                Diag.Warn(DiagCategory.Fan, "a saved fan curve was refused; starting it fresh", new { activity = activity.ToString(), points });
-    }
-
     /// <summary>After sleep: the next reading isn't one tick after the last, so the model doesn't learn from the gap.</summary>
     public void ForgetLastReading()
     {
@@ -170,10 +110,11 @@ public sealed partial class FanController : IDisposable
         {
             _modelLastC = null;
             // The gap isn't a steady stretch: the curve's input and window start again (spec, 2026-11-09).
-            RestartCurve();
+            _tuner.Restart();
         }
     }
 
+    /// <summary>Forgets everything Auto learned about this card: the airflow table, the thermal model, its correction and the curves.</summary>
     public void ResetLearning()
     {
         // Under the gate: an exit on another thread saves the model, and must not save it half cleared.
@@ -183,39 +124,10 @@ public sealed partial class FanController : IDisposable
             Residual.Clear();
             Thermal.Reset();
             foreach (var c in _curves.Values) c.Reset();
-            RestartCurve(); // a window filled before the reset would teach the fresh curve
-            _modelOffset = 0;
-            _modelLastC = null;
-            // Start over as at a takeover: the bumpless start puts the integral where the fans are, so clearing the estimate
-            // doesn't step them down while the card is hot; nothing learned before is learned into the cleared table.
-            (_smartRunning, _stableTicks, _heldDemand) = (false, 0, null);
-            _tempTrend = 0;
+            SmartForget();
         }
     }
 
-    /// <summary>Off for the simulation's comparison.</summary>
-    public bool LearnResidual { get; set; } = true;
-    /// <summary>How fast the correction lowers the estimate while under target (fan % per second); it raises it twice as fast.</summary>
-    public const double ResidualDownPerSecond = 0.05;
-    private const double TempTrendSeconds = 20, ClimbingCPerSecond = 0.3; // a cold warm-up climbs ~1.5 °C/s until near steady; a game's bursts average under this
-    private double _tempTrend;       // the steering temperature's rate of change, averaged over TempTrendSeconds (°C/s)
-    /// <summary>Learned whenever Auto writes the fans, used only with <see cref="FanOptions.SmartLearnedModel"/>.</summary>
-    public ThermalModel Thermal { get; } = new();
-    private double? _modelLastC;     // the steering temperature at the last Auto tick, for the model's rate of change
-    private long _ticks, _modelLastTick; // ticks so far (any mode), and the one _modelLastC is from
-    /// <summary>The target Auto steers towards right now, on its steering input's scale (before easing); null outside Auto.</summary>
-    public double? SmartTargetC { get; private set; }
-    /// <summary>Auto's target and hotspot ceiling on the chart's x axis (its input; Curve style's offset without a
-    /// hotspot), from its last tick; null outside Auto or without the readings.</summary>
-    public double? ChartTargetC { get; private set; }
-    public double? ChartCeilingC { get; private set; }
-    /// <summary>The activity whose learned curve Auto used on its last tick (Desktop for a light listed game).</summary>
-    public ActivityKind CurveActivity { get; private set; }
-    private bool _usedModel;         // the model is correcting the table this tick
-    private double _modelOffset;     // the model's correction to the table, eased in (fan %)
-    private const double ModelEaseSeconds = 120;
-    /// <summary>The activity profile Auto used on its last tick (after the light-game rule), or null outside Auto.</summary>
-    public ActivityProfile? SmartProfile { get; private set; }
     private string? _blocked;        // write failed; retried after BlockedRetry unless it was a permission error
     private bool _blockedByPermission;
     private TimeSpan _blockedAt;
@@ -231,13 +143,14 @@ public sealed partial class FanController : IDisposable
 
     public FanStatus Status { get; private set; } = new(FanMode.Driver, null, "Automatic (driver)");
 
-    public FanController(GpuMonitor monitor, int gpuIndex)
+    /// <param name="learned">What Auto learned about this card last time (<see cref="AirflowStore.Load"/>), or null for nothing.</param>
+    public FanController(GpuMonitor monitor, int gpuIndex, LearnedState? learned = null)
         : this(p => monitor.SetFanSpeed(gpuIndex, p), () => monitor.RestoreAutoFans(gpuIndex),
-               () => monitor.FanTarget(gpuIndex, 0), monitor.FanSpeedRange(gpuIndex) ?? (0, 100)) { }
+               () => monitor.FanTarget(gpuIndex, 0), monitor.FanSpeedRange(gpuIndex) ?? (0, 100), learned: learned) { }
 
     /// <summary>For simulations: plug in your own fan writes and, optionally, a clock.</summary>
-    public FanController(Func<int, string?> set, Func<string?> restore, Func<int?> readTarget, (int Min, int Max) range,
-                         Func<TimeSpan>? clock = null)
+    public FanController(Func<int, FanWrite> set, Func<string?> restore, Func<int?> readTarget, (int Min, int Max) range,
+                         Func<TimeSpan>? clock = null, LearnedState? learned = null)
     {
         _set = set;
         _restore = restore;
@@ -245,6 +158,7 @@ public sealed partial class FanController : IDisposable
         _range = range;
         var sw = Stopwatch.StartNew();
         _clock = clock ?? (() => sw.Elapsed);
+        if (learned is not null) Load(learned);
     }
 
     public (int Min, int Max) Range => _range;
@@ -280,42 +194,7 @@ public sealed partial class FanController : IDisposable
         if (value.Mode != FanMode.Driver) { _assisting = false; _coolSince = null; }
         // 0 RPM's hysteresis state belongs to the mode that set it: back in Curve at 52 °C it kept the fans off until 53 °C.
         if (value.Mode != previous.Mode || value.ZeroRpm != previous.ZeroRpm) _inZeroRpm = false;
-        if (value.Mode != FanMode.Smart || value.SmartPriority != previous.SmartPriority) _smartRunning = false;
-        if (value.SmartStyle != previous.SmartStyle)
-        {
-            (_smartRunning, _heldDemand, _curveLimitWas) = (false, null, false);
-            RestartCurve();
-        }
-        // Another mode, or new targets: a window from before would be judged against the wrong target (review, 2026-11-09).
-        // By content: every settings save reads the file again, a new dictionary with the same targets (review, 2026-11-09).
-        if (value.Mode != previous.Mode || !value.Activities.OrderBy(a => a.Key).SequenceEqual(previous.Activities.OrderBy(a => a.Key))) RestartCurve();
-        // The curves map Auto's input to fan %: learned on the hotspot they ran 2-5 °C low against the cooler average
-        // until relearned, and the other way too warm. A new input starts them over (review, 2026-11-10).
-        // Against the input the curves were learned on, not the previous settings: a change made while nothing ran (--set, the
-        // Linux service starting after the window) or lost to a crash before the save still counts (review, 2026-11-10).
-        // Only in Auto: the curves aren't in use in another mode, and a test run (--fan 50) is built on the defaults' input.
-        if (value.Mode == FanMode.Smart && CurvesInput is SmartInput learnedOn && value.SmartInput != learnedOn)
-        {
-            foreach (var c in _curves.Values) c.Reset();
-            RestartCurve();
-            Diag.Info(DiagCategory.Fan, "learned curves reset: Auto's input changed", new { from = learnedOn.ToString(), to = value.SmartInput.ToString() });
-        }
-        if (value.Mode == FanMode.Smart) CurvesInput = value.SmartInput;
-        // A new top point reshapes the curves (asked for 2026-11-12): the learning stays, on the new spacing.
-        if (value.SmartCurveTopC != previous.SmartCurveTopC || value.SmartCurveTopPercent != previous.SmartCurveTopPercent)
-        {
-            foreach (var c in _curves.Values) c.Reshape(CurveTopPercent(value), value.SmartCurveTopC);
-            RestartCurve(); // a window so far was judged on the old curve
-        }
-        if (value.Mode != FanMode.Smart) _smartIdle = false; // back in Auto, 0 RPM is entered by its own rule (60 s guard)
-        if (value.Mode != previous.Mode) // entering Auto starts afresh, not from old values: a game's envelope and look-ahead ran the fans high for 20-40 s
-        {
-            (_easedTarget, _slowPower, _envelope, _leadHold) = (null, null, null, 0);
-            (_ceilingEnv, _heldDemand) = (null, null); // Curve style keeps them through a limit trip, not across a mode change
-            (_ceilingTicks, _ceilingWarning) = (0, false); // "still over the ceiling" said at 50 °C after a game (review)
-            _powerTrend.Clear();
-        }
-        if (value.Mode != FanMode.Smart) SmartProfile = null; // its power limit applied for a tick on coming back (review, 2026-11-01)
+        SmartOptionsChanged(previous, value);
     }
 
     /// <summary>Runs one control step; with diagnostics on, logs the inputs, internals and the decision.</summary>
@@ -335,7 +214,7 @@ public sealed partial class FanController : IDisposable
             if (_disposed) return;
             (ZeroRpmZone, ZeroRpmStopped) = (null, false);
             Status = Status with { ZeroRpmZone = null, ZeroRpmStopped = false }; // the UI reads the status (review)
-            _smartRunning = false;
+            SmartReleased();
             _assisting = false;
             Release();
         }
@@ -410,21 +289,18 @@ public sealed partial class FanController : IDisposable
                 : new(o.Mode, null, $"Can't set fan speed: {_blocked}. {(_restorePending ? NotBackYet : "Fans are on automatic.")}", AlertSeverity.Warning, _blockedByPermission);
         }
 
-        var (source, sourceName) = o.Mode == FanMode.Smart ? SmartSource(o, temps) : SourceTemp(o, temps);
-        if (o.Mode == FanMode.Smart && sourceName != _smartInput)
+        InputScale? input = o.Mode == FanMode.Smart ? SmartSource(o, temps) : null;
+        var (source, sourceName) = input is { } scale ? (scale.Reading, scale.Name) : SourceTemp(o, temps);
+        if (input is { } changed && changed.Name != _smartInput)
         {
-            _smartInput = sourceName; // hotspot appeared or vanished: different scale, start over
+            _smartInput = changed.Name; // hotspot appeared or vanished: different scale, start over
             _smoothed = null;
-            _envelope = null;
-            _easedTarget = null;
-            _smartRunning = false;
-            _modelLastC = null;
-            RestartCurve();
+            SmartInputChanged();
         }
         if (source is not double raw)
         {
             _smoothed = null;
-            RestartCurve();
+            _tuner.Restart();
             // Whatever reading is left can still demand full speed.
             if (failsafe is not null)
                 return Drive(100, jump: true, o, dt) ?? (Status = new(o.Mode, _applied, $"Full speed: {failsafe}", AlertSeverity.Warning));
@@ -440,11 +316,11 @@ public sealed partial class FanController : IDisposable
         // Auto smooths as its active profile is tuned (Idle's Quiet: 4 s), not as the global priority; that profile is
         // chosen in SmartTick, so this tick uses the last one.
         double smoothing = o.Mode == FanMode.Smart ? FanOptions.SmartTuning.For(SmartProfile?.Priority ?? o.SmartPriority).SmoothingSeconds : o.SmoothingSeconds;
-        double smooth = _smoothed is double s && smoothing > 0 ? s + (raw - s) * dt / (smoothing + dt) : raw;
+        double smooth = _smoothed is double s && smoothing > 0 ? Ema.Next(s, raw, dt, smoothing) : raw;
         _smoothed = smooth;
 
         if (o.Mode == FanMode.Driver) return AutoTick(o, temps, failsafe, now, dt);
-        if (o.Mode == FanMode.Smart) return SmartTick(o, temps, failsafe, smooth, sourceName, dt);
+        if (input is { } smartInput) return SmartTick(o, temps, failsafe, smooth, smartInput, now, dt);
 
         int target;
         if (failsafe is not null) target = 100;
@@ -503,17 +379,18 @@ public sealed partial class FanController : IDisposable
         _overrides = _recentOverrides.Count(o => o);
         if (write == _applied && !overridden) return null;
 
-        if (_set(write) is { } error)
+        if (_set(write) is { Result: not FanWriteResult.Ok } failed)
         {
+            string error = failed.Text ?? "fan write failed";
             _blocked = error;
-            _blockedByPermission = error.Contains("administrator");
+            _blockedByPermission = failed.Result == FanWriteResult.NoPermission;
             _blockedAt = _clock();
             ResetHeld();
-            // Refused: Auto takes over again bumpless when it can write, not on a stale integral (review, 2026-11-03). Not on
-            // a short gap in readings: there the integral is still right, and restarting dropped hot fans (review of that).
-            _smartRunning = false;
+            SmartWriteFailed();
             _assisting = false;
-            _restorePending = _restore() is not null; // a multi-fan write can fail halfway; undo the fans that did change
+            // A multi-fan write can fail halfway; undo the fans that did change. Here only (SetFanSpeed doesn't): an error with
+            // fan 1 held at the new speed and fan 2 not left the caller thinking nothing was held (review, 2026-11-09).
+            _restorePending = _restore() is not null;
             if (_restorePending) _restoreRefusedAt = _clock();
             return Status = o.Mode == FanMode.Driver
                 ? new(FanMode.Driver, null, $"Automatic (driver). Safety net off: {error}.", AlertSeverity.None, _blockedByPermission)

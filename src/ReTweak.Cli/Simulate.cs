@@ -494,9 +494,10 @@ static class Simulate
             fc.ResetLearning();
             bool reset = fc.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(LearnedCurve.StartPercents);
             double[] desktop = [30, 31, 32, 33, 34, 35, 36, 37, 38, 100];
-            fc.LoadCurves(new Dictionary<ActivityKind, double[]> { [ActivityKind.Gaming] = [.. LearnedCurve.StartPercents.Take(9)], [ActivityKind.Desktop] = desktop });
-            bool loaded = fc.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(LearnedCurve.StartPercents)
-                          && fc.CurveFor(ActivityKind.Desktop).Percents.SequenceEqual(desktop);
+            using var fromFile = owner.Make(new FanOptions { Mode = FanMode.Smart }, range: (30, 100),
+                learned: new LearnedState(null, null, null, new Dictionary<ActivityKind, double[]> { [ActivityKind.Gaming] = [.. LearnedCurve.StartPercents.Take(9)], [ActivityKind.Desktop] = desktop }, null));
+            bool loaded = fromFile.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(LearnedCurve.StartPercents)
+                          && fromFile.CurveFor(ActivityKind.Desktop).Percents.SequenceEqual(desktop);
             Check("Curve: the controller keeps a curve per activity, copies it for saving, resets it, and refuses a bad saved one",
                   copied && reset && loaded, $"copied {copied}, reset {reset}, bad Gaming kept the start and Desktop loaded {loaded}");
         }
@@ -504,10 +505,10 @@ static class Simulate
         try
         {
             Directory.CreateDirectory(curveDir);
-            bool missing = AirflowStore.LoadCurves("Sim GPU", curveDir) is null;
+            bool missing = AirflowStore.Load("Sim GPU", curveDir).Curves is null;
             var saved = new Dictionary<ActivityKind, double[]> { [ActivityKind.Gaming] = [30, 33.123, 37, 42, 48, 55, 63, 72, 86, 100] };
-            string? why = AirflowStore.SaveCurves("Sim GPU", saved, DiagLevel.Debug, curveDir);
-            var back = AirflowStore.LoadCurves("Sim GPU", curveDir);
+            string? why = AirflowStore.Save("Sim GPU", new LearnedState(null, null, null, saved, null), DiagLevel.Debug, curveDir);
+            var back = AirflowStore.Load("Sim GPU", curveDir).Curves;
             bool roundTrip = why is null && back is not null && back[ActivityKind.Gaming].SequenceEqual(saved[ActivityKind.Gaming]);
             Check("Curve: fan-curves.json is missing at first (no curves, no error), then saves and loads per GPU",
                   missing && roundTrip, $"missing gives none {missing}; saved and read back {roundTrip} {why}");
@@ -678,7 +679,7 @@ static class Simulate
             Directory.CreateDirectory(keyDir);
             File.WriteAllText(Path.Combine(keyDir, "fan-curves.json"),
                 "{\"Sim GPU\":{\"Gaming\":[30,33,37,42,48,55,63,72,86,100],\"Turbo\":[1,2,3]},\"Other GPU\":{\"Idle\":[30,30,30,30,30,30,30,30,30,100]}}");
-            var got = AirflowStore.LoadCurves("Sim GPU", keyDir);
+            var got = AirflowStore.Load("Sim GPU", keyDir).Curves;
             Check("Curve: an activity name this build doesn't know is skipped, not the whole file",
                   got is not null && got.ContainsKey(ActivityKind.Gaming) && got.Count == 1, got is null ? "nothing loaded" : $"loaded {string.Join(",", got.Keys)}");
         }
@@ -756,8 +757,8 @@ static class Simulate
         bool Starts(SmartInput? learnedOn, Action<FanController> then)
         {
             var at = TimeSpan.Zero;
-            using var fc = new FanController(_ => null, () => null, () => null, (30, 100), () => at);
-            fc.LoadCurves(new Dictionary<ActivityKind, double[]> { [ActivityKind.Gaming] = learnedPts }, learnedOn); // as GpuControl: load, then settings
+            using var fc = new FanController(_ => FanWrite.Ok, () => null, () => null, (30, 100), () => at,
+                new LearnedState(null, null, null, new Dictionary<ActivityKind, double[]> { [ActivityKind.Gaming] = learnedPts }, learnedOn)); // as GpuControl: load, then settings
             then(fc);
             return fc.CurveCopy(ActivityKind.Gaming).SequenceEqual(learnedPts);
         }
@@ -774,11 +775,12 @@ static class Simulate
         try
         {
             Directory.CreateDirectory(inputDir);
-            AirflowStore.SaveCurves("Sim GPU", new() { [ActivityKind.Gaming] = learnedPts }, DiagLevel.Debug, inputDir, SmartInput.Average);
-            var backIn = AirflowStore.LoadCurvesInput("Sim GPU", inputDir);
-            var backCurves = AirflowStore.LoadCurves("Sim GPU", inputDir);
-            AirflowStore.SaveCurves("Sim GPU", new() { [ActivityKind.Gaming] = learnedPts }, DiagLevel.Debug, inputDir);
-            var noneIn = AirflowStore.LoadCurvesInput("Sim GPU", inputDir);
+            var curvesOnly = new Dictionary<ActivityKind, double[]> { [ActivityKind.Gaming] = learnedPts };
+            AirflowStore.Save("Sim GPU", new LearnedState(null, null, null, curvesOnly, SmartInput.Average), DiagLevel.Debug, inputDir);
+            var backIn = AirflowStore.Load("Sim GPU", inputDir).CurvesInput;
+            var backCurves = AirflowStore.Load("Sim GPU", inputDir).Curves;
+            AirflowStore.Save("Sim GPU", new LearnedState(null, null, null, curvesOnly, null), DiagLevel.Debug, inputDir);
+            var noneIn = AirflowStore.Load("Sim GPU", inputDir).CurvesInput;
             Check("Curve: fan-curves.json keeps the input beside the curves, and the curves read back without it as an activity",
                   backIn == SmartInput.Average && backCurves is { Count: 1 } && backCurves[ActivityKind.Gaming].SequenceEqual(learnedPts) && noneIn is null,
                   $"input {backIn}, curves {backCurves?.Count}, unsaved input {noneIn?.ToString() ?? "none"}");
@@ -941,7 +943,7 @@ static class Simulate
         {
             var lobby = new FanTemps(44, 50, null, 50.5, 0.1, Activity: new ActivitySample(10, 5, 0, 0, 0.1, false, "RobloxPlayerBeta"));
             for (int t = 0; t < 10; t++) { refusedFans.Now += TimeSpan.FromSeconds(1); fc.Tick(lobby); }
-            refusedFans.Refuse = "driver reset";
+            refusedFans.Refuse = FanWrite.Failed("driver reset");
             for (int t = 0; t < 10; t++) { refusedFans.Now += TimeSpan.FromSeconds(1); fc.Tick(lobby with { CoreC = 58, HotspotC = 64, HotspotMaxC = 64.5 }); } // warmer: a new speed to write
             Check("Chart: after a refused write the curve to show is still the lobby's (Desktop's), not Unknown's",
                   fc.Status.Curve is null && fc.CurveActivity == ActivityKind.Desktop, $"status curve {(fc.Status.Curve is null ? "none" : "set")}, curve activity {fc.CurveActivity}");
@@ -1000,8 +1002,8 @@ static class Simulate
             Directory.CreateDirectory(dupDir);
             File.WriteAllText(Path.Combine(dupDir, "fan-curves.json"),
                 "{\"Sim GPU\":{\"1\":[30,30,30,30,30,30,30,30,30,100],\"Desktop\":[30,31,32,33,34,35,36,37,38,100],\"Idle,Gaming\":[30,30,30,30,30,30,30,30,30,100]}}");
-            Dictionary<ActivityKind, double[]>? dup = null; string? crash = null;
-            try { dup = AirflowStore.LoadCurves("Sim GPU", dupDir); } catch (Exception ex) { crash = ex.GetType().Name; }
+            IReadOnlyDictionary<ActivityKind, double[]>? dup = null; string? crash = null;
+            try { dup = AirflowStore.Load("Sim GPU", dupDir).Curves; } catch (Exception ex) { crash = ex.GetType().Name; }
             Check("Curve: number keys and name lists in fan-curves.json are skipped, not a crash",
                   crash is null && dup is { Count: 1 } && dup[ActivityKind.Desktop][1] == 31, crash ?? $"loaded {(dup is null ? "nothing" : string.Join(",", dup.Keys))}");
         }
@@ -1029,7 +1031,7 @@ static class Simulate
         Check("Curve: takes over from wherever the driver had the fans, then ramps at 5 %/s",
               takeover.FanPercent.Select((f, i) => Math.Abs(f - (55 + 5 * (i + 1)))).Max() <= 1 && takeover.Statuses[^1].Text.Contains("curve"),
               $"driver at 55% -> {string.Join(", ", takeover.FanPercent)} %; \"{takeover.Statuses[^1].Text}\"");
-        var curveDenied = new FakeFans { Refuse = "needs administrator rights" };
+        var curveDenied = new FakeFans { Refuse = FanWrite.Denied("needs administrator rights") };
         using (var fc = curveDenied.Make(gamingOpts, range: (30, 100)))
         {
             FanStatus last = fc.Status;
@@ -1037,7 +1039,7 @@ static class Simulate
             Check("Curve: a permission error isn't retried, and the status asks for administrator rights",
                   curveDenied.Writes == 1 && last.NeedsAdmin, $"{curveDenied.Writes} write attempt(s) in 90 s; needs admin {last.NeedsAdmin}: \"{last.Text}\"");
         }
-        var curveFlaky = new FakeFans { Refuse = "GPU is lost" };
+        var curveFlaky = new FakeFans { Refuse = FanWrite.Failed("GPU is lost") };
         using (var fc = curveFlaky.Make(gamingOpts, range: (30, 100)))
         {
             curveFlaky.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(55, 62, null, 62.5, 0.65, Activity: Game(0)));
@@ -1048,7 +1050,7 @@ static class Simulate
             Check("Curve: a hotspot failsafe right after a failed write still goes to full speed", waiting && curveFlaky.Speed == 100,
                   $"waiting before {waiting}; {curveFlaky.Speed?.ToString() ?? "driver"}%: {hot.Text}");
         }
-        var coreFlaky = new FakeFans { Refuse = "GPU is lost" };
+        var coreFlaky = new FakeFans { Refuse = FanWrite.Failed("GPU is lost") };
         using (var fc = coreFlaky.Make(gamingOpts, range: (30, 100)))
         {
             coreFlaky.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(55, 62, null, 62.5, 0.65, Activity: Game(0)));
@@ -1113,13 +1115,13 @@ static class Simulate
         public int? Speed;            // null = driver's automatic curve
         public int DriverSpeed = 35;  // what the driver's own curve is running at
         public int Writes, Restores;
-        public string? Refuse;
+        public FanWrite? Refuse;
         public int? ForeignTarget;    // another program's speed, if one is fighting
         public TimeSpan Now;
-        public FanController Make(FanOptions o, (int, int)? range = null) => new(
-            p => { Writes++; if (Refuse is not null) return Refuse; Speed = p; return null; },
+        public FanController Make(FanOptions o, (int, int)? range = null, LearnedState? learned = null) => new(
+            p => { Writes++; if (Refuse is { } refused) return refused; Speed = p; return FanWrite.Ok; },
             () => { Restores++; Speed = null; return null; },
-            () => ForeignTarget ?? Speed ?? DriverSpeed, range ?? (0, 100), () => Now) { Options = o };
+            () => ForeignTarget ?? Speed ?? DriverSpeed, range ?? (0, 100), () => Now, learned) { Options = o };
 
         /// <summary>One second passes, then a tick.</summary>
         public FanStatus Tick(FanController fc, double? core, double? hotspot = null, double? memory = null)
@@ -1182,7 +1184,7 @@ static class Simulate
             Check("Temperature reading back", fake.Speed == 48, $"curve resumed at {fake.Speed}%");
         }
 
-        fake = new FakeFans { Refuse = "needs administrator rights" };
+        fake = new FakeFans { Refuse = FanWrite.Denied("needs administrator rights") };
         using (var fc = fake.Make(curve))
         {
             var st = fake.Tick(fc, 60);
@@ -1326,7 +1328,7 @@ static class Simulate
             var st = fake.Tick(fc, 70, memory: 101);
             Check("Auto: memory failsafe (100 °C) jumps to full speed", fake.Speed == 100, st.Text);
         }
-        fake = new FakeFans { Refuse = "needs administrator rights" };
+        fake = new FakeFans { Refuse = FanWrite.Denied("needs administrator rights") };
         using (var fc = fake.Make(auto))
         {
             var st = fake.Tick(fc, 70, hotspot: 97);
@@ -1411,7 +1413,7 @@ static class Simulate
                                      Func<int, SmartStyle>? style = null)
     {
         const double ambient = 30, heatCapacity = 150, powerLimit = 400;
-        var fake = new FakeFans { DriverSpeed = driverSpeed, Refuse = refuse ? "needs administrator rights" : null };
+        var fake = new FakeFans { DriverSpeed = driverSpeed, Refuse = refuse ? FanWrite.Denied("needs administrator rights") : null };
         var rng = new Random(42);
         var run = new PlantRun([], [], [], []);
         double hot = startC;
@@ -2078,7 +2080,7 @@ static class Simulate
               $"{learnedMid.Estimate(0.8):F1}% at 80% power, {learnedMid.Estimate(1.1):F1}% at 110%");
 
         // One failed write (a driver reset) used to stop fan control for the rest of the session.
-        var flaky = new FakeFans { Refuse = "GPU is lost" };
+        var flaky = new FakeFans { Refuse = FanWrite.Failed("GPU is lost") };
         using (var fc = flaky.Make(new FanOptions { Mode = FanMode.Fixed, FixedPercent = 60 }))
         {
             var st1 = flaky.Tick(fc, 50);
@@ -2090,7 +2092,7 @@ static class Simulate
                   $"after the failure: {(stillOff ? "driver" : "manual")} at 10 s, {flaky.Speed?.ToString() ?? "driver"}% at 36 s");
         }
         // ...and a failsafe doesn't wait out those 30 s: it retries at once (audit, 2026-11-01).
-        var flakyHot = new FakeFans { Refuse = "GPU is lost" };
+        var flakyHot = new FakeFans { Refuse = FanWrite.Failed("GPU is lost") };
         using (var fc = flakyHot.Make(new FanOptions { Mode = FanMode.Fixed, FixedPercent = 60 }))
         {
             flakyHot.Tick(fc, 50);
@@ -2171,7 +2173,7 @@ static class Simulate
         // to the nearest allowed, and a bare number isn't taken as days.
         int restores = 0, restoreRefusals = 1;
         var restoreClock = TimeSpan.Zero;
-        using (var stuck = new FanController(_ => null, () => { restores++; return restoreRefusals-- > 0 ? "GPU is lost" : null; }, () => 30, (0, 100), () => restoreClock)
+        using (var stuck = new FanController(_ => FanWrite.Ok, () => { restores++; return restoreRefusals-- > 0 ? "GPU is lost" : null; }, () => 30, (0, 100), () => restoreClock)
                { Options = new FanOptions { Mode = FanMode.Fixed, FixedPercent = 60, RampUpPerSecond = 0, RampDownPerSecond = 0 } })
         {
             stuck.Tick(new FanTemps(50, null, null));
@@ -2199,7 +2201,7 @@ static class Simulate
         Check("Settings: names ignore case, a limit too low goes to 50 %, a bare number isn't a time", lowerCase == 85 && tooLow == 50 && bareTime,
               $"lowercase key: {lowerCase} %; 40 % in the file: {tooLow} %; --set Alerts.StaleAfter 5 refused: {bareTime}");
 
-        var denied = new FakeFans { Refuse = "needs administrator rights" };
+        var denied = new FakeFans { Refuse = FanWrite.Denied("needs administrator rights") };
         using (var fc = denied.Make(new FanOptions { Mode = FanMode.Fixed, FixedPercent = 60 }))
         {
             for (int t = 0; t < 40; t++) denied.Tick(fc, 50);

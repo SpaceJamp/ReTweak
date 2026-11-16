@@ -73,16 +73,11 @@ public sealed class GpuControl : IDisposable
         // Unelevated, writes fail anyway: don't take the claim from an elevated copy that can use it.
         if (CanWrite) _claim = TryClaim(ClaimName);
         if (monitor.FanCount(gpu) == 0) return;
-        Fan = new FanController(monitor, gpu);
-        Fan.Airflow.Load(AirflowStore.Load(_gpuName)); // what Auto learned about this card last time
-        Fan.Thermal.Load(AirflowStore.LoadThermal(_gpuName));
-        // The correction belongs to the model it corrected: a model that wasn't loaded (a new fan curve) relearns without it.
-        if (Fan.Thermal.Samples > 0) Fan.Residual.Load(AirflowStore.LoadResidual(_gpuName));
-        var savedCurves = AirflowStore.LoadCurves(_gpuName);
+        var learned = AirflowStore.Load(_gpuName); // what Auto learned about this card last time
         // Once at Info: none for this GPU (a first start, a new card, a file that couldn't be read) starts every activity
         // from the default curve (review, 2026-11-09).
-        if (savedCurves is null) Diag.Info(DiagCategory.Fan, "no learned fan curves loaded; every activity starts from the default curve", new { gpu = _gpuName });
-        Fan.LoadCurves(savedCurves, AirflowStore.LoadCurvesInput(_gpuName));
+        if (learned.Curves is null) Diag.Info(DiagCategory.Fan, "no learned fan curves loaded; every activity starts from the default curve", new { gpu = _gpuName });
+        Fan = new FanController(monitor, gpu, learned);
         // Every full tuning window, learned or kept, for fine-tuning from the Info log (asked for 2026-11-09).
         Fan.CurveDecided += d =>
         {
@@ -217,7 +212,7 @@ public sealed class GpuControl : IDisposable
         if (Diag.IsOn(DiagLevel.Info))
         {
             var o = Fan.Options;
-            double? target = o.Mode != FanMode.Smart ? null : Fan.SmartProfile?.TargetHotspotC; // the one actually used (light-game rule included)
+            double? target = o.Mode != FanMode.Smart ? null : Fan.SmartTargetC; // the one actually used, on its input's scale (light-game rule included)
             if (Fan.CurveTick is { } ct
                 && _curveMinute.Add(TimeSpan.FromMilliseconds(Environment.TickCount64), ct, st.Percent, Fan.CurveCopy(ct.Activity), _settings.Fans.SmartCurveTopC) is { } curveSummary)
                 Diag.Info(DiagCategory.Fan, "curve minute", curveSummary);
@@ -229,8 +224,9 @@ public sealed class GpuControl : IDisposable
                     && (s.PowerDefaultLimitWatts ?? s.PowerLimitWatts) is double limitW && limitW > 0)
                 {
                     double load = w / limitW;
-                    double? steeringC = o.SmartInput == SmartInput.Average ? summary.AverageAvgC : summary.HotspotAvgC ?? summary.CoreAvgC;
-                    double? steeringMaxC = o.SmartInput == SmartInput.Average ? summary.AverageMaxC : summary.HotspotMaxC ?? summary.CoreMaxC;
+                    // As SmartSource picks it: the average needs both readings, else the hotspot, else the core.
+                    double? steeringC = (o.SmartInput == SmartInput.Average ? summary.AverageAvgC : null) ?? summary.HotspotAvgC ?? summary.CoreAvgC;
+                    double? steeringMaxC = (o.SmartInput == SmartInput.Average ? summary.AverageMaxC : null) ?? summary.HotspotMaxC ?? summary.CoreMaxC;
                     // The fan over the whole minute, 0 RPM seconds (driver ticks) counted as 0 %: FanAvg covers only the seconds
                     // ReTweak wrote, and a minute mostly at 0 RPM read 61 % against a temperature set by stopped fans (log, 2026-10-29).
                     double? fanMinute = summary.Ticks == 0 ? null
@@ -549,28 +545,20 @@ public sealed class GpuControl : IDisposable
                                         : "this ReTweak isn't controlling the fans (run it as administrator, or root on Linux)";
         Fan.ResetLearning();
         ModelAccuracy.Clear();
-        var (airflow, thermal, residual, curves) = Fan.LearnedCopy();
-        string? error = AirflowStore.Save(_gpuName, airflow) ?? AirflowStore.SaveThermal(_gpuName, thermal)
-                        ?? AirflowStore.SaveResidual(_gpuName, residual) ?? AirflowStore.SaveCurves(_gpuName, curves, input: Fan.CurvesInput);
+        string? error = AirflowStore.Save(_gpuName, Fan.LearnedCopy());
         Diag.Info(DiagCategory.Fan, "learning reset", new { gpu = _gpuName, error });
         // Forgotten here either way; the files keep the old learning until the next save (every 10 minutes and at exit).
         return error is null ? null : $"it was reset here but not saved ({error}); the next save retries";
     }
 
-    /// <summary>What Auto learned about this card (airflow table, thermal model, its correction), to airflow.json, thermal.json and airflow-residual.json.</summary>
+    /// <summary>What Auto learned about this card (airflow table, thermal model, its correction, the curves), to airflow.json, thermal.json, airflow-residual.json and fan-curves.json.</summary>
     private void SaveLearned(DiagLevel level = DiagLevel.Info)
     {
         // Only the ReTweak driving the fans: an unelevated window put its stale copy back over the other's learning, and
         // over a reset (review, 2026-11-05).
         if (Fan is null || !InControl) return;
         // Copies under the controller's lock: the exit save can run on another thread while a tick is mid-lesson.
-        var (airflow, thermal, residual, curves) = Fan.LearnedCopy();
-        AirflowStore.Save(_gpuName, airflow, level);
-        AirflowStore.SaveCurves(_gpuName, curves, level, input: Fan.CurvesInput);
-        // All of it, empty too: skipping an empty one left the old file to come back at the next start, after a reset whose
-        // save failed, or a correction learned against a model that was dropped (review, 2026-11-05).
-        AirflowStore.SaveThermal(_gpuName, thermal, level);
-        AirflowStore.SaveResidual(_gpuName, residual, level);
+        AirflowStore.Save(_gpuName, Fan.LearnedCopy(), level);
     }
 
     public void Dispose()

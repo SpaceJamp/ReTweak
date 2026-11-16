@@ -423,25 +423,25 @@ public sealed class GpuMonitor : IDisposable
     public int? FanTarget(int gpuIndex, int fan) =>
         Nvml.DeviceGetTargetFanSpeed(_devices[gpuIndex].Nvml, (uint)fan, out uint pct) == Nvml.Success ? (int)pct : null;
 
-    /// <summary>Holds every fan at <paramref name="percent"/>. Returns null on success, else why it failed.</summary>
-    public string? SetFanSpeed(int gpuIndex, int percent)
+    /// <summary>
+    /// Holds every fan at <paramref name="percent"/>. A failure leaves the fans already set at it: the caller hands them all
+    /// back (<see cref="FanController"/> calls <see cref="RestoreAutoFans"/>).
+    /// </summary>
+    public FanWrite SetFanSpeed(int gpuIndex, int percent)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var d = _devices[gpuIndex];
-        if (d.FanCount == 0) return "this card reports no fans";
+        if (d.FanCount == 0) return FanWrite.Failed("this card reports no fans");
         for (uint f = 0; f < d.FanCount; f++)
         {
             using var timer = Diag.Time("nvml.set_fan_speed");
             if (Nvml.DeviceSetFanSpeed(d.Nvml, f, (uint)percent) is var rc && rc != Nvml.Success)
             {
                 timer.Fail(Nvml.ErrorString(rc));
-                // The fans already set go back to the driver: an error with fan 1 held at the new speed and fan 2 not left
-                // the caller thinking nothing was held (review, 2026-11-09).
-                for (uint done = 0; done < f; done++) Nvml.DeviceSetDefaultFanSpeed(d.Nvml, done);
-                return Nvml.ErrorString(rc);
+                return rc == Nvml.NoPermission ? FanWrite.Denied(Nvml.ErrorString(rc)) : FanWrite.Failed(Nvml.ErrorString(rc));
             }
         }
-        return null;
+        return FanWrite.Ok;
     }
 
     /// <summary>Returns every fan to the driver's automatic curve. Null on success, else why it failed.</summary>

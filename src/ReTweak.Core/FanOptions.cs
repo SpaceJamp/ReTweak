@@ -301,6 +301,16 @@ public sealed record FanOptions
     };
 }
 
+public enum FanWriteResult { Ok, NoPermission, Failed }
+
+/// <summary>What a fan write did. <see cref="Text"/> is for display; <see cref="Result"/> decides whether it's retried.</summary>
+public readonly record struct FanWrite(FanWriteResult Result, string? Text)
+{
+    public static readonly FanWrite Ok = new(FanWriteResult.Ok, null);
+    public static FanWrite Denied(string text) => new(FanWriteResult.NoPermission, text);
+    public static FanWrite Failed(string text) => new(FanWriteResult.Failed, text);
+}
+
 /// <param name="Percent">Speed ReTweak is holding, or null while the driver has the fans.</param>
 /// <param name="SourceTempC">Smoothed temperature the curve used (for the chart).</param>
 /// <param name="Assisting">Auto mode's safety net has taken over.</param>
