@@ -42,7 +42,7 @@ public sealed class CsvLogger : IDisposable
             _w = new StreamWriter(fs) { AutoFlush = true };
         }
         if (fresh)
-            _w.WriteLine("time," + string.Join(",", Enumerable.Range(1, 6).Select(i => $"v{i},a{i}")) + ",total_a,total_w,bad_pins");
+            _w.WriteLine("time," + string.Join(",", Enumerable.Range(1, ConnectorReading.PinCount).Select(i => $"v{i},a{i}")) + ",total_a,total_w,bad_pins");
     }
 
     /// <summary>A file in <paramref name="folder"/> named for today, e.g. retweak-2026-10-18.csv (appended if it exists).</summary>
@@ -60,6 +60,25 @@ public sealed class CsvLogger : IDisposable
         {
             if (!_disposed) _w.WriteLine(line); // may race with Dispose when logging is switched off
         }
+    }
+
+    /// <summary>
+    /// One row written by <see cref="Write"/>: its time and raw reading (smoothing isn't logged). Rows from before the
+    /// bad_pins column read with every pin valid. Throws <see cref="FormatException"/> on a row that isn't one.
+    /// </summary>
+    public static (DateTime Time, ConnectorReading Raw) Parse(string line)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        var c = line.Split(',');
+        if (c.Length < 1 + 2 * ConnectorReading.PinCount) throw new FormatException($"{c.Length} columns, not a connector row");
+        var time = DateTime.Parse(c[0], inv, DateTimeStyles.RoundtripKind);
+        // After time, the pins, total_a and total_w: bad_pins lists pins with a bad read.
+        int badColumn = 1 + 2 * ConnectorReading.PinCount + 2;
+        var bad = c.Length > badColumn ? c[badColumn].Split(';', StringSplitOptions.RemoveEmptyEntries) : [];
+        var pins = Enumerable.Range(0, ConnectorReading.PinCount)
+            .Select(i => new PinReading(i + 1, double.Parse(c[1 + 2 * i], inv), double.Parse(c[2 + 2 * i], inv), !bad.Contains($"{i + 1}")))
+            .ToList();
+        return (time, new ConnectorReading(pins));
     }
 
     public void Dispose()

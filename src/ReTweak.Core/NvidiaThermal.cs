@@ -60,5 +60,7 @@ internal sealed class NvidiaThermal
         return (core, mem);
     }
 
-    private static bool Plausible(int raw) => raw != NvApi.NoThermalSensor && raw > 0 && raw / 256.0 < 130;
+    // Under 130 °C, tighter than the shared range: NVAPI's memory reading has no second sensor to check it against, and a
+    // 130-150 °C glitch held two samples would raise a false critical (review, 2026-11-16).
+    private static bool Plausible(int raw) => raw != NvApi.NoThermalSensor && Core.Plausible.Celsius(raw / 256.0) && raw / 256.0 < 130;
 }

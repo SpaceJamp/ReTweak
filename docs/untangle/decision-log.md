@@ -189,3 +189,51 @@ Left for later:
 - Review of phase 2 found one regression, fixed: the periodic learned save had lost its InControl guard (an unelevated
   window would have saved its stale copy over the controller's files every 10 minutes). Also unlisted but equivalent:
   --run now polls in the app's order (Sample, BoardWatts, ProcessGpu, Tick) and disposes control before the sampler.
+
+### Phase 3 (2026-11-16): alerts, F8 and F12's alert constants
+Done. Both projects build; --simulate runs 275 scenarios, all pass (270 before: 5 checks added in `AlertSplitCheck`; the
+four for behaviour changes were run with their change reverted and failed there). Apart from the new checks and the reworded
+frozen-chip detail line, the --simulate output is identical to before (diffed line by line).
+- `Alert` carries `Source` (Connector, Sensor, Stale, Temperature, Fan) and `CutsPower`, set where it's raised. GpuControl's
+  connector cut tests `Critical && CutsPower` (IsConnectorDanger and its key list are gone), ServiceLink.OnlyFromService tests
+  Source Temperature / Fan, the dashboard blanks its connector tiles on Source Sensor. Keys, titles, details, severities and
+  the "alert" / "alert cleared" / "connector minute" log lines are unchanged; the service's status.json gains the two fields.
+- AlertEngine is now the shared board (one key table in raise order, one lock, Raised/Cleared, Active, Options) and the
+  debounce state machine, which takes a `Debounce(Warn, Critical, Clear)` per call. `ConnectorAlerts` (ConnectorAlerts.cs,
+  `Alerts.Connector`): pins, spread, imbalance, trends, sensor not responding, frozen; counts chip frames from AlertOptions.
+  `GpuAlerts` (GpuAlerts.cs, `Alerts.Gpu`): temperatures, die spread, fans; counts samples (seconds): warning 3, critical 2,
+  clear 15 (`GpuAlerts.Temperatures`, `ClearSamples`); fans use only their 10 s / 30 s wait.
+- One staleness rule, `ConnectorAlerts.Frozen(quiet, lastAmps, boardWatts, options)`: StaleAfter under load, at idle also
+  IdleQuietAllowed (300 s); the 12 V is a named `RailVolts`. The zero-time marker is gone; BoardWatts moved from the sampler
+  to the connector engine (GpuSession feeds it as before). Same decisions as StaleQuiet + StaleAfter for every valid setting.
+- One pin rule: `ConnectorAlerts.PinLevels` (amps, low, high) used by the alerts; `PinLevel` (their worst) by PinViewModel.
+- Constants: `ConnectorReading.PinCount` (detector, sampler's EMA, CSV header and parser, Simulate) and `IsLoaded` (engine and
+  ConnectorMinute); AlertOptions.PinCriticalAmps defaults to `PinRatedAmps`; `Plausible.Celsius` (Models.cs) for the hotspot,
+  memory chips, die average, NVAPI's precise sensors and the ASUS board sensors; `CsvLogger.Parse` reads what Write writes
+  (--replay uses it, no column indexes in the CLI).
+- AlertOptions is unchanged in names and shape: settings.json loads as before.
+
+Bugs fixed / behaviour changes:
+- Fan alerts are debounced once: a fan at 0 RPM while set to spin warns after 10 s (was ~12 s), a much slower fan after 30 s
+  (was ~32 s), as documented. README's alert table updated (~10 s / ~30 s). Clearing is unchanged (15 samples).
+- Temperature and fan debounce no longer follow Alerts.CriticalFrames / WarningFrames / ClearFrames (documented as chip
+  frames). With the defaults the timing is the same (2 / 3 / 15 s); only a settings.json that changed those now leaves the
+  temperatures at their 2 / 3 / 15 s.
+- The dashboard's pin bar turns warning-coloured above WarnHighVolts (12.60 V), as the "voltage high" alert does; it stayed green.
+- One plausible range, above 0 and below 150 °C; the ASUS board sensors now drop 0 °C and below (was kept down to -39 °C;
+  a glitch could read as cool memory or VRMs). NVAPI's precise sensors keep their old 130 °C upper bound on top of it
+  (review: its memory reading has no cross-check, so a 130-150 °C glitch would raise a false critical).
+- Each connector frame (and each GPU sample) is checked against one options set; Update re-read Options per alert before, so
+  a settings change mid-frame could mix two sets.
+- --replay of a row with too few columns reports a FormatException message (was an IndexOutOfRange one); both are caught.
+
+Left for later:
+- An older service's status.json has no Source: its alerts read as Connector, so a window newer than the service would
+  show the service's temperature alerts beside its own until both are updated (they ship together).
+- AlertOptions still mixes connector and GPU thresholds in one record (kept for settings.json; Phase 4 owns the settings
+  table); the fan thresholds stay constants; the trend slope floors (-0.02 V/s, 0.2 A/s) stay inline; Imbalance's own 0.5 A
+  idle cutoff stays beside MinLoadAmpsForBalance; the unreachable Info branch in the debounce stays (F13).
+- ConnectorSampler: "connector read failed" still logs every 100 ms while the bus fails; interval/smoothing parameters,
+  the two ways to attach a log and the engine it makes when given none stay (F13, Phase 6). ConnectorMinute still uses
+  FanMinute.Length for its minute.
+- The AsusPowerDetector's `(5 - i) * 4` register layout and 24-byte read still assume 6 pins (the chip's format, not the count).

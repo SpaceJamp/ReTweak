@@ -29,12 +29,11 @@ public static class ServiceLink
     public const string RootOwnerFile = "/root/.local/share/ReTweak/service-owner";
 
     /// <summary>
-    /// The service's alerts the window can't raise itself: not the temperatures (temp:*), which it reads as you and checks
-    /// with the same settings, or each would show twice; nor the fans (fan:*) when it reads their RPM itself.
+    /// The service's alerts the window can't raise itself: not the temperatures, which it reads as you and checks
+    /// with the same settings, or each would show twice; nor the fans when it reads their RPM itself.
     /// </summary>
     public static IEnumerable<Alert> OnlyFromService(IEnumerable<Alert> alerts, bool windowReadsFans = false) =>
-        alerts.Where(a => !a.Key.StartsWith("temp:", StringComparison.Ordinal)
-                          && !(windowReadsFans && a.Key.StartsWith("fan:", StringComparison.Ordinal)));
+        alerts.Where(a => a.Source != AlertSource.Temperature && !(windowReadsFans && a.Source == AlertSource.Fan));
 
     public static void WriteStatus(ServiceStatus status, string path = StatusPath)
     {

@@ -43,9 +43,7 @@ public sealed partial class PinViewModel(int pin) : Observable
         Volts = $"{p.Volts:F3} V";
         Amps = $"{p.Amps:F2} A";
         BarHeight = Math.Clamp(p.Amps / (o.PinCriticalAmps * 1.1), 0, 1) * BarTrackHeight;
-        Brush = p.Amps >= o.PinCriticalAmps || p.Volts < o.CriticalLowVolts ? Palette.Critical
-              : p.Amps >= o.PinWarnAmps || p.Volts < o.WarnLowVolts ? Palette.Warn
-              : Palette.Ok;
+        Brush = Palette.For(ConnectorAlerts.PinLevel(p, o)); // the alerts' own rule: current, low and high voltage
     }
 }
 
@@ -422,7 +420,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         }
         else (Vram, VramPercent) = ("-", 0);
         // The connector sensor stopped answering: its tiles say so, not the last frame's numbers (review, 2026-11-03).
-        if (_sampler is not null && _alerts.Active.Any(a => a.Key == "sensor")) 
+        if (_sampler is not null && _alerts.Active.Any(a => a.Source == AlertSource.Sensor)) 
         {
             (ConnectorAmps, ConnectorWatts, Imbalance, Spread) = ("-", "-", "-", "-");
             foreach (var pin in Pins) pin.Clear();

@@ -64,6 +64,7 @@ static class Simulate
         LinuxHotspotCheck();
         BugScan2Check();
         LearnedCurveCheck();
+        AlertSplitCheck();
 
         Console.WriteLine(_failures == 0 ? "\nAll scenarios passed." : $"\n{_failures} scenario(s) FAILED.");
         return _failures;
@@ -95,7 +96,7 @@ static class Simulate
                 limitHit = now;
                 Console.WriteLine($"  t={now,5:F1}s  ** hard limit reached ({limitName})");
             }
-            engine.Process(new ConnectorFrame(start.AddSeconds(now), TimeSpan.FromSeconds(now), r, r));
+            engine.Connector.Process(new ConnectorFrame(start.AddSeconds(now), TimeSpan.FromSeconds(now), r, r));
         }
 
         string verdict;
@@ -131,7 +132,7 @@ static class Simulate
         bool fired = false;
         engine.Raised += a => { if (a.Key == "stale") { fired = true; Console.WriteLine($"  {a.Severity} {a.Title}: {a.Detail}"); } };
         for (double t = 0; t <= 12; t += 0.1)
-            engine.NoNewData(TimeSpan.FromSeconds(t));
+            engine.Connector.NoNewData(TimeSpan.FromSeconds(t), lastTotalAmps: 20); // under load: StaleAfter applies
         if (!fired) _failures++;
         Console.WriteLine($"  {(fired ? "PASS" : "FAIL")}: stale-data alert {(fired ? "fired" : "never fired")}");
     }
@@ -147,19 +148,12 @@ static class Simulate
 
         var lines = File.ReadAllLines(path).Skip(1).Where(l => l.Length > 0).ToList();
         DateTime? first = null;
-        var inv = System.Globalization.CultureInfo.InvariantCulture;
         foreach (var line in lines)
         {
-            var c = line.Split(',');
-            t = DateTime.Parse(c[0], inv, System.Globalization.DateTimeStyles.RoundtripKind);
+            // Pins with a bad read (the bad_pins column) are skipped as the live alert engine did; older logs have none.
+            (t, var r) = CsvLogger.Parse(line);
             first ??= t;
-            // Column 16 (bad_pins) lists pins with a bad read; logs from before it was added have none.
-            var bad = c.Length > 15 ? c[15].Split(';', StringSplitOptions.RemoveEmptyEntries) : [];
-            var pins = Enumerable.Range(0, 6)
-                .Select(i => new PinReading(i + 1, double.Parse(c[1 + 2 * i], inv), double.Parse(c[2 + 2 * i], inv), !bad.Contains($"{i + 1}")))
-                .ToList();
-            var r = new ConnectorReading(pins);
-            engine.Process(new ConnectorFrame(t, t - first.Value, r, r));
+            engine.Connector.Process(new ConnectorFrame(t, t - first.Value, r, r));
         }
         Console.WriteLine($"Replayed {lines.Count} frames over {(t - first.GetValueOrDefault()).TotalMinutes:F1} min: {raised} alert(s).");
         return raised;
@@ -183,7 +177,7 @@ static class Simulate
             if (a.Severity == AlertSeverity.Warning) warnAt ??= t;
             if (a.Severity == AlertSeverity.Critical) critAt ??= t;
         };
-        for (t = 0; t <= 40; t++) engine.ProcessGpu(Snap(60, 70 + t));
+        for (t = 0; t <= 40; t++) engine.Gpu.Process(Snap(60, 70 + t));
         bool pass = warnAt is >= 20 and <= 24 && critAt is >= 30 && critAt <= 33;
         if (!pass) _failures++;
         Console.WriteLine($"  {(pass ? "PASS" : "FAIL")}: warning at {warnAt?.ToString() ?? "never"} s (crossed 90 °C at 20 s), " +
@@ -193,7 +187,7 @@ static class Simulate
         var quiet = new AlertEngine();
         int raised = 0;
         quiet.Raised += _ => raised++;
-        for (t = 0; t <= 10; t++) quiet.ProcessGpu(Snap(60, t == 5 ? 101 : 70));
+        for (t = 0; t <= 10; t++) quiet.Gpu.Process(Snap(60, t == 5 ? 101 : 70));
         if (raised != 0) _failures++;
         Console.WriteLine($"  {(raised == 0 ? "PASS" : "FAIL")}: {raised} alert(s)");
 
@@ -218,7 +212,7 @@ static class Simulate
             if (a.Severity == AlertSeverity.Warning) warnAt ??= t;
             if (a.Severity == AlertSeverity.Critical) critAt ??= t;
         };
-        for (t = 0; t <= 35; t++) engine.ProcessGpu(Snap(80 + t));
+        for (t = 0; t <= 35; t++) engine.Gpu.Process(Snap(80 + t));
         bool pass = warnAt is >= 15 and <= 19 && critAt is >= 25 and <= 28;
         if (!pass) _failures++;
         Console.WriteLine($"  {(pass ? "PASS" : "FAIL")}: warning at {warnAt?.ToString() ?? "never"} s (crossed 95 °C at 15 s), " +
@@ -228,7 +222,7 @@ static class Simulate
         var quiet = new AlertEngine();
         int raised = 0;
         quiet.Raised += _ => raised++;
-        for (t = 0; t <= 10; t++) quiet.ProcessGpu(Snap(t == 5 ? 110 : 85));
+        for (t = 0; t <= 10; t++) quiet.Gpu.Process(Snap(t == 5 ? 110 : 85));
         if (raised != 0) _failures++;
         Console.WriteLine($"  {(raised == 0 ? "PASS" : "FAIL")}: {raised} alert(s)");
 
@@ -237,20 +231,20 @@ static class Simulate
         double? firedAt = null, clearedAt = null;
         hover.Raised += a => { if (a.Key == "temp:hotspot") firedAt ??= t; };
         hover.Cleared += k => { if (k == "temp:hotspot") clearedAt ??= t; };
-        for (t = 0; t <= 12; t++) hover.ProcessGpu(Snap(t % 2 == 0 ? 95.5 : 94.5));
+        for (t = 0; t <= 12; t++) hover.Gpu.Process(Snap(t % 2 == 0 ? 95.5 : 94.5));
         int cooledFrom = t;
-        for (; t < 40; t++) hover.ProcessGpu(Snap(85));
-        pass = firedAt is not null && clearedAt == cooledFrom + o.ClearFrames - 1; // the 15th cool sample clears it
+        for (; t < 40; t++) hover.Gpu.Process(Snap(85));
+        pass = firedAt is not null && clearedAt == cooledFrom + GpuAlerts.ClearSamples - 1; // the 15th cool sample clears it
         if (!pass) _failures++;
         Console.WriteLine($"  {(pass ? "PASS" : "FAIL")}: warning at {firedAt?.ToString() ?? "never"} s, cleared at " +
-                          $"{clearedAt?.ToString() ?? "never"} s (cooled at {cooledFrom} s, needs {o.ClearFrames} cool samples)");
+                          $"{clearedAt?.ToString() ?? "never"} s (cooled at {cooledFrom} s, needs {GpuAlerts.ClearSamples} cool samples)");
 
         Console.WriteLine("\n== Hotspot reading lost (PawnIO unavailable) while critical: alert stays");
         var lost = new AlertEngine();
         bool cleared = false;
         lost.Cleared += k => cleared |= k == "temp:hotspot";
-        for (t = 0; t < 5; t++) lost.ProcessGpu(Snap(108));
-        for (; t < 30; t++) lost.ProcessGpu(Snap(null));
+        for (t = 0; t < 5; t++) lost.Gpu.Process(Snap(108));
+        for (; t < 30; t++) lost.Gpu.Process(Snap(null));
         pass = !cleared && lost.Active.Any(a => a.Key == "temp:hotspot" && a.Severity == AlertSeverity.Critical);
         if (!pass) _failures++;
         Console.WriteLine($"  {(pass ? "PASS" : "FAIL")}: {(pass ? "critical alert kept" : "alert cleared without a reading")}");
@@ -313,22 +307,22 @@ static class Simulate
         GpuSnapshot Fans(uint[] percent, uint[] rpm) => new(DateTime.Now, gpu, 50, null, null, null, null, null, null,
                                                              percent, null, null, null, CoreTempPreciseC: 50, FanRpms: rpm);
         var fanAlerts = new AlertEngine();
-        for (int t = 0; t < 5; t++) fanAlerts.ProcessGpu(Fans([45, 45], [0, 1400]));   // 5 s at 0 RPM: a spin-up, not yet
-        for (int t = 0; t < 60; t++) fanAlerts.ProcessGpu(Fans([30, 51], [500, 1282])); // set differently: by design
-        for (int t = 0; t < 60; t++) fanAlerts.ProcessGpu(Fans([60, 60], [1500, 1380])); // 0.92x: healthy
+        for (int t = 0; t < 5; t++) fanAlerts.Gpu.Process(Fans([45, 45], [0, 1400]));   // 5 s at 0 RPM: a spin-up, not yet
+        for (int t = 0; t < 60; t++) fanAlerts.Gpu.Process(Fans([30, 51], [500, 1282])); // set differently: by design
+        for (int t = 0; t < 60; t++) fanAlerts.Gpu.Process(Fans([60, 60], [1500, 1380])); // 0.92x: healthy
         bool fansQuiet = !fanAlerts.Active.Any(a => a.Key.StartsWith("fan:"));
-        for (int t = 0; t < 12; t++) fanAlerts.ProcessGpu(Fans([60, 60], [0, 1500]));
+        for (int t = 0; t < 12; t++) fanAlerts.Gpu.Process(Fans([60, 60], [0, 1500]));
         var fanStopped = fanAlerts.Active.FirstOrDefault(a => a.Key == "fan:stopped:1");
         var slowAlerts = new AlertEngine();
-        for (int t = 0; t < 32; t++) slowAlerts.ProcessGpu(Fans([60, 60], [600, 1500]));
+        for (int t = 0; t < 32; t++) slowAlerts.Gpu.Process(Fans([60, 60], [600, 1500]));
         var fanSlow = slowAlerts.Active.FirstOrDefault(a => a.Key == "fan:slow");
         // ...and a gap in the readings restarts the count; a short good spell doesn't clear a raised alert at once.
         var gapAlerts = new AlertEngine();
-        for (int t = 0; t < 9; t++) gapAlerts.ProcessGpu(Fans([60, 60], [0, 1500]));
-        gapAlerts.ProcessGpu(Fans([60], [0, 1500]));                                       // one setting unread: skipped
-        for (int t = 0; t < 3; t++) gapAlerts.ProcessGpu(Fans([60, 60], [0, 1500]));
+        for (int t = 0; t < 9; t++) gapAlerts.Gpu.Process(Fans([60, 60], [0, 1500]));
+        gapAlerts.Gpu.Process(Fans([60], [0, 1500]));                                       // one setting unread: skipped
+        for (int t = 0; t < 3; t++) gapAlerts.Gpu.Process(Fans([60, 60], [0, 1500]));
         bool gapRestarted = !gapAlerts.Active.Any(a => a.Key.StartsWith("fan:"));
-        slowAlerts.ProcessGpu(Fans([60, 60], [1400, 1500]));
+        slowAlerts.Gpu.Process(Fans([60, 60], [1400, 1500]));
         bool heldThroughBlip = slowAlerts.Active.Any(a => a.Key == "fan:slow");
         Check("Fans: 0 RPM while set to spin and much slower than its sibling are warnings; spin-ups, gaps and different settings aren't",
               fansQuiet && fanStopped?.Severity == AlertSeverity.Warning && fanSlow?.Severity == AlertSeverity.Warning
@@ -338,11 +332,11 @@ static class Simulate
 
         var o = new AlertOptions();
         var alerts = new AlertEngine();
-        for (int t = 0; t < 30; t++) alerts.ProcessGpu(Snap(31.6)); // the most a healthy card showed, at 380 W
+        for (int t = 0; t < 30; t++) alerts.Gpu.Process(Snap(31.6)); // the most a healthy card showed, at 380 W
         bool quiet = !alerts.Active.Any(a => a.Key == "temp:spread");
-        for (int t = 0; t < 10; t++) alerts.ProcessGpu(Snap(45));
+        for (int t = 0; t < 10; t++) alerts.Gpu.Process(Snap(45));
         var warn = alerts.Active.FirstOrDefault(a => a.Key == "temp:spread")?.Severity;
-        for (int t = 0; t < 10; t++) alerts.ProcessGpu(Snap(55));
+        for (int t = 0; t < 10; t++) alerts.Gpu.Process(Snap(55));
         var crit = alerts.Active.FirstOrDefault(a => a.Key == "temp:spread")?.Severity;
         Check($"Die-spread alert: none at a healthy 31.6 °C, warning over {o.WarnDieSpreadC:F0}, critical over {o.CriticalDieSpreadC:F0}",
               quiet && warn == AlertSeverity.Warning && crit == AlertSeverity.Critical, $"{warn}, then {crit}");
@@ -356,15 +350,14 @@ static class Simulate
     private static void BugScan2Check()
     {
         // Logs, 2026-11-09: an idle connector chip went quiet for 60 and 65 s (236 s on 11-07) and "readings frozen" fired.
-        var idleAmps = 2.4; var minLoad = new AlertOptions().MinLoadAmpsForBalance;
+        var idleAmps = 2.4; var ao = new AlertOptions();
+        bool Frozen(double amps, double watts, double seconds) => ConnectorAlerts.Frozen(TimeSpan.FromSeconds(seconds), amps, watts, ao);
         Check("Connector: a chip quiet at idle for up to 5 minutes isn't 'frozen'; under load 10 s still is",
-              ConnectorSampler.StaleQuiet(idleAmps, 18, TimeSpan.FromSeconds(236), minLoad) == TimeSpan.Zero
-              && ConnectorSampler.StaleQuiet(idleAmps, 18, TimeSpan.FromSeconds(301), minLoad) == TimeSpan.FromSeconds(301)
-              && ConnectorSampler.StaleQuiet(20, 240, TimeSpan.FromSeconds(11), minLoad) == TimeSpan.FromSeconds(11)
+              !Frozen(idleAmps, 18, 236) && Frozen(idleAmps, 18, 301) && Frozen(20, 240, 11) && !Frozen(20, 240, 9)
               // Frozen at idle amps while the card draws 300 W: under load, so 10 s counts.
-              && ConnectorSampler.StaleQuiet(idleAmps, 300, TimeSpan.FromSeconds(11), minLoad) == TimeSpan.FromSeconds(11),
-              $"idle 236 s counts as {ConnectorSampler.StaleQuiet(idleAmps, 18, TimeSpan.FromSeconds(236), minLoad).TotalSeconds:F0} s, " +
-              $"frozen at idle amps under 300 W: {ConnectorSampler.StaleQuiet(idleAmps, 300, TimeSpan.FromSeconds(11), minLoad).TotalSeconds:F0} s");
+              && Frozen(idleAmps, 300, 11),
+              $"idle 236 s frozen: {Frozen(idleAmps, 18, 236)}, 301 s: {Frozen(idleAmps, 18, 301)}; " +
+              $"frozen at idle amps under 300 W after 11 s: {Frozen(idleAmps, 300, 11)}");
 
         // Without #5, the hottest sensor stands in only when all four read: one invalid can be the hottest.
         double?[] hottestMissing = [37.1, null, 35.3, 38.0, null, 35.6];
@@ -1745,13 +1738,17 @@ static class Simulate
         {
             string status = Path.Combine(linkDir, "status.json"), owner = Path.Combine(linkDir, "service-owner");
             var now = DateTime.UtcNow;
-            var pin = new Alert("pin3", AlertSeverity.Critical, "Pin 3 over current", "10.2 A", now);
+            var pin = new Alert("pin3", AlertSeverity.Critical, "Pin 3 over current", "10.2 A", now, AlertSource.Connector, CutsPower: true);
             ServiceLink.WriteStatus(new(now, "test", FanMode.Smart, "Auto holds 65 °C", AlertSeverity.None, 100, false, null, [pin]), status);
             var read = ServiceLink.ReadStatus(now.AddSeconds(2), status);
-            bool fresh = read?.Text == "Auto holds 65 °C" && read.Alerts is [{ Key: "pin3", Severity: AlertSeverity.Critical }]
+            var fanAlert = new Alert("fan:slow", AlertSeverity.Warning, "Fan 2 much slower than fan 1", "", now, AlertSource.Fan);
+            bool fresh = read?.Text == "Auto holds 65 °C"
+                         && read.Alerts is [{ Key: "pin3", Severity: AlertSeverity.Critical, Source: AlertSource.Connector, CutsPower: true }]
                          // the temperatures the window raises itself aren't taken from the service (they showed twice)
-                         && ServiceLink.OnlyFromService([pin, new Alert("temp:core", AlertSeverity.Warning, "GPU core temperature high", "", now)])
-                                       .Select(a => a.Key).SequenceEqual(["pin3"]);
+                         && ServiceLink.OnlyFromService([pin, new Alert("temp:core", AlertSeverity.Warning, "GPU core temperature high", "", now, AlertSource.Temperature), fanAlert])
+                                       .Select(a => a.Key).SequenceEqual(["pin3", "fan:slow"])
+                         // nor the fans when the window reads their RPM itself
+                         && ServiceLink.OnlyFromService([pin, fanAlert], windowReadsFans: true).Select(a => a.Key).SequenceEqual(["pin3"]);
             bool staleDropped = ServiceLink.ReadStatus(now + ServiceLink.Fresh, status) is null;
             string settings = Path.Combine(linkDir, "settings.json");
             File.WriteAllText(owner, settings + "\n");
@@ -2145,16 +2142,37 @@ static class Simulate
         // Connector power cut (ConnectorPowerCut): which alerts count, that a real over-current frame stream makes one, and
         // the timing: cut at the first tick (the alert is debounced already), back only after 60 s of normal pins; a relapse
         // inside those 60 s starts the wait again.
-        string[] danger = ["amps:3", "imbalance", "spread", "vlow:2"], harmless = ["temp:core", "stale", "sensor", "vhigh:1", "trend:amps"];
-        bool keysRight = danger.All(GpuControl.IsConnectorDanger) && !harmless.Any(GpuControl.IsConnectorDanger);
-        var pins = new AlertEngine();
+        // Which alerts count: each kind raised for real, then its CutsPower flag (set where it's raised) read back.
+        string[] danger = ["amps:3", "imbalance", "spread", "vlow:2"], harmless = ["temp:core", "stale", "sensor", "vhigh:5", "trend:amps"];
+        var everRaised = new List<Alert>();
+        var kinds = new AlertEngine();
+        kinds.Raised += everRaised.Add;
         var t0 = new DateTime(2026, 1, 1);
         for (double t = 0; t <= 3; t = Math.Round(t + FrameSec, 3))
         {
-            var r = Pins(v: _ => 11.95, a: p => p == 3 ? 10 : 6); // pin 3 at 10 A, over the 9.5 A critical line
-            pins.Process(new ConnectorFrame(t0.AddSeconds(t), TimeSpan.FromSeconds(t), r, r));
+            // Pin 3 at 14 A (x1.9 the average), pin 2 at 11.30 V (650 mV below the rest), pin 5 at 12.70 V.
+            var r = Pins(v: p => p == 2 ? 11.30 : p == 5 ? 12.70 : 11.95, a: p => p == 3 ? 14 : 6);
+            kinds.Connector.Process(new ConnectorFrame(t0.AddSeconds(t), TimeSpan.FromSeconds(t), r, r));
         }
-        bool overload = pins.Active.Any(a => a.Severity == AlertSeverity.Critical && GpuControl.IsConnectorDanger(a.Key));
+        for (double t = 3.6; t <= 12; t = Math.Round(t + FrameSec, 3)) // pin 1 climbing 0.5 A/s towards 9.5 A
+        {
+            var r = Pins(v: _ => 11.95, a: p => p == 1 ? 3 + 0.5 * t : 6);
+            kinds.Connector.Process(new ConnectorFrame(t0.AddSeconds(t), TimeSpan.FromSeconds(t), r, r));
+        }
+        kinds.Connector.NoNewData(TimeSpan.FromSeconds(11), lastTotalAmps: 40);
+        for (int i = 0; i < 10; i++) kinds.Connector.ReadFailed();
+        var gpuInfo = new GpuInfo(0, "Simulated", 1, 0x2C02, 0x1043, 0x89DE);
+        for (int i = 0; i < 5; i++) kinds.Gpu.Process(new(DateTime.Now, gpuInfo, 95, null, null, null, null, null, null, [], null, null, null, CoreTempPreciseC: 95));
+        var byKey = everRaised.GroupBy(a => a.Key).ToDictionary(g => g.Key, g => g.ToList());
+        bool keysRight = danger.Concat(harmless).All(byKey.ContainsKey)
+                         && danger.All(k => byKey[k].All(a => a.CutsPower)) && harmless.All(k => byKey[k].All(a => !a.CutsPower));
+        var pins = new AlertEngine();
+        for (double t = 0; t <= 3; t = Math.Round(t + FrameSec, 3))
+        {
+            var r = Pins(v: _ => 11.95, a: p => p == 3 ? 10 : 6); // pin 3 at 10 A, over the 9.5 A critical line
+            pins.Connector.Process(new ConnectorFrame(t0.AddSeconds(t), TimeSpan.FromSeconds(t), r, r));
+        }
+        bool overload = pins.Active.Any(a => a.Severity == AlertSeverity.Critical && a.CutsPower);
         var guard = new PowerEmergency(triggerAfter: TimeSpan.Zero);
         var first = guard.Update(true, true, T(0));
         var relapse = PowerEmergency.Action.None;
@@ -3232,6 +3250,90 @@ static class Simulate
         }
     }
 
+    /// <summary>
+    /// The alert engine's split (phase 3 of the untangle, 2026-11-16): connector and GPU engines each debounce in their own
+    /// unit, one pin rule, the CSV read by the writer's own parser, one plausible temperature range. The behaviour fixes were
+    /// each run against the code without them and failed there.
+    /// </summary>
+    private static void AlertSplitCheck()
+    {
+        // Fans: the 10 s / 30 s wait is the only debounce. Counted again by the leaky counter, they raised at 12 s and 32 s.
+        var gpu = new GpuInfo(0, "Simulated", 1, 0x2C02, 0x1043, 0x89DE);
+        GpuSnapshot Fans(uint[] percent, uint[] rpm) => new(DateTime.Now, gpu, 50, null, null, null, null, null, null,
+                                                             percent, null, null, null, CoreTempPreciseC: 50, FanRpms: rpm);
+        int RaisedAt(string key, uint[] rpm)
+        {
+            var e = new AlertEngine();
+            int sample = 0, at = -1;
+            e.Raised += a => { if (a.Key == key && at < 0) at = sample; };
+            for (sample = 1; sample <= 40; sample++) e.Gpu.Process(Fans([60, 60], rpm));
+            return at;
+        }
+        int stoppedAt = RaisedAt("fan:stopped:1", [0, 1500]), slowAt = RaisedAt("fan:slow", [600, 1500]);
+        Check($"Fan alerts: a stopped fan after {GpuAlerts.FanStallSeconds} s, a slow one after {GpuAlerts.FanSlowSeconds} s, not 2 s later",
+              stoppedAt == GpuAlerts.FanStallSeconds && slowAt == GpuAlerts.FanSlowSeconds, $"stopped at sample {stoppedAt}, slow at {slowAt}");
+
+        // Temperatures count samples (seconds): the connector's frame counts don't stretch them.
+        var frames = new AlertOptions { CriticalFrames = 5, WarningFrames = 6, ClearFrames = 40 };
+        var temps = new AlertEngine(frames);
+        int t = 0;
+        int? warnAt = null, critAt = null, clearAt = null;
+        temps.Raised += a => { if (a.Key != "temp:memory") return; if (a.Severity == AlertSeverity.Warning) warnAt ??= t; else critAt ??= t; };
+        temps.Cleared += k => { if (k == "temp:memory") clearAt ??= t; };
+        for (t = 0; t <= 40; t++) temps.Gpu.Process(new(DateTime.Now, gpu, 60, null, null, null, null, null, null, [], null, null, null,
+                                                         CoreTempPreciseC: 60, MemoryTempC: t <= 35 ? 70 + t : 60));
+        for (; t <= 80 && clearAt is null; t++) temps.Gpu.Process(new(DateTime.Now, gpu, 60, null, null, null, null, null, null, [], null, null, null,
+                                                         CoreTempPreciseC: 60, MemoryTempC: 60));
+        Check("Temperature alerts: 3 s to warn, 2 s to critical, 15 s to clear, whatever the connector's frame counts",
+              warnAt == 22 && critAt == 31 && clearAt == 36 + GpuAlerts.ClearSamples - 1,
+              $"crossed 90 °C at 20 s, 100 °C at 30 s, cooled at 36 s: warning at {warnAt}, critical at {critAt}, cleared at {clearAt} " +
+              $"(chip-frame settings {frames.WarningFrames}/{frames.CriticalFrames}/{frames.ClearFrames})");
+
+        // One pin rule: the dashboard's bar colour is the alerts' rule, voltage high included (the bar stayed green).
+        var o = new AlertOptions();
+        PinReading[] cases = [new(1, 11.95, 6, true), new(2, 12.70, 6, true), new(3, 11.95, 8, true), new(4, 11.95, 10, true),
+                              new(5, 11.50, 6, true), new(6, 11.30, 6, true)];
+        var pinEngine = new AlertEngine();
+        var frame = new ConnectorReading(cases);
+        for (int f = 0; f < 6; f++) pinEngine.Connector.Process(new ConnectorFrame(DateTime.Now, TimeSpan.FromSeconds(f * FrameSec), frame, frame));
+        AlertSeverity Raised(int pin) => pinEngine.Active.Where(a => a.Key.EndsWith($":{pin}") && !a.Key.StartsWith("trend")).Select(a => a.Severity).DefaultIfEmpty().Max();
+        var levels = cases.Select(p => (p.Pin, Rule: ConnectorAlerts.PinLevel(p, o), Alerts: Raised(p.Pin))).ToList();
+        Check("Pins: the bar's colour is the alerts' own rule (current, low and high voltage)",
+              levels.All(l => l.Rule == l.Alerts) && levels.Select(l => l.Rule).SequenceEqual(
+                  [AlertSeverity.None, AlertSeverity.Warning, AlertSeverity.Warning, AlertSeverity.Critical, AlertSeverity.Warning, AlertSeverity.Critical]),
+              string.Join(", ", levels.Select(l => $"pin {l.Pin} {l.Rule}/{l.Alerts}")));
+
+        // The connector log, read back by the writer's own parser: what --replay sees.
+        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), $"retweak-csv-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string file = Path.Combine(dir, "connector.csv");
+            var written = new ConnectorReading([new(1, 11.951, 6.25, true), new(2, 12.002, 5.5, true), new(3, 11.9, 7, true),
+                                                new(4, 0, 0, false), new(5, 11.95, 6.125, true), new(6, 11.96, 6, true)]);
+            var when = new DateTime(2026, 11, 16, 12, 0, 0, DateTimeKind.Local);
+            using (var log = new CsvLogger(file)) log.Write(new ConnectorFrame(when, TimeSpan.Zero, written, written));
+            var lines = File.ReadAllLines(file);
+            var (time, read) = CsvLogger.Parse(lines[1]);
+            // A log from before the bad_pins column: every pin reads as valid.
+            var (_, old) = CsvLogger.Parse(string.Join(",", lines[1].Split(',')[..^1]));
+            bool same = time == when && read.Pins.Count == ConnectorReading.PinCount
+                        && read.Pins.Zip(written.Pins).All(x => x.First.Pin == x.Second.Pin && x.First.Valid == x.Second.Valid
+                                                                && Math.Abs(x.First.Volts - x.Second.Volts) < 0.0005 && Math.Abs(x.First.Amps - x.Second.Amps) < 0.0005);
+            Check("Connector log: the writer's parser reads back each pin, its bad read, the time; and older rows without bad_pins",
+                  same && lines[0].Split(',').Length == lines[1].Split(',').Length && old.Pins.All(p => p.Valid),
+                  $"{lines[0]} | {lines[1]} -> {string.Join(" ", read.Pins.Select(p => $"{p.Pin}:{p.Volts:F3}/{p.Amps:F3}{(p.Valid ? "" : " bad")}"))}");
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+
+        // One plausible range: NVAPI's precise sensors dropped a real 130-150 °C reading (alerts and failsafes saw none),
+        // and the ASUS board sensors took 0 °C and below (a glitch read as a cool card).
+        Check("Temperatures: one plausible range, above 0 and below 150 °C, for every sensor",
+              Plausible.Celsius(140) && Plausible.Celsius(0.5) && !Plausible.Celsius(0) && !Plausible.Celsius(-5) && !Plausible.Celsius(150)
+              && NvidiaHotspot.Decode(0x40000000 | 140 * 256) == 140,
+              $"140 °C: {Plausible.Celsius(140)}, 0 °C: {Plausible.Celsius(0)}, -5 °C: {Plausible.Celsius(-5)}, 150 °C: {Plausible.Celsius(150)}");
+    }
+
     private static ConnectorReading Pins(Func<int, double> v, Func<int, double> a) =>
-        new(Enumerable.Range(1, 6).Select(p => new PinReading(p, Math.Round(v(p), 3), Math.Round(a(p), 2), true)).ToList());
+        new(Enumerable.Range(1, ConnectorReading.PinCount).Select(p => new PinReading(p, Math.Round(v(p), 3), Math.Round(a(p), 2), true)).ToList());
 }

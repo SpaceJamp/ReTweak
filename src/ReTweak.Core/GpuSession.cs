@@ -65,8 +65,8 @@ public sealed class GpuSession : IDisposable
     public (GpuSnapshot Sample, FanStatus? Fan) Tick()
     {
         var s = _monitor.Sample(Gpu, includeConnector: false);
-        if (Sampler is not null) Sampler.BoardWatts = s.PowerWatts; // idle or not, for a frozen-connector check
-        Alerts.ProcessGpu(s);
+        if (Sampler is not null) Alerts.Connector.BoardWatts = s.PowerWatts; // idle or not, for a frozen-connector check
+        Alerts.Gpu.Process(s);
         return (s, Control?.Tick(s));
     }
 

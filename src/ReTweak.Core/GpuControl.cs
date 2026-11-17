@@ -212,9 +212,6 @@ public sealed class GpuControl : IDisposable
     public static int EffectiveCap(AppSettings s, ActivityProfile? profile) =>
         s.Fans.Mode == FanMode.Smart && s.Fans.AdaptToActivity && profile?.CoreClockCapMhz is int c ? c : s.CoreClockCapMhz;
 
-    /// <summary>Connector alerts that mean too much current, or current going where it shouldn't: a cut helps.</summary>
-    public static bool IsConnectorDanger(string key) => key is "imbalance" or "spread" || key.StartsWith("amps:") || key.StartsWith("vlow:");
-
     /// <summary>
     /// The power cuts (PowerCuts). The hail mary: full fans can't hold a failsafe, so cut the power to the driver's minimum
     /// until it cools. The connector cut (<see cref="AppSettings.ConnectorPowerCut"/>): a critical connector alert, same
@@ -224,7 +221,7 @@ public sealed class GpuControl : IDisposable
     private void PowerGuard(FanStatus? st)
     {
         var alert = _settings.ConnectorPowerCut
-            ? Connector?.Active.FirstOrDefault(a => a.Severity == AlertSeverity.Critical && IsConnectorDanger(a.Key)) : null;
+            ? Connector?.Active.FirstOrDefault(a => a.Severity == AlertSeverity.Critical && a.CutsPower) : null;
         var step = _cuts.Update(Fan?.FailsafeActive == true, Fan is not null && st?.Percent >= Fan.Range.Max, alert is not null,
                                 TimeSpan.FromMilliseconds(_ticks()));
         // A restore that failed (the driver refused, or no limits for a tick) is tried again each tick, not just once.

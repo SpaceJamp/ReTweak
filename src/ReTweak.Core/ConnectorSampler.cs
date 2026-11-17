@@ -28,7 +28,7 @@ public sealed class ConnectorSampler : IDisposable
 
     private ConnectorReading? _lastRaw;
     private TimeSpan _lastChange, _lastFrameAt;
-    private readonly double?[] _emaVolts = new double?[6], _emaAmps = new double?[6];
+    private readonly double?[] _emaVolts = new double?[ConnectorReading.PinCount], _emaAmps = new double?[ConnectorReading.PinCount];
     private readonly ConnectorMinute _minute = new();
 
     public AlertEngine Alerts { get; }
@@ -83,24 +83,6 @@ public sealed class ConnectorSampler : IDisposable
         }
     }
 
-    /// <summary>
-    /// How long the connector counts as frozen. A chip at idle repeats itself for a while: an RTX 5080 showed gaps of 10-24 s
-    /// under 120 W (logs, 2026-11-05), and later 60, 65, 66 and 236 s at 13-18 W, each a false "readings frozen" against the
-    /// old 60 s allowance (logs, 2026-11-07 to 11-09). Under load the alert's own StaleAfter (10 s) applies, and the card's
-    /// own power says so too (<paramref name="boardWatts"/>): a chip that froze at idle still shows idle amps under a game.
-    /// </summary>
-    public static TimeSpan StaleQuiet(double lastTotalAmps, double? boardWatts, TimeSpan quiet, double minLoadAmps) =>
-        lastTotalAmps < minLoadAmps && !(boardWatts >= minLoadAmps * 12) && quiet < IdleQuietAllowed ? TimeSpan.Zero : quiet;
-
-    /// <summary>The board power from the last GPU snapshot (the caller's 1 s loop), for <see cref="StaleQuiet"/>.</summary>
-    public double? BoardWatts
-    {
-        get { double w = Volatile.Read(ref _boardWatts); return double.IsNaN(w) ? null : w; }
-        set => Volatile.Write(ref _boardWatts, value ?? double.NaN);
-    }
-    private double _boardWatts = double.NaN;
-    public static readonly TimeSpan IdleQuietAllowed = TimeSpan.FromSeconds(300);
-
     private void Tick()
     {
         var uptime = _clock.Elapsed;
@@ -109,14 +91,14 @@ public sealed class ConnectorSampler : IDisposable
         if (raw is null)
         {
             Diag.Warn(DiagCategory.Connector, "connector read failed");
-            Alerts.ReadFailed();
+            Alerts.Connector.ReadFailed();
             return;
         }
         if (_lastRaw is not null && raw.Pins.SequenceEqual(_lastRaw.Pins))
         {
             // Reads succeed but the chip hasn't published anything new.
             // A chip at idle repeats itself: an RTX 5080 showed gaps of 10-24 s under 120 W, 66 against 1 under load (logs, 2026-11-05).
-            Alerts.NoNewData(StaleQuiet(_lastRaw.TotalAmps, BoardWatts, uptime - _lastChange, Alerts.Options.MinLoadAmpsForBalance));
+            Alerts.Connector.NoNewData(uptime - _lastChange, _lastRaw.TotalAmps); // ConnectorAlerts.Frozen decides
             return;
         }
 
@@ -134,7 +116,7 @@ public sealed class ConnectorSampler : IDisposable
         _lastFrameAt = uptime;
         if (Diag.IsOn(DiagLevel.Info) && _minute.Add(frame, Alerts.Options.MinLoadAmpsForBalance) is { } summary)
             Diag.Info(DiagCategory.Connector, "connector minute", summary);
-        Alerts.Process(frame);
+        Alerts.Connector.Process(frame);
         // A full disk ends the log, not the live readings.
         try { Volatile.Read(ref _log)?.Write(frame); }
         catch (Exception ex)
