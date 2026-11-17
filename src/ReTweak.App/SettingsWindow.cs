@@ -483,9 +483,12 @@ internal sealed class SettingsWindow : Window
             }
             if (!await Dialogs.Ask(this, "Import settings?", $"Replace all your settings with the ones in {Path.GetFileName(path)}? " +
                            "Your undervolt, clock offsets, power limit and fan settings change to the file's.", "Import", "Cancel")) return;
-            var saved = AppSettings.Update(_ => imported, current, out string? saveWhy);
-            if (saveWhy is not null) { await Dialogs.Message(this, "Import settings", $"Not imported: {saveWhy}"); return; }
-            Diag.Info(DiagCategory.Settings, "settings imported", new { path });
+            // Save's rule: an unreadable settings.json refused the import while Save applied anyway (review, 2026-11-17).
+            var saved = AppSettings.Update(_ => imported, current, out string? saveWhy, out bool importInForce);
+            if (!importInForce) { await Dialogs.Message(this, "Import settings", $"Not imported: {saveWhy}"); return; }
+            Diag.Info(DiagCategory.Settings, "settings imported", new { path, notSaved = saveWhy });
+            if (saveWhy is not null && Owner is Window importOwner)
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = Dialogs.Message(importOwner, "Settings in use, not saved", saveWhy));
             Close(saved);
         };
         var panel = new StackPanel { Spacing = 8, Margin = new Thickness(20, 12, 24, 12) };
@@ -660,10 +663,10 @@ internal sealed class SettingsWindow : Window
         };
     }
 
-    // Warn and Error (set with --set) have no entry: shown as Events, their nearest, and kept as set unless the list changes.
-    // Shown as Everything, picking Everything kept Error instead of switching to it (review of the fix, 2026-11-03).
     private bool _busy; // saved, waiting on the logon task's UAC prompt: not closable until it's answered
 
+    // Warn and Error (set with --set) have no entry: shown as Events, their nearest, and kept as set unless the list changes.
+    // Shown as Everything, picking Everything kept Error instead of switching to it (review of the fix, 2026-11-03).
     private static int DiagIndex(DiagLevel level) => level switch
     {
         DiagLevel.Off => 0, DiagLevel.Info or DiagLevel.Warn or DiagLevel.Error => 1, DiagLevel.Debug => 2, _ => 3,

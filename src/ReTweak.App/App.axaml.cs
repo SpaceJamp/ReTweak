@@ -69,8 +69,9 @@ public partial class App : Application
             DisclaimerTerms.Record(accepted);
             Diag.Info(DiagCategory.App, accepted ? "disclaimer accepted" : "disclaimer declined: exiting", new { version = DisclaimerTerms.Version });
             if (!accepted) { Diag.Shutdown(); desktop.Shutdown(); return; }
-            settings = AppSettings.Update(s => s with { DisclaimerVersion = DisclaimerTerms.Version }, settings);
+            settings = AppSettings.Update(s => s with { DisclaimerVersion = DisclaimerTerms.Version }, settings, out string? notSaved);
             Start(desktop, settings, minimized: false); // before the disclaimer closes: the app ends with its last window
+            if (notSaved is not null) MainViewModel.TellNotSaved(notSaved);
         }).Show();
     }
 

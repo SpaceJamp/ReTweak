@@ -9,12 +9,6 @@ namespace ReTweak.App;
 public static class Diagnostics
 {
     public const string DebugArg = "--debug";
-    /// <summary>
-    /// Elevated, logs go to %ProgramData%\ReTweak\diagnostics, which only administrators can change: the
-    /// elevated app creates and deletes files there, and must not do that in a folder the unelevated user
-    /// controls. Unelevated, %LocalAppData%\ReTweak\diagnostics (the app has only the user's rights then).
-    /// </summary>
-
     /// <summary>Why diagnostics couldn't start, or null.</summary>
     public static string? Problem { get; private set; }
 

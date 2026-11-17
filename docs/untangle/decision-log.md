@@ -378,3 +378,11 @@ Left for later:
   showed a regression from phase 5a: the computed `FanOptions.UnknownProfile` was serialized into settings.json as if it
   were a setting. Fixed with [JsonIgnore], and a new check fails on any computed property in a saved settings record
   (verified failing without the fix). `--settings` is identical again.
+- App/CLI final check, fixed: Import now follows Save's rule (an unreadable settings.json refused the import while Save
+  applied; now both apply and say "not saved"); the disclaimer's answer not saved is said; the pin count comes from
+  ConnectorReading.PinCount; the core offset is read from the card once per tick, not twice; orphaned doc comments moved
+  or removed; a replay catch that can't happen removed; the CLI argument checks have their own check.
+- Not done from it (judged not worth it or deliberate): passing the view model's change path into SettingsWindow (the window
+  keeps its Merge-on-save path; both now follow the same in-force rule), moving the model text into Core, the copied
+  fan-status brush, XAML constants (160 px, 60 s labels), Usage vs Args.Known check, Simulate's old per-group PASS/FAIL
+  printers (they also count; only the style differs).

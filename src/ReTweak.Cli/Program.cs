@@ -145,7 +145,7 @@ if (args.Contains("--replay"))
 {
     if (Args.Value(args, "--replay") is not { } csv) { Console.WriteLine("Usage: --replay <connector log.csv>"); return 1; }
     try { return Replay.Run(csv) > 0 ? 1 : 0; }
-    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or IndexOutOfRangeException
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException
                                   or ArgumentException or NotSupportedException) // "" or a :stream path
     {
         Console.WriteLine($"Can't replay {csv}: {ex.Message}");

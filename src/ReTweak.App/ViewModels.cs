@@ -149,7 +149,7 @@ public sealed class MainViewModel : Observable, IDisposable
     public string Vram { get => _vram; private set => Set(ref _vram, value); }
     public double VramPercent { get => _vramPercent; private set => Set(ref _vramPercent, value); }
 
-    public ObservableCollection<PinViewModel> Pins { get; } = new(Enumerable.Range(1, 6).Select(i => new PinViewModel(i)));
+    public ObservableCollection<PinViewModel> Pins { get; } = new(Enumerable.Range(1, ConnectorReading.PinCount).Select(i => new PinViewModel(i)));
     public string ConnectorAmps { get => _connAmps; private set => Set(ref _connAmps, value); }
     public string ConnectorWatts { get => _connWatts; private set => Set(ref _connWatts, value); }
     public string Spread { get => _spread; private set => Set(ref _spread, value); }
@@ -409,7 +409,7 @@ public sealed class MainViewModel : Observable, IDisposable
         // From the card, not the settings: also shows offsets another tool (or an earlier run) left set.
         // NVML can't read the cap back: the one this window set (as administrator), or the Linux service's, never just the
         // setting (unelevated or not in control, nothing is set, and the tile said it was).
-        CoreOffset = string.Join(" · ", new[] { OffsetText(false), (_control.CoreClockCap ?? _serviceCap) is int cap ? $"capped at {cap} MHz" + (_control.CapSourceNow is { } capWhy ? $" ({capWhy})" : "") : "" }
+        CoreOffset = string.Join(" · ", new[] { coreOffsetText, (_control.CoreClockCap ?? _serviceCap) is int cap ? $"capped at {cap} MHz" + (_control.CapSourceNow is { } capWhy ? $" ({capWhy})" : "") : "" }
                                          .Where(t => t.Length > 0));
         MemoryOffset = OffsetText(true);
         ClockLimit = s.ClockLimitReasons is ulong r && ClockLimits.Describe(r) is { Length: > 0 } why ? $"held back by {why}" : "";

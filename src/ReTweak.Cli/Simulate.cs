@@ -322,7 +322,6 @@ static class Simulate
               quiet && warn == AlertSeverity.Warning && crit == AlertSeverity.Critical, $"{warn}, then {crit}");
     }
 
-    /// <summary>A fake card for <see cref="FanController"/>: records writes, can refuse them or be overridden.</summary>
     /// <summary>
     /// The second bug scan's fixes (2026-11-09), one check each so they can't come back. Each was run against the code
     /// without its fix and failed there.
@@ -3311,6 +3310,11 @@ static class Simulate
     /// </summary>
     private static void SettingRulesCheck()
     {
+        bool flagNotValue = Args.Value(["--replay", "--debug"], "--replay") is null && Args.Value(["--replay", "run.csv"], "--replay") == "run.csv"
+                            && Args.Value(["--set", "CoreClockOffsetMhz", "-100"], "--set", 2) == "-100";
+        bool unknownCaught = Args.Unknown(["--fna", "50"]) == "--fna" && Args.Unknown(["--set", "CoreClockOffsetMhz", "-100", "--debug"]) is null;
+        Check("CLI arguments: a flag isn't taken as an option's value, and an unknown flag is caught", flagNotValue && unknownCaught,
+              $"flag not a value {flagNotValue}, unknown caught {unknownCaught}");
         // Every property settings.json gets is one it can set back: a computed helper (UnknownProfile) was written into
         // the file as if it were a setting (2026-11-17).
         static IEnumerable<string> Computed(Type t) => t.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
@@ -3436,13 +3440,10 @@ static class Simulate
             File.Copy(big, bigSettings);
             var bigLoad = AppSettings.Load(bigSettings);
             bool noCopy = bigLoad is { Unreadable: true, KeptBadCopy: false } && !File.Exists(bigSettings + ".bad");
-            bool args = Args.Value(["--replay", "--debug"], "--replay") is null && Args.Value(["--replay", "run.csv"], "--replay") == "run.csv"
-                        && Args.Value(["--set", "CoreClockOffsetMhz", "-100"], "--set", 2) == "-100"
-                        && Args.Unknown(["--fna", "50"]) == "--fna" && Args.Unknown(["--set", "CoreClockOffsetMhz", "-100", "--debug"]) is null;
-            Check("Settings rules: import keeps every one of this PC's own and refuses a file over 1 MB; no .bad claimed for an unread file; a flag isn't a value",
-                  keptOwn && bigRefused && noCopy && args,
+            Check("Settings rules: import keeps every one of this PC's own and refuses a file over 1 MB; no .bad claimed for an unread file",
+                  keptOwn && bigRefused && noCopy,
                   $"kept this PC's own {keptOwn} ({backWhy ?? "imported"}); over 1 MB: {bigWhy ?? "IMPORTED"}; too big to read: " +
-                  $"unreadable {bigLoad.Unreadable}, copy claimed {bigLoad.KeptBadCopy}; arguments {args}");
+                  $"unreadable {bigLoad.Unreadable}, copy claimed {bigLoad.KeptBadCopy}");
         }
         finally { Directory.Delete(fixDir, recursive: true); }
     }
