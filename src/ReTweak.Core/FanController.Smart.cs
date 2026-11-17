@@ -44,9 +44,11 @@ public sealed partial class FanController
     private const double FailsafeMarginC = 3;
     /// <summary>The core's own vote targets this far under the core failsafe.</summary>
     private const double CoreVoteBelowFailsafeC = 8;
+    /// <summary>The integral's range, fan %.</summary>
+    private const double IntegralLimit = 60;
     private double? _heldDemand;
     private TimeSpan? _idleExitAt;
-    private string? _smartInput;     // InputScale.Name ("hotspot", "average" or "core"): switching resets the controller
+    private InputKind? _smartInput;  // switching resets the controller
     private readonly ActivityClassifier _activity = new();
     private readonly Queue<double> _powerTrend = new(); // last few power readings, for look-ahead
     private int _stableTicks;        // consecutive ticks on target, for learning
@@ -164,6 +166,24 @@ public sealed partial class FanController
     /// <summary>The fans went back to the driver after a failed tick.</summary>
     private void SmartReleased() => RestartLoop();
 
+    /// <summary>0 RPM stopped the fans.</summary>
+    private void SmartFansStopped()
+    {
+        RestartLoop();
+        _tuner.Restart(); // fans stopped: the stretch before isn't steady, and the input comes back from the real reading
+    }
+
+    /// <summary>No reading this tick: the curve's input and window start again.</summary>
+    private void SmartNoReading() => _tuner.Restart();
+
+    /// <summary>After sleep (<see cref="ForgetLastReading"/>).</summary>
+    private void SmartAfterGap()
+    {
+        _modelLastC = null;
+        // The gap isn't a steady stretch: the curve's input and window start again (spec, 2026-11-09).
+        _tuner.Restart();
+    }
+
     /// <summary>The learning was reset (<see cref="ResetLearning"/>).</summary>
     private void SmartForget()
     {
@@ -182,8 +202,14 @@ public sealed partial class FanController
     /// targets, the 0 RPM threshold and the ceiling are set on the hotspot's scale; on the core (no hotspot) they sit
     /// <see cref="CoreToHotspotC"/> lower, and Curve style reads the core <see cref="CurveShiftC"/> higher instead.
     /// </summary>
-    private readonly record struct InputScale(string Name, double? Reading, bool OnCore, double CurveShiftC)
+    private enum InputKind { Hotspot, Average, Core }
+
+    private readonly record struct InputScale(InputKind Kind, double? Reading, double CurveShiftC)
     {
+        /// <summary>How the status and the votes call it: "hotspot", "average" or "core".</summary>
+        public string Name => Kind.ToString().ToLowerInvariant();
+        /// <summary>No hotspot: the core stands in, on its own scale.</summary>
+        public bool OnCore => Kind == InputKind.Core;
         /// <summary>A temperature set on the hotspot's scale, on this input's.</summary>
         public double OnInput(double hotspotScaleC) => OnCore ? hotspotScaleC - CoreToHotspotC : hotspotScaleC;
     }
@@ -192,9 +218,9 @@ public sealed partial class FanController
     private static InputScale SmartSource(FanOptions o, FanTemps t)
     {
         if (o.SmartInput == SmartInput.Average && t.CoreC is double core && t.HotspotC is double hot)
-            return new("average", (core + hot) / 2, OnCore: false, CurveShiftC: 0);
-        if (t.HotspotC is double hotspot) return new("hotspot", hotspot, OnCore: false, CurveShiftC: 0);
-        return new("core", t.CoreC, OnCore: true, CurveShiftC: o.SmartInput == SmartInput.Average ? CoreToAverageC : CoreToHotspotC);
+            return new(InputKind.Average, (core + hot) / 2, CurveShiftC: 0);
+        if (t.HotspotC is double hotspot) return new(InputKind.Hotspot, hotspot, CurveShiftC: 0);
+        return new(InputKind.Core, t.CoreC, CurveShiftC: o.SmartInput == SmartInput.Average ? CoreToAverageC : CoreToHotspotC);
     }
 
     private readonly record struct Vote(string Name, double Value, double Target, double Error);
@@ -398,8 +424,7 @@ public sealed partial class FanController
             if (_smartIdle)
             {
                 ZeroRpmStopped = true;
-                RestartLoop();
-                _tuner.Restart(); // fans stopped: the stretch before isn't steady, and the input comes back from the real reading
+                SmartFansStopped();
                 Release();
                 // Stopped fans are a fan speed too (0 %): without these the model never saw its "no fan" end and read light
                 // loads 3-5 °C too cool (log, 2026-10-29). While they spin down after the handover, no lesson.
@@ -529,7 +554,7 @@ public sealed partial class FanController
             // the fans from where the driver had them. (Seen in a diagnostic log: +60 at 43 °C below target.)
             double now0 = _applied ?? _readTarget() ?? feedForward;
             double bumpless = now0 - feedForward - tune.Kp * effective;
-            _integral = bumpless * effective < 0 ? 0 : Math.Clamp(bumpless, -60, 60);
+            _integral = bumpless * effective < 0 ? 0 : Math.Clamp(bumpless, -IntegralLimit, IntegralLimit);
             _smartRunning = true;
             _stableTicks = 0; // that integral is the gap from whatever ran before, not a lesson about this load
         }
@@ -540,13 +565,13 @@ public sealed partial class FanController
         // don't let the integral unwind, or it's missing when the projected heat actually arrives.
         // Not the smoothed light-profile estimate: it sits above power after a burst ends, with no heat on its way.
         bool leading = !c.SmoothLoad && predicted > power + 0.01;
-        if (!pinnedHigh && !pinnedLow && !(leading && effective < 0)) _integral = Math.Clamp(_integral + tune.Ki * effective * dt, -60, 60);
+        if (!pinnedHigh && !pinnedLow && !(leading && effective < 0)) _integral = Math.Clamp(_integral + tune.Ki * effective * dt, -IntegralLimit, IntegralLimit);
         else if (_integral * effective < 0) _integral *= Math.Exp(-dt / 10); // pinned, and the integral points the wrong way: drain it
 
         // 5. Learning: holding the target with a steady integral means the load estimate is off for this
         //    card at this power. After 20 s on target, move it into the airflow table a little at a time.
         // "On target" allows for the hotspot's normal jitter: a tight dead band alone would never stay put for 20 s.
-        _stableTicks = Math.Abs(error) <= Math.Max(tune.DeadbandC, 1.5) && !pinnedHigh && !pinnedLow && c.Failsafe is null
+        _stableTicks = Math.Abs(error) <= Math.Max(tune.DeadbandC, HoldBandC) && !pinnedHigh && !pinnedLow && c.Failsafe is null
                        && c.PowerKnown && Math.Abs(c.Slope) < 0.01 ? _stableTicks + 1 : 0;
         double learned = 0;
         // Not the table while the model corrects it: the correction would take back whatever the table learned, and the two

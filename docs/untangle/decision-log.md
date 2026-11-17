@@ -100,8 +100,41 @@ Nvml.Timeout, ClockType.Sm/Video, NvApi's I2CSpeed parameter, ConnectorSampler i
 ## Phase notes
 (appended as phases finish)
 
-### Paused 2026-11-16 (Phase 1 in progress)
-Phase 1 was stopped part-way at the user's request. The work so far is in this commit: both projects build and all
-268 --simulate scenarios pass, but Phase 1 is not finished or reviewed. To resume: diff this commit against c80bd7d to
-see what Phase 1 already did, finish F1/F2/F3/F5 (fan side), then continue with Phase 2. main and the installed build
-(348) are untouched.
+### Phase 1 (2026-11-16): fan controller internals, F1, F2, F3, F5 fan side
+Done. Both projects build; all 268 --simulate scenarios pass, and the whole --simulate output is identical to c80bd7d's
+(compared line by line; only a timing figure in one settings check differs run to run).
+- F1: SmartSource makes one `InputScale` per tick (kind hotspot/average/core, reading, curve shift); targets, ceiling,
+  0 RPM band, core vote and chart shift read it (`OnInput`, `CurveShiftC`, named constants). No bare `- 8` or string
+  compare on the input name left; the scale-change check compares the kind.
+- F2: SmartTick = `SmartFront` (activity, profile, held temperature, eased target, votes, ceiling, load) returning a
+  `SmartContext`, then `SmartZeroRpm`, then `TargetStyleTick` or `CurveStyleTick`; shared `RunLoop` (PI + learning),
+  `HoldOutput`, `DriveSmart`, `LogSmart`. `CurveTuner` (LearnedCurve.cs) owns the input smoothing and tuning window. Smart
+  fields sit with their code in FanController.Smart.cs. Resets named per event: `SmartOptionsChanged`, `SmartModeChanged`,
+  `SmartInputChanged`, `SmartWriteFailed`, `SmartReleased`, `SmartFansStopped`, `SmartNoReading`, `SmartAfterGap`,
+  `SmartForget`; `_smartRunning` is written only by `RestartLoop` and the bumpless start. `Ema.Next` replaces the copied
+  EMA formula; `HeldHigh` replaces the temperature and ceiling envelopes. `_clock()` read once per tick; the window is
+  reset once on an activity change; CurveTick is built once, after the hold.
+- F3: `LearnedState` (airflow, thermal, residual, curves, curves' input); `AirflowStore.Load(gpu)` / `Save(gpu, state)`;
+  the controller takes it in its constructor (so loading before the first `Options` can't be got wrong) and gives it
+  back with `LearnedCopy()`. Files and formats unchanged (fan-curves.json keeps the "SmartInput" key).
+- F5 (fan side): `SetFanSpeed` returns `FanWrite` (Ok / NoPermission / Failed + display text); permission is told by
+  the NVML code, not by "administrator" in the text. The half-write rollback lives only in FanController.Drive
+  (`_restore()` hands every fan back); SetFanSpeed no longer rolls back on its own (FanController is its only caller).
+
+Bugs fixed / behaviour changes (all fall out of the change):
+- GpuControl's "minute" `TargetC` and "model minute" target use `Fan.SmartTargetC` (the target actually steered on);
+  without a hotspot it was the hotspot-scale target, 8 °C off (fan.md 1). Same value whenever a hotspot is read.
+- "model minute" `steeringAvgC` with the Average input and no hotspot falls back to the hotspot, then the core, as
+  SmartSource does; it was null and the minute was dropped from ModelAccuracy (fan.md 1).
+- The reset's save tries all four files and reports the first error; it stopped at the first failure before, unlike
+  the periodic save (fan.md 8). Periodic save order is now airflow, thermal, residual, curves (files are independent).
+- fan-curves.json is read once at start (was twice). airflow-residual.json is now read even when no thermal model
+  loaded (the controller still drops it then): only a damaged residual file would now log its Warn in that case.
+
+Left for later:
+- GpuControl's model-minute still re-derives the steering reading from the minute's summary (FanMinute has no
+  per-tick input): Phase 2 (GpuControl split / minute logging owner).
+- FanWatchdog.RestoreAllFans still re-implements RestoreAutoFans on NVML; other setters' typed results: Phase 2 (F5
+  setter side).
+- Curve style still runs the PI every tick in the background (needed for the bumpless limit start); the power hold
+  is not a HeldHigh (it decays, not eases); "8 °C" in docs/comments, status helpers, live chart properties: F4 / Phase 7.

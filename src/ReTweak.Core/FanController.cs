@@ -106,12 +106,7 @@ public sealed partial class FanController : IDisposable
     /// <summary>After sleep: the next reading isn't one tick after the last, so the model doesn't learn from the gap.</summary>
     public void ForgetLastReading()
     {
-        lock (_gate)
-        {
-            _modelLastC = null;
-            // The gap isn't a steady stretch: the curve's input and window start again (spec, 2026-11-09).
-            _tuner.Restart();
-        }
+        lock (_gate) SmartAfterGap();
     }
 
     /// <summary>Forgets everything Auto learned about this card: the airflow table, the thermal model, its correction and the curves.</summary>
@@ -291,16 +286,16 @@ public sealed partial class FanController : IDisposable
 
         InputScale? input = o.Mode == FanMode.Smart ? SmartSource(o, temps) : null;
         var (source, sourceName) = input is { } scale ? (scale.Reading, scale.Name) : SourceTemp(o, temps);
-        if (input is { } changed && changed.Name != _smartInput)
+        if (input is { } changed && changed.Kind != _smartInput)
         {
-            _smartInput = changed.Name; // hotspot appeared or vanished: different scale, start over
+            _smartInput = changed.Kind; // hotspot appeared or vanished: different scale, start over
             _smoothed = null;
             SmartInputChanged();
         }
         if (source is not double raw)
         {
             _smoothed = null;
-            _tuner.Restart();
+            SmartNoReading();
             // Whatever reading is left can still demand full speed.
             if (failsafe is not null)
                 return Drive(100, jump: true, o, dt) ?? (Status = new(o.Mode, _applied, $"Full speed: {failsafe}", AlertSeverity.Warning));
