@@ -3311,6 +3311,15 @@ static class Simulate
     /// </summary>
     private static void SettingRulesCheck()
     {
+        // Every property settings.json gets is one it can set back: a computed helper (UnknownProfile) was written into
+        // the file as if it were a setting (2026-11-17).
+        static IEnumerable<string> Computed(Type t) => t.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+            .Where(p => p.GetCustomAttributes(typeof(System.Text.Json.Serialization.JsonIgnoreAttribute), true).Length == 0
+                        && p.GetIndexParameters().Length == 0 && !p.CanWrite && p.Name != "EqualityContract")
+            .Select(p => $"{t.Name}.{p.Name}");
+        var computed = new[] { typeof(AppSettings), typeof(FanOptions), typeof(AlertOptions), typeof(ActivityProfile) }.SelectMany(Computed).ToList();
+        Check("Settings: every property written to settings.json is a setting (none computed)", computed.Count == 0,
+              computed.Count == 0 ? "none" : string.Join(", ", computed));
         var inv = System.Globalization.CultureInfo.InvariantCulture;
         // A base where no rule between fields trips at an edge: failsafes at their tops, targets at their floors, undervolt on.
         var fansBase = new FanOptions

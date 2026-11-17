@@ -333,6 +333,8 @@ public sealed record FanOptions : ISettingsSection
     }
 
     /// <summary>Auto's profile when it can't tell the activity (or doesn't look): the hotspot target and priority, 3 s look-ahead.</summary>
+    // Not a setting: written into settings.json it looked like one (found comparing --settings, 2026-11-17).
+    [System.Text.Json.Serialization.JsonIgnore]
     public ActivityProfile UnknownProfile => new(SmartTargetHotspotC, SmartPriority, 3);
 
     /// <summary>The temperature <paramref name="s"/> reads, as a <see cref="FanInput"/>.</summary>

@@ -372,3 +372,9 @@ Left for later:
   symlink case (skipped on this machine: no symlink rights), 8.3 names when unavailable, the Linux-only and Windows-only
   groups; the elevated junction-write check now requires the junction to exist; HoldTest checks the junction was made.
 - --simulate: 277 scenarios, all passing, 2 skipped here.
+
+### Phase 9: checks (2026-11-17)
+- Behaviour comparison against c80bd7d on this PC's real files: `--curve-report` on the real logs is identical. `--settings`
+  showed a regression from phase 5a: the computed `FanOptions.UnknownProfile` was serialized into settings.json as if it
+  were a setting. Fixed with [JsonIgnore], and a new check fails on any computed property in a saved settings record
+  (verified failing without the fix). `--settings` is identical again.
