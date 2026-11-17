@@ -117,7 +117,7 @@ public sealed class NvidiaHotspot : IDisposable
         // One refused read at start cost the hotspot for the whole session, with Auto steering on the core.
         var read = hotspot.ReadChannels();
         for (int i = 0; i < 2 && read is null; i++) { Thread.Sleep(200); read = hotspot.ReadChannels(); }
-        if (read is not { } channels)
+        if (read is null)
         {
             hotspot.Dispose();
             availability = HotspotAvailability.Unsupported;
@@ -126,7 +126,6 @@ public sealed class NvidiaHotspot : IDisposable
         }
         // The register answered. A sample without the valid bit (just after boot or a power-state change)
         // isn't a reason to give up for the session; the sampler skips invalid samples.
-        _ = channels;
         reason = "";
         return hotspot;
     }

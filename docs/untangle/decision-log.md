@@ -336,3 +336,13 @@ Left for later:
 - Left deliberately (UI-only, can't be run or tested here, and each would rework working behaviour on two desktops):
   the IDesktopShell rewrite (tray/notifications/close-to-tray per OS), the MainViewModel split, the single shutdown owner,
   the tray menu's open/close animation flags, the disclaimer's `done` flag. Revisit with a way to run the UI.
+
+### Phase 6 (2026-11-17, inline)
+- Dead code removed: ConnectorSampler's never-passed interval/smoothing parameters (now constants), NvApi.I2CRead's
+  never-passed speed parameter, NvidiaHotspot's `_ = channels`. Earlier phases already removed ActivityReason, AlertEngine's
+  unused uptime, Bench's samples parameter.
+- Checked and kept (not dead): HotspotSummary/ConnectorReading.DieAverageC (the dashboard shows it), GpuMonitor.HotspotWindow
+  (the CLI waits it out), Nvml.ClockType and NvApi.I2CSpeed members (they mirror the native APIs).
+- Left deliberately: F12's IHotspotSource/IRegisterBus interfaces. It would rewire hardware register access (PawnIO,
+  retweak_hotspot, BAR0, i2c-dev) that can't be run or tested here, for structure only. The `SupportedOSPlatform("windows")`
+  assembly attributes stay: removing them turns on platform-analyzer warnings across Core for no behaviour change.

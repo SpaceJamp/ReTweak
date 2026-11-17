@@ -19,8 +19,9 @@ public sealed class ConnectorSampler : IDisposable
 {
     private readonly GpuMonitor _monitor;
     private readonly int _gpuIndex;
-    private readonly TimeSpan _interval;
-    private readonly double _smoothing;
+    private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(100);
+    /// <summary>EMA weight for new frames: 0.3 averages over ~3 frames (~0.6 s).</summary>
+    private const double Smoothing = 0.3;
     private readonly Thread _thread;
     private readonly CancellationTokenSource _cts = new();
     private CsvLogger? _log;
@@ -45,16 +46,12 @@ public sealed class ConnectorSampler : IDisposable
     /// <summary>Raised on the sampler thread if a subscriber or the logger throws. Monitoring continues.</summary>
     public event Action<Exception>? Error;
 
-    /// <param name="smoothing">EMA weight for new frames (0..1]; 0.3 averages over ~3 frames (~0.6 s).</param>
-    public ConnectorSampler(GpuMonitor monitor, int gpuIndex, AlertEngine? alerts = null,
-                            TimeSpan? interval = null, double smoothing = 0.3, CsvLogger? log = null)
+    public ConnectorSampler(GpuMonitor monitor, int gpuIndex, AlertEngine? alerts = null, CsvLogger? log = null)
     {
         if (!monitor.HasConnectorSensor(gpuIndex))
             throw new InvalidOperationException("This GPU has no connector sensor.");
         _monitor = monitor;
         _gpuIndex = gpuIndex;
-        _interval = interval ?? TimeSpan.FromMilliseconds(100);
-        _smoothing = Math.Clamp(smoothing, 0.01, 1);
         _log = log;
         Alerts = alerts ?? new AlertEngine();
         _thread = new Thread(Run) { IsBackground = true, Name = "ConnectorSampler", Priority = ThreadPriority.AboveNormal };
@@ -76,7 +73,7 @@ public sealed class ConnectorSampler : IDisposable
                 try { Error?.Invoke(ex); } catch { }
             }
 
-            next += _interval;
+            next += Interval;
             var wait = next - _clock.Elapsed;
             if (wait > TimeSpan.Zero) token.WaitHandle.WaitOne(wait);
             else next = _clock.Elapsed; // fell behind; don't burst to catch up
@@ -136,8 +133,8 @@ public sealed class ConnectorSampler : IDisposable
             if (p.Valid && i < _emaVolts.Length)
             {
                 // Seed from the first *valid* value so a glitched first frame can't poison the average.
-                _emaVolts[i] = _emaVolts[i] is double v ? v + _smoothing * (p.Volts - v) : p.Volts;
-                _emaAmps[i] = _emaAmps[i] is double a ? a + _smoothing * (p.Amps - a) : p.Amps;
+                _emaVolts[i] = _emaVolts[i] is double v ? v + Smoothing * (p.Volts - v) : p.Volts;
+                _emaAmps[i] = _emaAmps[i] is double a ? a + Smoothing * (p.Amps - a) : p.Amps;
             }
             bool have = i < _emaVolts.Length && _emaVolts[i].HasValue;
             pins[i] = new PinReading(p.Pin, _emaVolts[i] ?? 0, _emaAmps[i] ?? 0, p.Valid && have);
