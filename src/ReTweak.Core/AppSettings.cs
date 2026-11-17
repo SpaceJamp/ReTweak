@@ -460,7 +460,7 @@ public sealed record AppSettings
     /// The fields <paramref name="edited"/> changed from <paramref name="original"/>, put onto <paramref name="latest"/>:
     /// a window open for a while saves only what was changed in it. Nested sections (Fans, Alerts, per-activity
     /// targets) merge field by field; lists (the fan curve) are replaced whole. Not repaired: a merge that breaks a rule
-    /// (the CLI lowered a failsafe under a target set in the window) is for <see cref="Update"/> to refuse and say, where
+    /// (the CLI lowered a failsafe under a target set in the window) is for Update to refuse and say, where
     /// Checked would have reset the whole section without a word.
     /// </summary>
     public static AppSettings Merge(AppSettings latest, AppSettings original, AppSettings edited)

@@ -346,3 +346,12 @@ Left for later:
 - Left deliberately: F12's IHotspotSource/IRegisterBus interfaces. It would rewire hardware register access (PawnIO,
   retweak_hotspot, BAR0, i2c-dev) that can't be run or tested here, for structure only. The `SupportedOSPlatform("windows")`
   assembly attributes stay: removing them turns on platform-analyzer warnings across Core for no behaviour change.
+
+### Phase 7: comments (2026-11-17, inline)
+- 968 line comments reviewed by a filter for ones with no outside reason (no log/review/date, hardware, user request, or
+  causal word) and by hand: nearly all explain a why from outside the code and stay. Removed the two that restated code
+  ("Axis titles.", "Rotated about its own centre..."); `---- section ----` dividers stay as navigation in long files.
+- Short `///` summaries checked: they state units, sources and null meanings, not the code; kept.
+- Stale doc references after the refactor fixed (found by building with XML docs on): a `paramref` to a parameter that
+  no longer exists in ClockCapKnob and FanChartState.PreviewPercent, an ambiguous `cref` to AppSettings.Update. Plus one
+  nullable warning in a test. The build with docs is now warning-free.

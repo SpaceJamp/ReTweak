@@ -415,12 +415,10 @@ public sealed partial class MainWindow : Window
             Place(t, FanX(c) - t.DesiredSize.Width / 2, bottom + 3);
             canvas.Children.Add(t);
         }
-        // Axis titles.
         var xTitle = Label(chart.AxisTitle, 12, Palette.Tertiary);
         Place(xTitle, left + (w - xTitle.DesiredSize.Width) / 2, bottom + 18);
         canvas.Children.Add(xTitle);
         var yTitle = Label("Fan speed (%)", 12, Palette.Tertiary);
-        // Rotated about its own centre, then centred on the axis.
         yTitle.RenderTransform = new RotateTransform(-90);
         Place(yTitle, 8 - yTitle.DesiredSize.Width / 2, top + h / 2 - yTitle.DesiredSize.Height / 2);
         canvas.Children.Add(yTitle);

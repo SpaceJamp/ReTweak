@@ -462,7 +462,7 @@ static class Simulate
         using (var fc = owner.Make(new FanOptions { Mode = FanMode.Smart }, range: (30, 100)))
         {
             fc.CurveFor(ActivityKind.Gaming).Learn(64, 68);
-            bool copied = fc.LearnedCopy().Curves[ActivityKind.Gaming].SequenceEqual(fc.CurveFor(ActivityKind.Gaming).Percents);
+            bool copied = fc.LearnedCopy().Curves![ActivityKind.Gaming].SequenceEqual(fc.CurveFor(ActivityKind.Gaming).Percents);
             fc.ResetLearning();
             bool reset = fc.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(LearnedCurve.StartPercents);
             double[] desktop = [30, 31, 32, 33, 34, 35, 36, 37, 38, 100];

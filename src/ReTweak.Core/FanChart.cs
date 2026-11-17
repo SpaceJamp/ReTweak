@@ -117,7 +117,7 @@ public sealed record FanChartState(FanOptions Options, string AxisTitle, double?
         return (chart, new FanChartDot(nowC, pct, dotPct, o.Mode != FanMode.Driver || st.Percent is not null));
     }
 
-    /// <summary>Curve and Fixed mode's preview of <paramref name="curve"/> (the saved one, or one being dragged) at <paramref name="tempC"/>.</summary>
+    /// <summary>Curve and Fixed mode's preview of <paramref name="preview"/>'s curve (the saved one, or one being dragged) at <paramref name="tempC"/>.</summary>
     public static double PreviewPercent(FanOptions preview, double? failsafeC, double tempC) =>
         failsafeC is double f && tempC >= f ? 100 : preview.Mode == FanMode.Fixed ? preview.FixedPercent : preview.CurvePercent(tempC);
 }

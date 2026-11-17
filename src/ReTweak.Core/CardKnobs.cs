@@ -141,7 +141,7 @@ public sealed class PowerLimitKnob(ICard card, string markerFile, bool inControl
 
 /// <summary>
 /// The undervolt's core clock cap (or the rated-boost cap). It outlives the process (not a reboot), so
-/// <paramref name="markerFile"/> is there while a cap ReTweak set may still be on the card.
+/// its marker file is there while a cap ReTweak set may still be on the card.
 /// </summary>
 public sealed class ClockCapKnob
 {
