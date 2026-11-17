@@ -27,7 +27,7 @@ public sealed class ConnectorMinute
         if (hot.Amps > _maxAmps || _maxAmpsPin == 0) (_maxAmps, _maxAmpsPin) = (hot.Amps, hot.Pin); // all 0 A: still a real pin
         var low = valid.MinBy(p => p.Volts)!;
         if (low.Volts < _minVolts) (_minVolts, _minVoltsPin) = (low.Volts, low.Pin);
-        if (f.Raw.TotalAmps >= minLoadAmps && valid.Count >= 2)
+        if (f.Raw.IsLoaded(minLoadAmps))
         {
             _maxImbalance = Math.Max(_maxImbalance ?? 0, f.Raw.Imbalance);
             _maxSpread = Math.Max(_maxSpread ?? 0, valid.Max(p => p.Volts) - low.Volts);

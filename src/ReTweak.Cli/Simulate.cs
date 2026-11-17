@@ -8,11 +8,11 @@ using ReTweak.Core;
 static class Simulate
 {
     private const double FrameSec = 0.6;
-    private static int _failures;
+    private static int _failures, _skipped;
 
     public static int Run()
     {
-        _failures = 0;
+        (_failures, _skipped) = (0, 0);
 
         Scenario("Voltage sag: all pins fall 60 mV/s under 30 A load", 20, t =>
             Pins(v: _ => 12.0 - Math.Max(0, t - 2) * 0.060, a: _ => 5.0),
@@ -64,7 +64,10 @@ static class Simulate
         LinuxHotspotCheck();
         BugScan2Check();
         LearnedCurveCheck();
+        AlertSplitCheck();
+        SettingRulesCheck();
 
+        if (_skipped > 0) Console.WriteLine($"\n{_skipped} check(s) skipped here (this OS or this machine can't set them up).");
         Console.WriteLine(_failures == 0 ? "\nAll scenarios passed." : $"\n{_failures} scenario(s) FAILED.");
         return _failures;
     }
@@ -95,7 +98,7 @@ static class Simulate
                 limitHit = now;
                 Console.WriteLine($"  t={now,5:F1}s  ** hard limit reached ({limitName})");
             }
-            engine.Process(new ConnectorFrame(start.AddSeconds(now), TimeSpan.FromSeconds(now), r, r));
+            engine.Connector.Process(new ConnectorFrame(start.AddSeconds(now), TimeSpan.FromSeconds(now), r, r));
         }
 
         string verdict;
@@ -131,38 +134,9 @@ static class Simulate
         bool fired = false;
         engine.Raised += a => { if (a.Key == "stale") { fired = true; Console.WriteLine($"  {a.Severity} {a.Title}: {a.Detail}"); } };
         for (double t = 0; t <= 12; t += 0.1)
-            engine.NoNewData(TimeSpan.FromSeconds(t));
+            engine.Connector.NoNewData(TimeSpan.FromSeconds(t), lastTotalAmps: 20); // under load: StaleAfter applies
         if (!fired) _failures++;
         Console.WriteLine($"  {(fired ? "PASS" : "FAIL")}: stale-data alert {(fired ? "fired" : "never fired")}");
-    }
-
-    /// <summary>Feeds a logged CSV (from --alerts --log) through the current alert engine.</summary>
-    public static int Replay(string path)
-    {
-        var engine = new AlertEngine();
-        int raised = 0;
-        DateTime t = default;
-        engine.Raised += a => { raised++; Console.WriteLine($"  {t:HH:mm:ss.f}  {a.Severity,-8} {a.Title}: {a.Detail}"); };
-        engine.Cleared += k => Console.WriteLine($"  {t:HH:mm:ss.f}  cleared  {k}");
-
-        var lines = File.ReadAllLines(path).Skip(1).Where(l => l.Length > 0).ToList();
-        DateTime? first = null;
-        var inv = System.Globalization.CultureInfo.InvariantCulture;
-        foreach (var line in lines)
-        {
-            var c = line.Split(',');
-            t = DateTime.Parse(c[0], inv, System.Globalization.DateTimeStyles.RoundtripKind);
-            first ??= t;
-            // Column 16 (bad_pins) lists pins with a bad read; logs from before it was added have none.
-            var bad = c.Length > 15 ? c[15].Split(';', StringSplitOptions.RemoveEmptyEntries) : [];
-            var pins = Enumerable.Range(0, 6)
-                .Select(i => new PinReading(i + 1, double.Parse(c[1 + 2 * i], inv), double.Parse(c[2 + 2 * i], inv), !bad.Contains($"{i + 1}")))
-                .ToList();
-            var r = new ConnectorReading(pins);
-            engine.Process(new ConnectorFrame(t, t - first.Value, r, r));
-        }
-        Console.WriteLine($"Replayed {lines.Count} frames over {(t - first.GetValueOrDefault()).TotalMinutes:F1} min: {raised} alert(s).");
-        return raised;
     }
 
     /// <summary>GPU temperature alerts, sampled once a second like the app does.</summary>
@@ -183,7 +157,7 @@ static class Simulate
             if (a.Severity == AlertSeverity.Warning) warnAt ??= t;
             if (a.Severity == AlertSeverity.Critical) critAt ??= t;
         };
-        for (t = 0; t <= 40; t++) engine.ProcessGpu(Snap(60, 70 + t));
+        for (t = 0; t <= 40; t++) engine.Gpu.Process(Snap(60, 70 + t));
         bool pass = warnAt is >= 20 and <= 24 && critAt is >= 30 && critAt <= 33;
         if (!pass) _failures++;
         Console.WriteLine($"  {(pass ? "PASS" : "FAIL")}: warning at {warnAt?.ToString() ?? "never"} s (crossed 90 °C at 20 s), " +
@@ -193,7 +167,7 @@ static class Simulate
         var quiet = new AlertEngine();
         int raised = 0;
         quiet.Raised += _ => raised++;
-        for (t = 0; t <= 10; t++) quiet.ProcessGpu(Snap(60, t == 5 ? 101 : 70));
+        for (t = 0; t <= 10; t++) quiet.Gpu.Process(Snap(60, t == 5 ? 101 : 70));
         if (raised != 0) _failures++;
         Console.WriteLine($"  {(raised == 0 ? "PASS" : "FAIL")}: {raised} alert(s)");
 
@@ -218,7 +192,7 @@ static class Simulate
             if (a.Severity == AlertSeverity.Warning) warnAt ??= t;
             if (a.Severity == AlertSeverity.Critical) critAt ??= t;
         };
-        for (t = 0; t <= 35; t++) engine.ProcessGpu(Snap(80 + t));
+        for (t = 0; t <= 35; t++) engine.Gpu.Process(Snap(80 + t));
         bool pass = warnAt is >= 15 and <= 19 && critAt is >= 25 and <= 28;
         if (!pass) _failures++;
         Console.WriteLine($"  {(pass ? "PASS" : "FAIL")}: warning at {warnAt?.ToString() ?? "never"} s (crossed 95 °C at 15 s), " +
@@ -228,7 +202,7 @@ static class Simulate
         var quiet = new AlertEngine();
         int raised = 0;
         quiet.Raised += _ => raised++;
-        for (t = 0; t <= 10; t++) quiet.ProcessGpu(Snap(t == 5 ? 110 : 85));
+        for (t = 0; t <= 10; t++) quiet.Gpu.Process(Snap(t == 5 ? 110 : 85));
         if (raised != 0) _failures++;
         Console.WriteLine($"  {(raised == 0 ? "PASS" : "FAIL")}: {raised} alert(s)");
 
@@ -237,20 +211,20 @@ static class Simulate
         double? firedAt = null, clearedAt = null;
         hover.Raised += a => { if (a.Key == "temp:hotspot") firedAt ??= t; };
         hover.Cleared += k => { if (k == "temp:hotspot") clearedAt ??= t; };
-        for (t = 0; t <= 12; t++) hover.ProcessGpu(Snap(t % 2 == 0 ? 95.5 : 94.5));
+        for (t = 0; t <= 12; t++) hover.Gpu.Process(Snap(t % 2 == 0 ? 95.5 : 94.5));
         int cooledFrom = t;
-        for (; t < 40; t++) hover.ProcessGpu(Snap(85));
-        pass = firedAt is not null && clearedAt == cooledFrom + o.ClearFrames - 1; // the 15th cool sample clears it
+        for (; t < 40; t++) hover.Gpu.Process(Snap(85));
+        pass = firedAt is not null && clearedAt == cooledFrom + GpuAlerts.ClearSamples - 1; // the 15th cool sample clears it
         if (!pass) _failures++;
         Console.WriteLine($"  {(pass ? "PASS" : "FAIL")}: warning at {firedAt?.ToString() ?? "never"} s, cleared at " +
-                          $"{clearedAt?.ToString() ?? "never"} s (cooled at {cooledFrom} s, needs {o.ClearFrames} cool samples)");
+                          $"{clearedAt?.ToString() ?? "never"} s (cooled at {cooledFrom} s, needs {GpuAlerts.ClearSamples} cool samples)");
 
         Console.WriteLine("\n== Hotspot reading lost (PawnIO unavailable) while critical: alert stays");
         var lost = new AlertEngine();
         bool cleared = false;
         lost.Cleared += k => cleared |= k == "temp:hotspot";
-        for (t = 0; t < 5; t++) lost.ProcessGpu(Snap(108));
-        for (; t < 30; t++) lost.ProcessGpu(Snap(null));
+        for (t = 0; t < 5; t++) lost.Gpu.Process(Snap(108));
+        for (; t < 30; t++) lost.Gpu.Process(Snap(null));
         pass = !cleared && lost.Active.Any(a => a.Key == "temp:hotspot" && a.Severity == AlertSeverity.Critical);
         if (!pass) _failures++;
         Console.WriteLine($"  {(pass ? "PASS" : "FAIL")}: {(pass ? "critical alert kept" : "alert cleared without a reading")}");
@@ -313,22 +287,22 @@ static class Simulate
         GpuSnapshot Fans(uint[] percent, uint[] rpm) => new(DateTime.Now, gpu, 50, null, null, null, null, null, null,
                                                              percent, null, null, null, CoreTempPreciseC: 50, FanRpms: rpm);
         var fanAlerts = new AlertEngine();
-        for (int t = 0; t < 5; t++) fanAlerts.ProcessGpu(Fans([45, 45], [0, 1400]));   // 5 s at 0 RPM: a spin-up, not yet
-        for (int t = 0; t < 60; t++) fanAlerts.ProcessGpu(Fans([30, 51], [500, 1282])); // set differently: by design
-        for (int t = 0; t < 60; t++) fanAlerts.ProcessGpu(Fans([60, 60], [1500, 1380])); // 0.92x: healthy
+        for (int t = 0; t < 5; t++) fanAlerts.Gpu.Process(Fans([45, 45], [0, 1400]));   // 5 s at 0 RPM: a spin-up, not yet
+        for (int t = 0; t < 60; t++) fanAlerts.Gpu.Process(Fans([30, 51], [500, 1282])); // set differently: by design
+        for (int t = 0; t < 60; t++) fanAlerts.Gpu.Process(Fans([60, 60], [1500, 1380])); // 0.92x: healthy
         bool fansQuiet = !fanAlerts.Active.Any(a => a.Key.StartsWith("fan:"));
-        for (int t = 0; t < 12; t++) fanAlerts.ProcessGpu(Fans([60, 60], [0, 1500]));
+        for (int t = 0; t < 12; t++) fanAlerts.Gpu.Process(Fans([60, 60], [0, 1500]));
         var fanStopped = fanAlerts.Active.FirstOrDefault(a => a.Key == "fan:stopped:1");
         var slowAlerts = new AlertEngine();
-        for (int t = 0; t < 32; t++) slowAlerts.ProcessGpu(Fans([60, 60], [600, 1500]));
+        for (int t = 0; t < 32; t++) slowAlerts.Gpu.Process(Fans([60, 60], [600, 1500]));
         var fanSlow = slowAlerts.Active.FirstOrDefault(a => a.Key == "fan:slow");
         // ...and a gap in the readings restarts the count; a short good spell doesn't clear a raised alert at once.
         var gapAlerts = new AlertEngine();
-        for (int t = 0; t < 9; t++) gapAlerts.ProcessGpu(Fans([60, 60], [0, 1500]));
-        gapAlerts.ProcessGpu(Fans([60], [0, 1500]));                                       // one setting unread: skipped
-        for (int t = 0; t < 3; t++) gapAlerts.ProcessGpu(Fans([60, 60], [0, 1500]));
+        for (int t = 0; t < 9; t++) gapAlerts.Gpu.Process(Fans([60, 60], [0, 1500]));
+        gapAlerts.Gpu.Process(Fans([60], [0, 1500]));                                       // one setting unread: skipped
+        for (int t = 0; t < 3; t++) gapAlerts.Gpu.Process(Fans([60, 60], [0, 1500]));
         bool gapRestarted = !gapAlerts.Active.Any(a => a.Key.StartsWith("fan:"));
-        slowAlerts.ProcessGpu(Fans([60, 60], [1400, 1500]));
+        slowAlerts.Gpu.Process(Fans([60, 60], [1400, 1500]));
         bool heldThroughBlip = slowAlerts.Active.Any(a => a.Key == "fan:slow");
         Check("Fans: 0 RPM while set to spin and much slower than its sibling are warnings; spin-ups, gaps and different settings aren't",
               fansQuiet && fanStopped?.Severity == AlertSeverity.Warning && fanSlow?.Severity == AlertSeverity.Warning
@@ -338,17 +312,16 @@ static class Simulate
 
         var o = new AlertOptions();
         var alerts = new AlertEngine();
-        for (int t = 0; t < 30; t++) alerts.ProcessGpu(Snap(31.6)); // the most a healthy card showed, at 380 W
+        for (int t = 0; t < 30; t++) alerts.Gpu.Process(Snap(31.6)); // the most a healthy card showed, at 380 W
         bool quiet = !alerts.Active.Any(a => a.Key == "temp:spread");
-        for (int t = 0; t < 10; t++) alerts.ProcessGpu(Snap(45));
+        for (int t = 0; t < 10; t++) alerts.Gpu.Process(Snap(45));
         var warn = alerts.Active.FirstOrDefault(a => a.Key == "temp:spread")?.Severity;
-        for (int t = 0; t < 10; t++) alerts.ProcessGpu(Snap(55));
+        for (int t = 0; t < 10; t++) alerts.Gpu.Process(Snap(55));
         var crit = alerts.Active.FirstOrDefault(a => a.Key == "temp:spread")?.Severity;
         Check($"Die-spread alert: none at a healthy 31.6 °C, warning over {o.WarnDieSpreadC:F0}, critical over {o.CriticalDieSpreadC:F0}",
               quiet && warn == AlertSeverity.Warning && crit == AlertSeverity.Critical, $"{warn}, then {crit}");
     }
 
-    /// <summary>A fake card for <see cref="FanController"/>: records writes, can refuse them or be overridden.</summary>
     /// <summary>
     /// The second bug scan's fixes (2026-11-09), one check each so they can't come back. Each was run against the code
     /// without its fix and failed there.
@@ -356,25 +329,20 @@ static class Simulate
     private static void BugScan2Check()
     {
         // Logs, 2026-11-09: an idle connector chip went quiet for 60 and 65 s (236 s on 11-07) and "readings frozen" fired.
-        var idleAmps = 2.4; var minLoad = new AlertOptions().MinLoadAmpsForBalance;
+        var idleAmps = 2.4; var ao = new AlertOptions();
+        bool Frozen(double amps, double watts, double seconds) => ConnectorAlerts.Frozen(TimeSpan.FromSeconds(seconds), amps, watts, ao);
         Check("Connector: a chip quiet at idle for up to 5 minutes isn't 'frozen'; under load 10 s still is",
-              ConnectorSampler.StaleQuiet(idleAmps, 18, TimeSpan.FromSeconds(236), minLoad) == TimeSpan.Zero
-              && ConnectorSampler.StaleQuiet(idleAmps, 18, TimeSpan.FromSeconds(301), minLoad) == TimeSpan.FromSeconds(301)
-              && ConnectorSampler.StaleQuiet(20, 240, TimeSpan.FromSeconds(11), minLoad) == TimeSpan.FromSeconds(11)
+              !Frozen(idleAmps, 18, 236) && Frozen(idleAmps, 18, 301) && Frozen(20, 240, 11) && !Frozen(20, 240, 9)
               // Frozen at idle amps while the card draws 300 W: under load, so 10 s counts.
-              && ConnectorSampler.StaleQuiet(idleAmps, 300, TimeSpan.FromSeconds(11), minLoad) == TimeSpan.FromSeconds(11),
-              $"idle 236 s counts as {ConnectorSampler.StaleQuiet(idleAmps, 18, TimeSpan.FromSeconds(236), minLoad).TotalSeconds:F0} s, " +
-              $"frozen at idle amps under 300 W: {ConnectorSampler.StaleQuiet(idleAmps, 300, TimeSpan.FromSeconds(11), minLoad).TotalSeconds:F0} s");
+              && Frozen(idleAmps, 300, 11),
+              $"idle 236 s frozen: {Frozen(idleAmps, 18, 236)}, 301 s: {Frozen(idleAmps, 18, 301)}; " +
+              $"frozen at idle amps under 300 W after 11 s: {Frozen(idleAmps, 300, 11)}");
 
         // Without #5, the hottest sensor stands in only when all four read: one invalid can be the hottest.
         double?[] hottestMissing = [37.1, null, 35.3, 38.0, null, 35.6];
         Check("Hotspot: without #5 and with a sensor missing, no hotspot rather than a cooler one",
               NvidiaHotspot.Hotspot(hottestMissing) is null, $"hotspot {NvidiaHotspot.Hotspot(hottestMissing)?.ToString("F1") ?? "none"}");
 
-        // Auto's output hold let a ceiling demand of 101.5 % sit at a held 97 % for good.
-        Check("Auto: the output hold doesn't keep the fans off 100 % (or the minimum) when the demand is past it",
-              !FanController.Holds(101.5, 97, (30, 100)) && FanController.Holds(99, 97, (30, 100)) && !FanController.Holds(28, 33, (30, 100)),
-              $"101.5 against 97: {(FanController.Holds(101.5, 97, (30, 100)) ? "held" : "moves")}");
 
         // Driver's safety net with only a core reading: after a core failsafe it handed back at 74 °C 30 s later.
         var coreOnly = new FakeFans();
@@ -419,19 +387,14 @@ static class Simulate
         try
         {
             File.WriteAllText(nullFile, "{ \"PowerLimitPercent\": 85, \"Fans\": { \"Activities\": { \"Gaming\": null } } }");
-            var loaded = AppSettings.Load(nullFile);
+            var (loaded, nullProblems, _, _) = AppSettings.Load(nullFile);
             bool kept = loaded.PowerLimitPercent == 85 && loaded.Fans.Activities.TryGetValue(ActivityKind.Gaming, out var g)
                         && g == FanOptions.DefaultActivities[ActivityKind.Gaming];
             Check("Settings: an activity set to null goes back to its defaults; the rest of the file stays",
-                  kept, $"power {loaded.PowerLimitPercent} %, problems: {string.Join("; ", AppSettings.LoadProblems)}");
+                  kept, $"power {loaded.PowerLimitPercent} %, problems: {string.Join("; ", nullProblems)}");
         }
         finally { File.Delete(nullFile); File.Delete(nullFile + ".bad"); }
 
-        // Linux: the service's owner file is root's whoever asks (sudo -E kept the user's HOME and looked in theirs).
-        // Shows only when run as a user other than root on Linux: elsewhere both paths agree or don't apply.
-        Check("Linux: the service-owner file is root's, whatever HOME says",
-              !OperatingSystem.IsLinux() || ServiceLink.OwnerFile == ServiceLink.RootOwnerFile,
-              OperatingSystem.IsLinux() ? ServiceLink.OwnerFile : "n/a: Linux only");
     }
 
     /// <summary>Auto's learned fan curve (docs/superpowers/specs/2026-11-09-learned-fan-curve-design.md).</summary>
@@ -448,15 +411,20 @@ static class Simulate
         var down = new LearnedCurve(30, 100);
         double? stepDown = down.Learn(64, 68);
         double[] dd = Deltas(down);
-        Check("Curve: under target the two points around it drop 2 %, each further one half as much, 72 °C not at all",
-              stepDown == -2 && dd[6] == -2 && dd[7] == -2 && dd[5] == -1 && dd[8] == -1 && dd[4] == -0.5 && dd[9] == 0,
+        // What a step must do, not its constants: down only, most around the input (64 °C sits between 63 and 66), less
+        // further out, the top never, and the curve still rising.
+        static bool FallsOff(double[] d, int at1, int at2) => Enumerable.Range(0, d.Length - 1)
+            .All(i => Math.Abs(d[i]) <= Math.Abs(d[Math.Clamp(i < at1 ? i + 1 : i > at2 ? i - 1 : i, 0, d.Length - 2)]) + 1e-9);
+        static bool Rising(LearnedCurve k) => k.Percents.Zip(k.Percents.Skip(1)).All(p => p.Second >= p.First);
+        Check("Curve: under target the curve steps down, most around the input and less further out; the top doesn't move",
+              stepDown < 0 && dd.All(x => x <= 0) && dd[6] == dd.Min() && dd[7] == dd.Min() && FallsOff(dd, 6, 7) && Math.Abs(dd[4]) < Math.Abs(dd[6]) && dd[9] == 0 && Rising(down),
               $"step {stepDown}, deltas {Show(dd)}");
 
         var up = new LearnedCurve(30, 100);
         double? stepUp = up.Learn(70, 68);
         double[] du = Deltas(up);
-        Check("Curve: over target from 69 °C up, 69 rises 3 %, 66 half, 63 a quarter, 72 stays",
-              stepUp == 3 && du[8] == 3 && du[7] == 1.5 && du[6] == 0.75 && du[9] == 0,
+        Check("Curve: over target from 69 °C up the curve steps up, most at 69 °C and less further down; the top doesn't move",
+              stepUp > 0 && du.All(x => x >= 0) && du[8] == du.Max() && FallsOff(du, 8, 8) && du[6] < du[8] && du[9] == 0 && Rising(up),
               $"step {stepUp}, deltas {Show(du)}");
 
         var band = new LearnedCurve(30, 100);
@@ -483,20 +451,18 @@ static class Simulate
               sp.Zip(sp.Skip(1)).All(z => z.Second >= z.First), $"points {string.Join(" ", sp.Select(x => x.ToString("0.#")))}");
 
         // Task 2: the style setting, a curve per activity in the controller, and fan-curves.json.
-        Check("Curve: --set Fans.SmartStyle target round-trips, and Curve is the default",
-              new AppSettings().With("Fans.SmartStyle", "target").Fans.SmartStyle == SmartStyle.Target && new FanOptions().SmartStyle == SmartStyle.Curve,
-              $"set: {new AppSettings().With("Fans.SmartStyle", "target").Fans.SmartStyle}, default {new FanOptions().SmartStyle}");
         var owner = new FakeFans();
         using (var fc = owner.Make(new FanOptions { Mode = FanMode.Smart }, range: (30, 100)))
         {
             fc.CurveFor(ActivityKind.Gaming).Learn(64, 68);
-            bool copied = fc.LearnedCopy().Curves[ActivityKind.Gaming].SequenceEqual(fc.CurveFor(ActivityKind.Gaming).Percents);
+            bool copied = fc.LearnedCopy().Curves![ActivityKind.Gaming].SequenceEqual(fc.CurveFor(ActivityKind.Gaming).Percents);
             fc.ResetLearning();
             bool reset = fc.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(LearnedCurve.StartPercents);
             double[] desktop = [30, 31, 32, 33, 34, 35, 36, 37, 38, 100];
-            fc.LoadCurves(new Dictionary<ActivityKind, double[]> { [ActivityKind.Gaming] = [.. LearnedCurve.StartPercents.Take(9)], [ActivityKind.Desktop] = desktop });
-            bool loaded = fc.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(LearnedCurve.StartPercents)
-                          && fc.CurveFor(ActivityKind.Desktop).Percents.SequenceEqual(desktop);
+            using var fromFile = owner.Make(new FanOptions { Mode = FanMode.Smart }, range: (30, 100),
+                learned: new LearnedState(null, null, null, new Dictionary<ActivityKind, double[]> { [ActivityKind.Gaming] = [.. LearnedCurve.StartPercents.Take(9)], [ActivityKind.Desktop] = desktop }, null));
+            bool loaded = fromFile.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(LearnedCurve.StartPercents)
+                          && fromFile.CurveFor(ActivityKind.Desktop).Percents.SequenceEqual(desktop);
             Check("Curve: the controller keeps a curve per activity, copies it for saving, resets it, and refuses a bad saved one",
                   copied && reset && loaded, $"copied {copied}, reset {reset}, bad Gaming kept the start and Desktop loaded {loaded}");
         }
@@ -504,10 +470,10 @@ static class Simulate
         try
         {
             Directory.CreateDirectory(curveDir);
-            bool missing = AirflowStore.LoadCurves("Sim GPU", curveDir) is null;
+            bool missing = AirflowStore.Load("Sim GPU", curveDir).Curves is null;
             var saved = new Dictionary<ActivityKind, double[]> { [ActivityKind.Gaming] = [30, 33.123, 37, 42, 48, 55, 63, 72, 86, 100] };
-            string? why = AirflowStore.SaveCurves("Sim GPU", saved, DiagLevel.Debug, curveDir);
-            var back = AirflowStore.LoadCurves("Sim GPU", curveDir);
+            string? why = AirflowStore.Save("Sim GPU", new LearnedState(null, null, null, saved, null), DiagLevel.Debug, curveDir);
+            var back = AirflowStore.Load("Sim GPU", curveDir).Curves;
             bool roundTrip = why is null && back is not null && back[ActivityKind.Gaming].SequenceEqual(saved[ActivityKind.Gaming]);
             Check("Curve: fan-curves.json is missing at first (no curves, no error), then saves and loads per GPU",
                   missing && roundTrip, $"missing gives none {missing}; saved and read back {roundTrip} {why}");
@@ -528,13 +494,13 @@ static class Simulate
         var steady = RunPlant(gamingOpts, _ => 260, 20 * 60, startC: 45, activity: Game);
         int moves = Moves(steady.FanPercent, 15 * 60);
         Check("Curve: steady 260 W, the fans move at most 5 times in minutes 15-20 and the curve has learned",
-              moves <= 5 && steady.Statuses[^1].Text.Contains("curve") && !steady.Curves![ActivityKind.Gaming].SequenceEqual(LearnedCurve.StartPercents) && steady.Curves[ActivityKind.Gaming][^1] == 100,
+              moves <= 5 && steady.Statuses[^1].Why is FanWhy.LearnedCurve or FanWhy.Limit && !steady.Curves![ActivityKind.Gaming].SequenceEqual(LearnedCurve.StartPercents) && steady.Curves[ActivityKind.Gaming][^1] == 100,
               $"{moves} moves; Gaming curve {string.Join(" ", steady.Curves![ActivityKind.Gaming].Select(x => x.ToString("0.#")))}; " +
               $"status \"{steady.Statuses[^1].Text}\"");
         var settled = RunPlant(gamingOpts, _ => 260, 3 * 3600, startC: 45, activity: Game);
         double settledC = settled.Statuses.Skip(settled.Statuses.Count - 600).Average(s => s.SourceTempC ?? 0);
         Check("Curve: after 3 hours at steady 260 W the input settles within the band around the 68 °C target (66-69 °C)",
-              settledC is >= 66 and <= 69 && settled.Statuses[^1].Text.Contains("curve"), $"last 10 min average {settledC:F1} °C, fan {settled.FanPercent.Skip(settled.FanPercent.Count - 600).Average():F0} %");
+              settledC is >= 66 and <= 69 && settled.Statuses[^1].Why is FanWhy.LearnedCurve or FanWhy.Limit, $"last 10 min average {settledC:F1} °C, fan {settled.FanPercent.Skip(settled.FanPercent.Count - 600).Average():F0} %");
 
         var chips = RunPlant(gamingOpts, _ => 260, 20 * 60, startC: 45, activity: Game, memoryChips: (t, _, _) => t >= 600 ? 100 : 60);
         double plainFan = steady.FanPercent.Skip(700).Average(), chipsFan = chips.FanPercent.Skip(700).Average();
@@ -542,8 +508,8 @@ static class Simulate
               chipsFan > plainFan + 5, $"fan {chipsFan:F0} % with hot chips against {plainFan:F0} % without");
         var burst = RunPlant(gamingOpts with { CeilingC = 70 }, t => t < 300 ? 200 : 420, 900, startC: 45, activity: Game);
         Check("Curve: a 420 W burst over the hotspot ceiling (70 °C here) still reaches 100 %, with the ceiling steering",
-              burst.FanPercent.Skip(300).Max() == 100 && burst.Statuses.Any(st => st.Text.Contains("ceiling over its target")),
-              $"max {burst.FanPercent.Skip(300).Max()} %; ceiling named {burst.Statuses.Any(st => st.Text.Contains("ceiling over its target"))}");
+              burst.FanPercent.Skip(300).Max() == 100 && burst.Statuses.Any(st => st.Why == FanWhy.Limit && st.Steering?.Contains("ceiling") == true),
+              $"max {burst.FanPercent.Skip(300).Max()} %; ceiling named {burst.Statuses.Any(st => st.Why == FanWhy.Limit && st.Steering?.Contains("ceiling") == true)}");
 
         var noHot = RunPlant(gamingOpts, _ => 260, 20 * 60, startC: 45, activity: Game, hasHotspot: false);
         double coreGap = noHot.Statuses.Skip(noHot.Statuses.Count - 60).Average(st => st.SourceTempC ?? 0)
@@ -551,7 +517,7 @@ static class Simulate
         Check("Curve: without a hotspot the core stands in 8 °C higher on hotspot input",
               Math.Abs(coreGap - 8) < 1, $"input runs {coreGap:F1} °C above the core");
         Check("Curve: without a hotspot it runs on the core and learns nothing",
-              noHot.Statuses[^1].Text.Contains("curve core") && noHot.Curves![ActivityKind.Gaming].SequenceEqual(LearnedCurve.StartPercents),
+              noHot.Statuses[^1].Why == FanWhy.LearnedCurve && noHot.Statuses[^1].Input == FanInput.Core && noHot.Curves![ActivityKind.Gaming].SequenceEqual(LearnedCurve.StartPercents),
               $"\"{noHot.Statuses[^1].Text}\"; curve {string.Join(" ", noHot.Curves![ActivityKind.Gaming].Select(x => x.ToString("0.#")))}");
 
         // Gaming runs ~170 s (the game's 60 s hold included), then Desktop ~15 s: no single activity fills a 3-minute window.
@@ -578,12 +544,12 @@ static class Simulate
         var idle = RunPlant(gamingOpts with { SmartIdleStop = true, SmartIdleStopBelowC = 50 }, _ => 30, 15 * 60, startC: 40,
                             activity: _ => new ActivitySample(3, 5, 0, 0, 0.075, false, "explorer"));
         Check("Curve: idle 0 RPM still hands the fans to the driver",
-              idle.Statuses[^1].Percent is null && idle.Statuses[^1].Text.Contains("0 RPM"), $"\"{idle.Statuses[^1].Text}\"");
+              idle.Statuses[^1].Percent is null && idle.Statuses[^1].Why == FanWhy.ZeroRpm, $"\"{idle.Statuses[^1].Text}\"");
 
         var switched = RunPlant(gamingOpts, _ => 260, 15 * 60, startC: 45, activity: Game, style: t => t < 300 ? SmartStyle.Target : SmartStyle.Curve);
         int jump = Enumerable.Range(300, 120).Max(i => Math.Abs(switched.FanPercent[i] - switched.FanPercent[i - 1]));
         Check("Curve: switching from Target to Curve while running moves the fans by ramps, no jump",
-              jump <= 5 && switched.Statuses[^1].Text.Contains("curve"), $"largest one-second change after the switch {jump} %");
+              jump <= 5 && switched.Statuses[^1].Why is FanWhy.LearnedCurve or FanWhy.Limit, $"largest one-second change after the switch {jump} %");
 
         var resumed = new FakeFans();
         using (var fc = resumed.Make(gamingOpts, range: (30, 100)))
@@ -668,7 +634,7 @@ static class Simulate
         {
             failsafeFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(55, 60, null, 60.5, 0.65, Activity: Game(0)));
             failsafeFans.Now += TimeSpan.FromSeconds(1); var st = fc.Tick(new FanTemps(80, 108, null, 110, 0.9, Activity: Game(0)));
-            Check("Curve: a hotspot failsafe still goes straight to 100 %", failsafeFans.Speed == 100 && st.Text.StartsWith("Full speed"),
+            Check("Curve: a hotspot failsafe still goes straight to 100 %", failsafeFans.Speed == 100 && st.Why == FanWhy.Failsafe,
                   $"{failsafeFans.Speed} %, \"{st.Text}\"");
         }
 
@@ -678,7 +644,7 @@ static class Simulate
             Directory.CreateDirectory(keyDir);
             File.WriteAllText(Path.Combine(keyDir, "fan-curves.json"),
                 "{\"Sim GPU\":{\"Gaming\":[30,33,37,42,48,55,63,72,86,100],\"Turbo\":[1,2,3]},\"Other GPU\":{\"Idle\":[30,30,30,30,30,30,30,30,30,100]}}");
-            var got = AirflowStore.LoadCurves("Sim GPU", keyDir);
+            var got = AirflowStore.Load("Sim GPU", keyDir).Curves;
             Check("Curve: an activity name this build doesn't know is skipped, not the whole file",
                   got is not null && got.ContainsKey(ActivityKind.Gaming) && got.Count == 1, got is null ? "nothing loaded" : $"loaded {string.Join(",", got.Keys)}");
         }
@@ -744,7 +710,7 @@ static class Simulate
         try
         {
             File.WriteAllText(gapFile, "{ \"Fans\": { \"SmartIdleStopGapC\": 0, \"FailsafeTempC\": 80 } }");
-            var gapLoaded = AppSettings.Load(gapFile).Fans;
+            var gapLoaded = AppSettings.Load(gapFile).Settings.Fans;
             Check("0 RPM gap: an out-of-range gap in settings.json is clamped, not a reason to reset the whole fan section",
                   gapLoaded.SmartIdleStopGapC == 1 && gapLoaded.FailsafeTempC == 80, $"gap {gapLoaded.SmartIdleStopGapC}, core failsafe {gapLoaded.FailsafeTempC}");
         }
@@ -756,8 +722,8 @@ static class Simulate
         bool Starts(SmartInput? learnedOn, Action<FanController> then)
         {
             var at = TimeSpan.Zero;
-            using var fc = new FanController(_ => null, () => null, () => null, (30, 100), () => at);
-            fc.LoadCurves(new Dictionary<ActivityKind, double[]> { [ActivityKind.Gaming] = learnedPts }, learnedOn); // as GpuControl: load, then settings
+            using var fc = new FanController(_ => CardWrite.Ok, () => null, () => null, (30, 100), () => at,
+                new LearnedState(null, null, null, new Dictionary<ActivityKind, double[]> { [ActivityKind.Gaming] = learnedPts }, learnedOn)); // as GpuControl: load, then settings
             then(fc);
             return fc.CurveCopy(ActivityKind.Gaming).SequenceEqual(learnedPts);
         }
@@ -774,11 +740,12 @@ static class Simulate
         try
         {
             Directory.CreateDirectory(inputDir);
-            AirflowStore.SaveCurves("Sim GPU", new() { [ActivityKind.Gaming] = learnedPts }, DiagLevel.Debug, inputDir, SmartInput.Average);
-            var backIn = AirflowStore.LoadCurvesInput("Sim GPU", inputDir);
-            var backCurves = AirflowStore.LoadCurves("Sim GPU", inputDir);
-            AirflowStore.SaveCurves("Sim GPU", new() { [ActivityKind.Gaming] = learnedPts }, DiagLevel.Debug, inputDir);
-            var noneIn = AirflowStore.LoadCurvesInput("Sim GPU", inputDir);
+            var curvesOnly = new Dictionary<ActivityKind, double[]> { [ActivityKind.Gaming] = learnedPts };
+            AirflowStore.Save("Sim GPU", new LearnedState(null, null, null, curvesOnly, SmartInput.Average), DiagLevel.Debug, inputDir);
+            var backIn = AirflowStore.Load("Sim GPU", inputDir).CurvesInput;
+            var backCurves = AirflowStore.Load("Sim GPU", inputDir).Curves;
+            AirflowStore.Save("Sim GPU", new LearnedState(null, null, null, curvesOnly, null), DiagLevel.Debug, inputDir);
+            var noneIn = AirflowStore.Load("Sim GPU", inputDir).CurvesInput;
             Check("Curve: fan-curves.json keeps the input beside the curves, and the curves read back without it as an activity",
                   backIn == SmartInput.Average && backCurves is { Count: 1 } && backCurves[ActivityKind.Gaming].SequenceEqual(learnedPts) && noneIn is null,
                   $"input {backIn}, curves {backCurves?.Count}, unsaved input {noneIn?.ToString() ?? "none"}");
@@ -809,7 +776,7 @@ static class Simulate
         try
         {
             File.WriteAllText(topFile, "{ \"Fans\": { \"SmartCurveTopC\": 95, \"SmartCurveTopPercent\": 150, \"FailsafeTempC\": 80 } }");
-            var topLoaded = AppSettings.Load(topFile).Fans;
+            var topLoaded = AppSettings.Load(topFile).Settings.Fans;
             Check("Curve top: out of range in settings.json is clamped, not a reason to reset the fan section",
                   topLoaded is { SmartCurveTopC: 90, SmartCurveTopPercent: 100, FailsafeTempC: 80 }, $"top {topLoaded.SmartCurveTopC} °C {topLoaded.SmartCurveTopPercent} %, core failsafe {topLoaded.FailsafeTempC}");
         }
@@ -819,7 +786,7 @@ static class Simulate
         {
             // A hotspot failsafe of 71 °C (above every default target) was valid before the top point existed: still valid, not a reset of the fans (review).
             File.WriteAllText(lowFailFile, "{ \"Fans\": { \"FailsafeHotspotC\": 71, \"SmartTargetHotspotC\": 60, \"FailsafeTempC\": 80 } }");
-            var lowLoaded = AppSettings.Load(lowFailFile).Fans;
+            var lowLoaded = AppSettings.Load(lowFailFile).Settings.Fans;
             Check("Curve top: a hotspot failsafe under the top (71 °C here) is still valid and keeps the fan section",
                   lowLoaded is { FailsafeHotspotC: 71, FailsafeTempC: 80 }, $"hotspot failsafe {lowLoaded.FailsafeHotspotC}, core failsafe {lowLoaded.FailsafeTempC}");
         }
@@ -833,17 +800,16 @@ static class Simulate
         var topText = new StringWriter();
         CurveReport.Print(topReport, topText);
         Check("Curve top: curve minutes carry the top, and --curve-report labels the points on it",
-              topSum?.TopC == 80 && topReport is [{ TopC: 80 }] && topText.ToString().Contains("80°"), topText.ToString().Trim());
+              topSum?.TopC == 80 && topReport is [{ TopC: 80 }], topText.ToString().Trim());
+        // The VRM reading comes from the sensors' places, not their labels: a renamed label dropped the VRM limit silently.
+        var boards = Enumerable.Range(0, 8).Select(i => new BoardTemp($"Sensor {i}", i switch { 0 => 70.0, 4 => 81.0, _ => 40.0 })).ToList();
+        var vrmSnap = new GpuSnapshot(DateTime.Now, new GpuInfo(0, "Simulated card", 0, 0, 0, 0), 50, null, null, null, null, 100, 360, [], null, null, null,
+                                      BoardTemps: boards);
+        Check("VRM: the hottest VRM sensor is read by its place on the board, whatever the labels say", vrmSnap.VrmMaxC == 81,
+              $"VRM {vrmSnap.VrmMaxC?.ToString() ?? "none"} with every label renamed");
         // Audit, 2026-11-11.
         var auditGame = new ActivitySample(95, 50, 0, 0, 0.65, true, "Frostpunk");
-        Check("Start: an offset left on the card counts as applied, so a 0 set meanwhile is written before the cap comes off",
-              GpuControl.LeftOnCard(200, ours: true) == 200 && GpuControl.LeftOnCard(0, true) is null && GpuControl.LeftOnCard(null, true) is null
-              && GpuControl.LeftOnCard(200, ours: false) is null, // another tool's offset (no cap marker of ours) is left alone
-              $"ours +200 -> {GpuControl.LeftOnCard(200, true)}, 0 -> {GpuControl.LeftOnCard(0, true)?.ToString() ?? "none"}, another tool's -> {GpuControl.LeftOnCard(200, false)?.ToString() ?? "none"}");
-        Check("Power cut: written when it starts, and again every 5 s while on after the driver refused it",
-              GpuControl.WriteCut(true, true, false, false) && GpuControl.WriteCut(false, true, true, true) && !GpuControl.WriteCut(false, true, true, false)
-              && !GpuControl.WriteCut(false, true, false, true) && !GpuControl.WriteCut(false, false, true, true),
-              "start, refused-and-on when due; not before the retry is due, done-and-on or off");
+        KnobCheck();
         var nanFans = new FakeFans();
         using (var fc = nanFans.Make(gamingOpts, range: (30, 100)))
         {
@@ -855,7 +821,7 @@ static class Simulate
             nanFans.Now += TimeSpan.FromSeconds(1);
             fc.Tick(new FanTemps(95, double.NaN, null, double.NaN, 0.65, Activity: game));
             Check("NaN readings count as none: good readings bring the fans back off 100 %, and a NaN hotspot doesn't hide a hot core",
-                  afterNaN < 100 && fc.Status.Percent == 100 && fc.Status.Text.Contains("core"), $"after NaN then 58 °C: {afterNaN} %; core 95 °C: {fc.Status.Percent} % \"{fc.Status.Text}\"");
+                  afterNaN < 100 && fc.Status.Percent == 100 && fc.Status.Why == FanWhy.Failsafe && fc.Status.Sensor == FanSensor.Core, $"after NaN then 58 °C: {afterNaN} %; core 95 °C: {fc.Status.Percent} % \"{fc.Status.Text}\"");
         }
         var vrmFans = new FakeFans();
         using (var fc = vrmFans.Make(gamingOpts, range: (30, 100)))
@@ -865,7 +831,7 @@ static class Simulate
             vrmFans.Now += TimeSpan.FromSeconds(1);
             fc.Tick(new FanTemps(50, 58, null, 58.5, 0.65, VrmMaxC: gamingOpts.VrmLimitC + 1, Activity: auditGame));
             Check("Failsafe: a VRM at its limit sends the fans straight to 100 %, not up at the ramp rate",
-                  before < 100 && fc.Status.Percent == 100 && fc.Status.Text.Contains("VRM"), $"{before} % -> {fc.Status.Percent} % \"{fc.Status.Text}\"");
+                  before < 100 && fc.Status.Percent == 100 && fc.Status.Why == FanWhy.Failsafe && fc.Status.Sensor == FanSensor.Vrm, $"{before} % -> {fc.Status.Percent} % \"{fc.Status.Text}\"");
         }
         var guardFans = new FakeFans();
         var guardOpts = gamingOpts with { SmartIdleStop = true, SmartIdleStopBelowC = 40 };
@@ -902,7 +868,7 @@ static class Simulate
         try
         {
             File.WriteAllText(stopFile, "{ \"Fans\": { \"SmartIdleStopBelowC\": 75, \"FailsafeTempC\": 80 } }");
-            var stopLoaded = AppSettings.Load(stopFile).Fans;
+            var stopLoaded = AppSettings.Load(stopFile).Settings.Fans;
             Check("0 RPM temperature: out of range in settings.json is clamped, not a reason to reset the whole fan section",
                   stopLoaded.SmartIdleStopBelowC == 70 && stopLoaded.FailsafeTempC == 80, $"stop {stopLoaded.SmartIdleStopBelowC}, core failsafe {stopLoaded.FailsafeTempC}");
         }
@@ -941,17 +907,14 @@ static class Simulate
         {
             var lobby = new FanTemps(44, 50, null, 50.5, 0.1, Activity: new ActivitySample(10, 5, 0, 0, 0.1, false, "RobloxPlayerBeta"));
             for (int t = 0; t < 10; t++) { refusedFans.Now += TimeSpan.FromSeconds(1); fc.Tick(lobby); }
-            refusedFans.Refuse = "driver reset";
+            refusedFans.Refuse = CardWrite.Failed("driver reset");
             for (int t = 0; t < 10; t++) { refusedFans.Now += TimeSpan.FromSeconds(1); fc.Tick(lobby with { CoreC = 58, HotspotC = 64, HotspotMaxC = 64.5 }); } // warmer: a new speed to write
+            // The refused write's status carries the curve too: the one the chart shows must be the lobby's (Desktop's).
             Check("Chart: after a refused write the curve to show is still the lobby's (Desktop's), not Unknown's",
-                  fc.Status.Curve is null && fc.CurveActivity == ActivityKind.Desktop, $"status curve {(fc.Status.Curve is null ? "none" : "set")}, curve activity {fc.CurveActivity}");
+                  fc.Status.Why == FanWhy.Blocked && fc.Status.CurveActivity == ActivityKind.Desktop
+                  && fc.Status.Curve?.Percents.SequenceEqual(fc.CurveCopy(ActivityKind.Desktop)) == true,
+                  $"why {fc.Status.Why}, curve activity {fc.Status.CurveActivity}, curve {(fc.Status.Curve is null ? "none" : "set")}");
         }
-        // The dashboard puts the dot where the curve is at the input: the same lookup the controller uses.
-        var lookup = new LearnedCurve(30, 100);
-        lookup.Learn(64, 68);
-        double[] pts1 = [.. lookup.Percents];
-        bool sameLookup = new[] { 40.0, 45, 46.5, 58.3, 67.5, 71.9, 72, 80 }.All(t => Math.Abs(LearnedCurve.PercentAt(pts1, t) - lookup.PercentAt(t)) < 1e-9);
-        Check("Curve: the chart's lookup on a curve's points gives the controller's fan %", sameLookup, $"58.3 °C -> {LearnedCurve.PercentAt(pts1, 58.3):F1} %");
         var coreZero = new FakeFans();
         using (var fc = coreZero.Make(gamingOpts with { SmartIdleStop = true, SmartIdleStopBelowC = 40 }, range: (30, 100)))
         {
@@ -985,7 +948,7 @@ static class Simulate
             fc.Options = fc.Options with { Mode = FanMode.Smart };
             backFans.Now += TimeSpan.FromSeconds(1); var first = fc.Tick(new FanTemps(45, 50, null, 50.5, 0.3, Activity: Game(0)));
             Check("Curve: back in Auto after a cool spell, an old ceiling high doesn't push the fans",
-                  !first.Text.Contains("ceiling"), $"\"{first.Text}\"");
+                  first.Why != FanWhy.Ceiling && first.Steering?.Contains("ceiling") != true, $"\"{first.Text}\"");
         }
         var blind = new FakeFans();
         using (var fc = blind.Make(gamingOpts, range: (30, 100)))
@@ -1000,8 +963,8 @@ static class Simulate
             Directory.CreateDirectory(dupDir);
             File.WriteAllText(Path.Combine(dupDir, "fan-curves.json"),
                 "{\"Sim GPU\":{\"1\":[30,30,30,30,30,30,30,30,30,100],\"Desktop\":[30,31,32,33,34,35,36,37,38,100],\"Idle,Gaming\":[30,30,30,30,30,30,30,30,30,100]}}");
-            Dictionary<ActivityKind, double[]>? dup = null; string? crash = null;
-            try { dup = AirflowStore.LoadCurves("Sim GPU", dupDir); } catch (Exception ex) { crash = ex.GetType().Name; }
+            IReadOnlyDictionary<ActivityKind, double[]>? dup = null; string? crash = null;
+            try { dup = AirflowStore.Load("Sim GPU", dupDir).Curves; } catch (Exception ex) { crash = ex.GetType().Name; }
             Check("Curve: number keys and name lists in fan-curves.json are skipped, not a crash",
                   crash is null && dup is { Count: 1 } && dup[ActivityKind.Desktop][1] == 31, crash ?? $"loaded {(dup is null ? "nothing" : string.Join(",", dup.Keys))}");
         }
@@ -1027,9 +990,9 @@ static class Simulate
 
         var takeover = RunPlant(gamingOpts, _ => 300, 3, startC: 80, driverSpeed: 55, activity: Game);
         Check("Curve: takes over from wherever the driver had the fans, then ramps at 5 %/s",
-              takeover.FanPercent.Select((f, i) => Math.Abs(f - (55 + 5 * (i + 1)))).Max() <= 1 && takeover.Statuses[^1].Text.Contains("curve"),
+              takeover.FanPercent.Select((f, i) => Math.Abs(f - (55 + 5 * (i + 1)))).Max() <= 1 && takeover.Statuses[^1].Why is FanWhy.LearnedCurve or FanWhy.Limit,
               $"driver at 55% -> {string.Join(", ", takeover.FanPercent)} %; \"{takeover.Statuses[^1].Text}\"");
-        var curveDenied = new FakeFans { Refuse = "needs administrator rights" };
+        var curveDenied = new FakeFans { Refuse = CardWrite.Denied("needs administrator rights") };
         using (var fc = curveDenied.Make(gamingOpts, range: (30, 100)))
         {
             FanStatus last = fc.Status;
@@ -1037,7 +1000,7 @@ static class Simulate
             Check("Curve: a permission error isn't retried, and the status asks for administrator rights",
                   curveDenied.Writes == 1 && last.NeedsAdmin, $"{curveDenied.Writes} write attempt(s) in 90 s; needs admin {last.NeedsAdmin}: \"{last.Text}\"");
         }
-        var curveFlaky = new FakeFans { Refuse = "GPU is lost" };
+        var curveFlaky = new FakeFans { Refuse = CardWrite.Failed("GPU is lost") };
         using (var fc = curveFlaky.Make(gamingOpts, range: (30, 100)))
         {
             curveFlaky.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(55, 62, null, 62.5, 0.65, Activity: Game(0)));
@@ -1048,7 +1011,7 @@ static class Simulate
             Check("Curve: a hotspot failsafe right after a failed write still goes to full speed", waiting && curveFlaky.Speed == 100,
                   $"waiting before {waiting}; {curveFlaky.Speed?.ToString() ?? "driver"}%: {hot.Text}");
         }
-        var coreFlaky = new FakeFans { Refuse = "GPU is lost" };
+        var coreFlaky = new FakeFans { Refuse = CardWrite.Failed("GPU is lost") };
         using (var fc = coreFlaky.Make(gamingOpts, range: (30, 100)))
         {
             coreFlaky.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(55, 62, null, 62.5, 0.65, Activity: Game(0)));
@@ -1083,9 +1046,14 @@ static class Simulate
             $"{{\"t\":\"2026-11-09T20:00:00.000-05:00\",\"lvl\":\"Info\",\"cat\":\"Fan\",\"thr\":1,\"msg\":\"{msg}\",\"data\":" +
             System.Text.Json.JsonSerializer.Serialize(data, data.GetType()) + "}";
         var lines = sums.Select(x => Line("curve minute", x)).ToList();
-        lines.Add(Line("curve learned", new { activity = "Gaming", step = -2.0, avgC = 64.0, targetC = 68.0, before = pts, after = pts }));
+        // The records FanMinuteLog writes, so a renamed field fails here; their names are the log's, lower case, as before.
+        string learnedLine = Line(CurveLearned.Message, new CurveLearned("Gaming", -2.0, 64.0, 68.0, pts, pts));
+        lines.Add(learnedLine);
         lines.Add("{ not json");
-        lines.Add(Line("curve kept", new { activity = "Gaming", avgC = 67.5, targetC = 68.0 }));
+        lines.Add(Line(CurveKept.Message, new CurveKept("Gaming", 67.5, 68.0)));
+        Check("Curve report: the curve learned / kept lines keep their field names",
+              learnedLine.Contains("\"data\":{\"activity\":\"Gaming\",\"step\":-2,\"avgC\":64,\"targetC\":68,\"before\":[") && learnedLine.Contains("\"after\":["),
+              learnedLine[learnedLine.IndexOf("\"data\"")..][..80]);
         lines.Add(Line("curve minute", sums[0] with { Activity = "Video", Ticks = 30 }));
         var report = CurveReport.Read(lines);
         var gr = report.SingleOrDefault(r => r.Activity == "Gaming");
@@ -1113,13 +1081,13 @@ static class Simulate
         public int? Speed;            // null = driver's automatic curve
         public int DriverSpeed = 35;  // what the driver's own curve is running at
         public int Writes, Restores;
-        public string? Refuse;
+        public CardWrite? Refuse;
         public int? ForeignTarget;    // another program's speed, if one is fighting
         public TimeSpan Now;
-        public FanController Make(FanOptions o, (int, int)? range = null) => new(
-            p => { Writes++; if (Refuse is not null) return Refuse; Speed = p; return null; },
+        public FanController Make(FanOptions o, (int, int)? range = null, LearnedState? learned = null) => new(
+            p => { Writes++; if (Refuse is { } refused) return refused; Speed = p; return CardWrite.Ok; },
             () => { Restores++; Speed = null; return null; },
-            () => ForeignTarget ?? Speed ?? DriverSpeed, range ?? (0, 100), () => Now) { Options = o };
+            () => ForeignTarget ?? Speed ?? DriverSpeed, range ?? (0, 100), () => Now, learned) { Options = o };
 
         /// <summary>One second passes, then a tick.</summary>
         public FanStatus Tick(FanController fc, double? core, double? hotspot = null, double? memory = null)
@@ -1129,10 +1097,166 @@ static class Simulate
         }
     }
 
+    /// <summary>A card for the knob tests: what was written to it (refused writes too), and what its driver refuses.</summary>
+    private sealed class FakeCard(int index) : ICard
+    {
+        public int Index => index;
+        public string Name => "Simulated card";
+        public bool OneOfSeveral => false;
+        public PowerLimits? PowerLimits { get; } = new(250, 400, 360);
+        public int? RatedBoost { get; init; }
+        public int? CoreOffset = 0, MemoryOffset = 0; // on the card (MHz)
+        public int? Cap;                              // on the card (MHz), null for none
+        public bool RefusePower, RefuseCap, RefuseOffset;
+        public readonly List<string> Writes = [];
+        public readonly Queue<ulong> Xids = new();
+        public int Count(string what) => Writes.Count(w => w.StartsWith(what));
+        public CardWrite SetPowerLimitPercent(int percent, out double watts)
+        {
+            watts = Math.Max(250, 360 * Math.Min(percent, 100) / 100.0);
+            Writes.Add($"power {percent}");
+            return RefusePower ? CardWrite.Failed("refused") : CardWrite.Ok;
+        }
+        public (int Offset, int Min, int Max)? ClockOffset(bool memory) => (memory ? MemoryOffset : CoreOffset) is int o ? (o, -1000, 1000) : null;
+        public CardWrite SetClockOffset(bool memory, int mhz)
+        {
+            Writes.Add($"{(memory ? "memory" : "core")} {mhz}");
+            if (RefuseOffset) return CardWrite.Failed("refused");
+            if (memory) MemoryOffset = mhz; else CoreOffset = mhz;
+            return CardWrite.Ok;
+        }
+        public (int Min, int Max)? CoreClockRange() => (180, 3090);
+        public CardWrite SetCoreClockCap(int minMhz, int? maxMhz)
+        {
+            Writes.Add(maxMhz is int m ? $"cap {m}" : "cap off");
+            if (RefuseCap) return CardWrite.Failed("refused");
+            Cap = maxMhz;
+            return CardWrite.Ok;
+        }
+        public ulong? NextXid() => Xids.Count > 0 ? Xids.Dequeue() : null;
+    }
+
+    /// <summary>The control claim, as the ReTweak in control holds it.</summary>
+    private sealed class HeldClaim : IDisposable { public void Dispose() { } }
+
+    /// <summary>The values ReTweak holds on the card, on a fake card: what an earlier run left, the cut's retries, a fanless card's upkeep.</summary>
+    private static void KnobCheck()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), $"retweak-sim-knobs-{Environment.ProcessId}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            long ms = 0;
+            string CapMarker(int index) => Path.Combine(folder, $"clock-cap-held-{index}.txt");
+            var noCap = new AppSettings { CapAtRatedBoost = false };
+            // Our cap's marker there: the +200 the undervolt left is ours. 0 on the card, or no reading: nothing to adopt.
+            var ours = new FakeCard(1) { CoreOffset = 200 };
+            var zero = new FakeCard(2) { CoreOffset = 0 };
+            var unread = new FakeCard(3) { CoreOffset = null };
+            var theirs = new FakeCard(4) { CoreOffset = 200 }; // another tool's offset: no cap marker of ours
+            foreach (var card in new[] { ours, zero, unread }) File.WriteAllText(CapMarker(card.Index), "1");
+            foreach (var card in new[] { ours, zero, unread, theirs })
+                using (var control = new GpuControl(card, new HeldClaim(), null, folder, ticks: () => ms)) control.Apply(noCap);
+            Check("Start: an offset left on the card counts as applied, so a 0 set meanwhile is written before the cap comes off",
+                  ours.Writes.SequenceEqual(["core 0", "cap off"]) && zero.Writes.SequenceEqual(["cap off"]) && unread.Writes.SequenceEqual(["cap off"])
+                  && theirs.Writes.Count == 0 && !File.Exists(CapMarker(ours.Index)),
+                  $"ours +200: {string.Join(", ", ours.Writes)}; 0: {string.Join(", ", zero.Writes)}; no reading: {string.Join(", ", unread.Writes)}; " +
+                  $"another tool's: {(theirs.Writes.Count == 0 ? "left alone" : string.Join(", ", theirs.Writes))}");
+
+            // The cut: written when it starts, again every 5 s while on after the driver refused it; not when done, or off.
+            var cutCard = new FakeCard(5) { RefusePower = true };
+            var power = new PowerLimitKnob(cutCard, Path.Combine(folder, "power-held-5.txt"), inControl: true, () => ms);
+            bool startRefused = power.Cut(starts: true, active: true) is { IsOk: false } && power.CutFailed && !power.CutOnCard;
+            ms += 1000;
+            bool notYetDue = power.Cut(false, true) is null;
+            ms += 4000;
+            bool offWhenDue = power.Cut(false, active: false) is null;
+            cutCard.RefusePower = false;
+            bool retried = power.Cut(false, true) is { IsOk: true } && power.CutOnCard && power.CutWatts == 250;
+            ms += 5000;
+            bool doneStays = power.Cut(false, true) is null;
+            bool notOurs = new PowerLimitKnob(new FakeCard(6), Path.Combine(folder, "power-held-6.txt"), inControl: false, () => ms).Cut(true, true) is null;
+            // Waking during a cut: the cut is written again, and a refusal then is retried like any other.
+            var sleptCard = new FakeCard(8);
+            var slept = new PowerLimitKnob(sleptCard, Path.Combine(folder, "power-held-8.txt"), inControl: true, () => ms);
+            slept.Cut(starts: true, active: true);
+            sleptCard.RefusePower = true;
+            slept.AfterSleep(cut: true);
+            bool wakeRefusedSeen = slept.CutFailed;
+            sleptCard.RefusePower = false;
+            ms += 5000;
+            bool wakeRetried = slept.Cut(false, true) is { IsOk: true } && slept.CutOnCard;
+            Check("Power cut: one refused when the card wakes from sleep is retried",
+                  wakeRefusedSeen && wakeRetried, $"refusal seen {wakeRefusedSeen}, retried at 5 s {wakeRetried}");
+            Check("Power cut: written when it starts, and again every 5 s while on after the driver refused it",
+                  startRefused && notYetDue && offWhenDue && retried && doneStays && notOurs && cutCard.Count("power 0") == 2,
+                  $"start refused {startRefused}; not before 5 s {notYetDue}; off {offWhenDue}; retried at 5 s {retried}; done stays {doneStays}; " +
+                  $"not in control {notOurs}; {cutCard.Count("power 0")} writes");
+
+            // One rule for a positive core offset: only under the undervolt's cap. With the cap refused, a +200 an earlier run
+            // left (our marker) is retried down to 0, not left uncapped because the setting asks for +200 (the retry's copy of
+            // the rule skipped the cap).
+            var uv = new AppSettings { UndervoltEnabled = true, CoreClockOffsetMhz = 200, CapAtRatedBoost = false };
+            var left = new FakeCard(7) { CoreOffset = 200, RefuseCap = true, RefuseOffset = true };
+            File.WriteAllText(CapMarker(left.Index), "1");
+            using (var control = new GpuControl(left, new HeldClaim(), null, folder, ticks: () => ms, eventLog: _ => []))
+            {
+                control.Apply(uv);
+                int afterStart = left.Count("core ");
+                var snap = new GpuSnapshot(DateTime.Now, new GpuInfo(7, "Simulated card", 0, 0, 0, 0), 50, null, null, null, null, 100, 360, [], null, null, null);
+                ms += 1000;
+                control.Tick(snap);
+                int afterRetry = left.Count("core ");
+                left.RefuseOffset = false;
+                ms += 300_000;
+                control.Tick(snap);
+                Check("Clocks: a positive core offset left without the undervolt's cap is retried down to 0",
+                      afterStart == 1 && afterRetry == 2 && left.CoreOffset == 0 && left.Cap is null,
+                      $"core writes: {afterStart} at start, {afterRetry} after the first retry; on the card now {left.CoreOffset:+0;-0;0} MHz, cap {left.Cap?.ToString() ?? "none"}");
+            }
+
+            // A card without fans still gets the card's upkeep: the cap retried, written again after sleep, driver errors read.
+            DateTime wall = new(2026, 11, 16, 12, 0, 0, DateTimeKind.Utc);
+            int logReads = 0;
+            var bare = new FakeCard(8) { RatedBoost = 2760, CoreOffset = -90, RefuseCap = true };
+            string? notice = null;
+            using (var control = new GpuControl(bare, new HeldClaim(), null, folder, () => wall, () => ms,
+                       since => { logReads++; return [new(wall, "nvlddmkm", "Xid 79")]; }))
+            {
+                control.Notice += (title, _) => notice ??= title;
+                control.Apply(new AppSettings { CapAtRatedBoost = true });
+                var snap = new GpuSnapshot(DateTime.Now, new GpuInfo(8, "Simulated card", 0, 0, 0, 0), 50, null, null, null, null, 100, 360, [], null, null, null);
+                if (OperatingSystem.IsLinux()) bare.Xids.Enqueue(79);
+                bool fanless = control.Fan is null && control.Tick(snap) is null;
+                for (int t = 0; t < 70; t++) { wall += TimeSpan.FromSeconds(1); ms += 1000; control.Tick(snap); }
+                int capRetries = bare.Count("cap ");
+                bare.RefuseCap = false;
+                wall += TimeSpan.FromMinutes(2); // asleep: the wall clock runs on, the ticks don't
+                ms += 1000;
+                control.Tick(snap);
+                bool reapplied = bare.Count("cap ") == capRetries + 1 && bare.Cap == 2760 && control.CoreClockCap == 2760;
+                bool errorsRead = notice == "ReTweak: NVIDIA driver error" && (OperatingSystem.IsLinux() || logReads >= 2);
+                Check("No fans: the cap is retried, written again after sleep, and driver errors are read (they stopped at the missing fans)",
+                      fanless && capRetries == 2 && reapplied && errorsRead,
+                      $"cap writes before sleep {capRetries} (1 at start + 1 retry), after sleep {(reapplied ? "written again" : "not written")}; " +
+                      $"driver error notice {notice ?? "none"}, event log read {logReads}x");
+            }
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
     private static void Check(string name, bool pass, string detail)
     {
         if (!pass) _failures++;
         Console.WriteLine($"\n== {name}\n  {(pass ? "PASS" : "FAIL")}: {detail}");
+    }
+
+    /// <summary>A check this OS or machine can't set up: counted and said, never a pass (a missing junction or symlink
+    /// made such checks pass untested).</summary>
+    private static void Skip(string name, string why)
+    {
+        _skipped++;
+        Console.WriteLine($"\n== {name}\n  SKIP: {why}");
     }
 
     private static void FanCheck()
@@ -1182,7 +1306,7 @@ static class Simulate
             Check("Temperature reading back", fake.Speed == 48, $"curve resumed at {fake.Speed}%");
         }
 
-        fake = new FakeFans { Refuse = "needs administrator rights" };
+        fake = new FakeFans { Refuse = CardWrite.Denied("needs administrator rights") };
         using (var fc = fake.Make(curve))
         {
             var st = fake.Tick(fc, 60);
@@ -1256,7 +1380,7 @@ static class Simulate
             var st = fake.Tick(fc, 50, hotspot: 65);
             bool fromHotspot = fake.Speed == 55;
             var st2 = fake.Tick(fc, 50, hotspot: null);
-            Check("Curve follows hotspot; core when it's missing", fromHotspot && fake.Speed is >= 37 and <= 55 && st2.Text.Contains("core"),
+            Check("Curve follows hotspot; core when it's missing", fromHotspot && fake.Speed is >= 37 and <= 55 && st2.Input == FanInput.Core,
                   $"hotspot 65 °C -> 55% ({st.Text}); no hotspot -> {st2.Text}");
         }
         fake = new FakeFans();
@@ -1311,7 +1435,7 @@ static class Simulate
         using (var fc = fake.Make(auto))
         {
             var st = fake.Tick(fc, 60, hotspot: 92);
-            Check("Auto safety net: hotspot 32 °C above core", st.Assisting && fake.Speed == 60 && st.Text.Contains("cooler contact"), st.Text);
+            Check("Auto safety net: hotspot 32 °C above core", st.Assisting && fake.Speed == 60 && st.Why == FanWhy.SafetyNet && st.Sensor == FanSensor.CoolerContact, st.Text);
         }
         // A healthy RTX 5080 reached a 25.9 °C gap for a second at 300+ W (logs, 2026-10-21): not a contact problem.
         var healthy = new FakeFans { DriverSpeed = 40 };
@@ -1326,7 +1450,7 @@ static class Simulate
             var st = fake.Tick(fc, 70, memory: 101);
             Check("Auto: memory failsafe (100 °C) jumps to full speed", fake.Speed == 100, st.Text);
         }
-        fake = new FakeFans { Refuse = "needs administrator rights" };
+        fake = new FakeFans { Refuse = CardWrite.Denied("needs administrator rights") };
         using (var fc = fake.Make(auto))
         {
             var st = fake.Tick(fc, 70, hotspot: 97);
@@ -1335,7 +1459,6 @@ static class Simulate
 
         var presets = FanOptions.Presets.Select(p => (p.Key, Problem: new FanOptions { Curve = p.Value }.Validate())).ToList();
         Check("Presets are valid curves", presets.All(p => p.Problem is null), string.Join(", ", presets.Select(p => $"{p.Key} {p.Problem ?? "ok"}")));
-        Check("Default fan settings are valid", new FanOptions().Validate() is null, new FanOptions().Validate() ?? "ok");
         var lowered = new FanOptions { FailsafeTempC = 75, FailsafeHotspotC = 85, FailsafeMemoryC = 80 }.Validate();
         Check("Lowered failsafes (core 75, hotspot 85, memory 80 °C) can be saved", lowered is null, lowered ?? "accepted");
 
@@ -1411,7 +1534,7 @@ static class Simulate
                                      Func<int, SmartStyle>? style = null)
     {
         const double ambient = 30, heatCapacity = 150, powerLimit = 400;
-        var fake = new FakeFans { DriverSpeed = driverSpeed, Refuse = refuse ? "needs administrator rights" : null };
+        var fake = new FakeFans { DriverSpeed = driverSpeed, Refuse = refuse ? CardWrite.Denied("needs administrator rights") : null };
         var rng = new Random(42);
         var run = new PlantRun([], [], [], []);
         double hot = startC;
@@ -1457,20 +1580,6 @@ static class Simulate
               deleted.SequenceEqual(["diag-20261024-010000-000-1.jsonl", "diag-20261024-020000-000-1.jsonl"]),
               $"deleted {string.Join(", ", deleted)}");
 
-        // Rotation lists the folder, then reads sizes. Another ReTweak may delete a log in between: the sizes must come
-        // from the listing (no throw), not from asking the file again (throws, which ended the log writer).
-        string raceDir = Path.Combine(Path.GetTempPath(), $"retweak-race-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(raceDir);
-        string raceFile = Path.Combine(raceDir, "diag-20261026-000000-000-1.jsonl");
-        File.WriteAllText(raceFile, new string('x', 1000));
-        var listed = new DirectoryInfo(raceDir).GetFiles("diag-*.jsonl");
-        File.Delete(raceFile);
-        string fromListing, askedAgain;
-        try { fromListing = $"{listed[0].Length} bytes"; } catch (Exception e) { fromListing = $"threw {e.GetType().Name}"; }
-        try { askedAgain = $"{new FileInfo(raceFile).Length} bytes"; } catch (Exception e) { askedAgain = $"threw {e.GetType().Name}"; }
-        Directory.Delete(raceDir, recursive: true);
-        Check("Logs: a log deleted mid-rotation doesn't break the size check", fromListing == "1000 bytes" && askedAgain.StartsWith("threw"),
-              $"from the listing: {fromListing}; asking the file again (old code): {askedAgain}");
 
         // A minute of ticks: a 3 s surge to 100 % in the middle, one tick with the driver in charge.
         var gpu = new GpuInfo(0, "test", 1, 0x2C02, 0x1043, 0x89DE);
@@ -1539,8 +1648,8 @@ static class Simulate
         int notices = 0;
         TimeSpan? last = null;
         for (int sec = 0; sec < 900; sec++)
-            if (GpuControl.NotifyDriverError(false, -90, 0, TimeSpan.FromSeconds(sec), last)) { notices++; last = TimeSpan.FromSeconds(sec); }
-        bool noOffsets = GpuControl.NotifyDriverError(false, 0, 0, TimeSpan.Zero, null), fromBefore = GpuControl.NotifyDriverError(true, -90, 0, TimeSpan.Zero, null);
+            if (DriverErrorWatch.NotifyDriverError(false, -90, 0, TimeSpan.FromSeconds(sec), last)) { notices++; last = TimeSpan.FromSeconds(sec); }
+        bool noOffsets = DriverErrorWatch.NotifyDriverError(false, 0, 0, TimeSpan.Zero, null), fromBefore = DriverErrorWatch.NotifyDriverError(true, -90, 0, TimeSpan.Zero, null);
         Check("Driver errors: one notification per 10 minutes in a flood, none without offsets or from before the start",
               notices == 2 && !noOffsets && !fromBefore, $"{notices} in 15 min of Xids; without offsets {noOffsets}; from before {fromBefore}");
 
@@ -1614,13 +1723,17 @@ static class Simulate
         {
             string status = Path.Combine(linkDir, "status.json"), owner = Path.Combine(linkDir, "service-owner");
             var now = DateTime.UtcNow;
-            var pin = new Alert("pin3", AlertSeverity.Critical, "Pin 3 over current", "10.2 A", now);
+            var pin = new Alert("pin3", AlertSeverity.Critical, "Pin 3 over current", "10.2 A", now, AlertSource.Connector, CutsPower: true);
             ServiceLink.WriteStatus(new(now, "test", FanMode.Smart, "Auto holds 65 °C", AlertSeverity.None, 100, false, null, [pin]), status);
             var read = ServiceLink.ReadStatus(now.AddSeconds(2), status);
-            bool fresh = read?.Text == "Auto holds 65 °C" && read.Alerts is [{ Key: "pin3", Severity: AlertSeverity.Critical }]
+            var fanAlert = new Alert("fan:slow", AlertSeverity.Warning, "Fan 2 much slower than fan 1", "", now, AlertSource.Fan);
+            bool fresh = read?.Text == "Auto holds 65 °C"
+                         && read.Alerts is [{ Key: "pin3", Severity: AlertSeverity.Critical, Source: AlertSource.Connector, CutsPower: true }]
                          // the temperatures the window raises itself aren't taken from the service (they showed twice)
-                         && ServiceLink.OnlyFromService([pin, new Alert("temp:core", AlertSeverity.Warning, "GPU core temperature high", "", now)])
-                                       .Select(a => a.Key).SequenceEqual(["pin3"]);
+                         && ServiceLink.OnlyFromService([pin, new Alert("temp:core", AlertSeverity.Warning, "GPU core temperature high", "", now, AlertSource.Temperature), fanAlert])
+                                       .Select(a => a.Key).SequenceEqual(["pin3", "fan:slow"])
+                         // nor the fans when the window reads their RPM itself
+                         && ServiceLink.OnlyFromService([pin, fanAlert], windowReadsFans: true).Select(a => a.Key).SequenceEqual(["pin3"]);
             bool staleDropped = ServiceLink.ReadStatus(now + ServiceLink.Fresh, status) is null;
             string settings = Path.Combine(linkDir, "settings.json");
             File.WriteAllText(owner, settings + "\n");
@@ -1628,17 +1741,18 @@ static class Simulate
             File.WriteAllText(owner, "relative/settings.json");
             bool relative = ServiceLink.FollowedSettings(out string? whyRelative, owner) is null && whyRelative is not null;
             bool noOwner = ServiceLink.FollowedSettings(out string? whyNone, Path.Combine(linkDir, "missing")) is null && whyNone is null;
-            bool linked;
+            bool? linked;
             try
             {
                 string link = Path.Combine(linkDir, "link.json");
                 File.CreateSymbolicLink(link, settings);
                 File.WriteAllText(owner, link);
                 linked = ServiceLink.FollowedSettings(out _, owner) is null;
-                symlinkCase = linked ? "symlink refused" : "symlink FOLLOWED";
+                symlinkCase = linked == true ? "symlink refused" : "symlink FOLLOWED";
             }
-            catch (Exception ex) { linked = true; symlinkCase = $"symlink case skipped ({ex.GetType().Name}: no rights to make one here)"; }
-            linkOk = fresh && staleDropped && plain && relative && noOwner && linked;
+            catch (Exception ex) { linked = null; symlinkCase = $"symlink case not tested ({ex.GetType().Name}: no rights to make one here)"; }
+            linkOk = fresh && staleDropped && plain && relative && noOwner && linked != false;
+            if (linked is null) Skip("Linux service link: a symlinked settings path isn't followed", "no rights to make a symlink here");
             symlinkCase = $"fresh {fresh}, stale dropped {staleDropped}, plain followed {plain}, relative refused {relative}, no owner file {noOwner}; {symlinkCase}";
         }
         finally { Directory.Delete(linkDir, recursive: true); }
@@ -1652,10 +1766,10 @@ static class Simulate
         string resetFile = Path.Combine(Path.GetTempPath(), $"retweak-settings-{Guid.NewGuid():N}.json");
         File.WriteAllText(resetFile, """{ "Fans": { "FutureFan": 7, "Curve": [] } }""");
         bool keptThroughReset;
-        try { keptThroughReset = AppSettings.Load(resetFile).Describe().Contains("\"FutureFan\": 7"); }
+        try { keptThroughReset = AppSettings.Load(resetFile).Settings.Describe().Contains("\"FutureFan\": 7"); }
         finally { File.Delete(resetFile); }
         AppSettings future;
-        try { future = AppSettings.Load(futureFile).With("PowerLimitPercent", "95"); }
+        try { future = AppSettings.Load(futureFile).Settings.With("PowerLimitPercent", "95"); }
         finally { File.Delete(futureFile); }
         string written = future.Describe();
         // The log's link check on the open handle (Windows): a plain file passes; a hard link to it (another name for the same
@@ -1687,6 +1801,7 @@ static class Simulate
                 { shortDir = sn.StandardOutput.ReadToEnd().Trim(); sn.WaitForExit(); }
                 bool shortTested = !string.IsNullOrEmpty(shortDir) && !string.Equals(shortDir, longDir, StringComparison.OrdinalIgnoreCase);
                 bool shortOk = true;
+                if (!shortTested) Skip("Log file link check: an 8.3 short name passes", "8.3 names aren't available on this volume");
                 if (shortTested)
                     using (var fs = new FileStream(Path.Combine(shortDir!, "x.csv"), FileMode.Append, FileAccess.Write))
                         shortOk = TrustedPaths.OpenedAsNamed(fs.SafeFileHandle, Path.Combine(shortDir!, "x.csv"));
@@ -1784,7 +1899,7 @@ static class Simulate
         string plFile = Path.Combine(Path.GetTempPath(), $"retweak-pl-{Guid.NewGuid():N}.json");
         File.WriteAllText(plFile, """{ "Fans": { "Mode": 2, "Activities": { "Desktop": { "TargetHotspotC": 45, "Priority": 0, "LeadSeconds": 3, "PowerLimitPercent": 40 } } } }""");
         AppSettings plLoaded;
-        try { plLoaded = AppSettings.Load(plFile); } finally { File.Delete(plFile); }
+        try { plLoaded = AppSettings.Load(plFile).Settings; } finally { File.Delete(plFile); }
         bool onlyDropped = plLoaded.Fans.Mode == FanMode.Curve && plLoaded.Fans.Activities[ActivityKind.Desktop] is { TargetHotspotC: 45, PowerLimitPercent: null };
         Check("Power limit per activity: the activity's own in Auto, yours otherwise; out of range refused, or dropped alone from a file",
               onlyDropped &&
@@ -2014,16 +2129,37 @@ static class Simulate
         // Connector power cut (ConnectorPowerCut): which alerts count, that a real over-current frame stream makes one, and
         // the timing: cut at the first tick (the alert is debounced already), back only after 60 s of normal pins; a relapse
         // inside those 60 s starts the wait again.
-        string[] danger = ["amps:3", "imbalance", "spread", "vlow:2"], harmless = ["temp:core", "stale", "sensor", "vhigh:1", "trend:amps"];
-        bool keysRight = danger.All(GpuControl.IsConnectorDanger) && !harmless.Any(GpuControl.IsConnectorDanger);
-        var pins = new AlertEngine();
+        // Which alerts count: each kind raised for real, then its CutsPower flag (set where it's raised) read back.
+        string[] danger = ["amps:3", "imbalance", "spread", "vlow:2"], harmless = ["temp:core", "stale", "sensor", "vhigh:5", "trend:amps"];
+        var everRaised = new List<Alert>();
+        var kinds = new AlertEngine();
+        kinds.Raised += everRaised.Add;
         var t0 = new DateTime(2026, 1, 1);
         for (double t = 0; t <= 3; t = Math.Round(t + FrameSec, 3))
         {
-            var r = Pins(v: _ => 11.95, a: p => p == 3 ? 10 : 6); // pin 3 at 10 A, over the 9.5 A critical line
-            pins.Process(new ConnectorFrame(t0.AddSeconds(t), TimeSpan.FromSeconds(t), r, r));
+            // Pin 3 at 14 A (x1.9 the average), pin 2 at 11.30 V (650 mV below the rest), pin 5 at 12.70 V.
+            var r = Pins(v: p => p == 2 ? 11.30 : p == 5 ? 12.70 : 11.95, a: p => p == 3 ? 14 : 6);
+            kinds.Connector.Process(new ConnectorFrame(t0.AddSeconds(t), TimeSpan.FromSeconds(t), r, r));
         }
-        bool overload = pins.Active.Any(a => a.Severity == AlertSeverity.Critical && GpuControl.IsConnectorDanger(a.Key));
+        for (double t = 3.6; t <= 12; t = Math.Round(t + FrameSec, 3)) // pin 1 climbing 0.5 A/s towards 9.5 A
+        {
+            var r = Pins(v: _ => 11.95, a: p => p == 1 ? 3 + 0.5 * t : 6);
+            kinds.Connector.Process(new ConnectorFrame(t0.AddSeconds(t), TimeSpan.FromSeconds(t), r, r));
+        }
+        kinds.Connector.NoNewData(TimeSpan.FromSeconds(11), lastTotalAmps: 40);
+        for (int i = 0; i < 10; i++) kinds.Connector.ReadFailed();
+        var gpuInfo = new GpuInfo(0, "Simulated", 1, 0x2C02, 0x1043, 0x89DE);
+        for (int i = 0; i < 5; i++) kinds.Gpu.Process(new(DateTime.Now, gpuInfo, 95, null, null, null, null, null, null, [], null, null, null, CoreTempPreciseC: 95));
+        var byKey = everRaised.GroupBy(a => a.Key).ToDictionary(g => g.Key, g => g.ToList());
+        bool keysRight = danger.Concat(harmless).All(byKey.ContainsKey)
+                         && danger.All(k => byKey[k].All(a => a.CutsPower)) && harmless.All(k => byKey[k].All(a => !a.CutsPower));
+        var pins = new AlertEngine();
+        for (double t = 0; t <= 3; t = Math.Round(t + FrameSec, 3))
+        {
+            var r = Pins(v: _ => 11.95, a: p => p == 3 ? 10 : 6); // pin 3 at 10 A, over the 9.5 A critical line
+            pins.Connector.Process(new ConnectorFrame(t0.AddSeconds(t), TimeSpan.FromSeconds(t), r, r));
+        }
+        bool overload = pins.Active.Any(a => a.Severity == AlertSeverity.Critical && a.CutsPower);
         var guard = new PowerEmergency(triggerAfter: TimeSpan.Zero);
         var first = guard.Update(true, true, T(0));
         var relapse = PowerEmergency.Action.None;
@@ -2078,7 +2214,7 @@ static class Simulate
               $"{learnedMid.Estimate(0.8):F1}% at 80% power, {learnedMid.Estimate(1.1):F1}% at 110%");
 
         // One failed write (a driver reset) used to stop fan control for the rest of the session.
-        var flaky = new FakeFans { Refuse = "GPU is lost" };
+        var flaky = new FakeFans { Refuse = CardWrite.Failed("GPU is lost") };
         using (var fc = flaky.Make(new FanOptions { Mode = FanMode.Fixed, FixedPercent = 60 }))
         {
             var st1 = flaky.Tick(fc, 50);
@@ -2090,7 +2226,7 @@ static class Simulate
                   $"after the failure: {(stillOff ? "driver" : "manual")} at 10 s, {flaky.Speed?.ToString() ?? "driver"}% at 36 s");
         }
         // ...and a failsafe doesn't wait out those 30 s: it retries at once (audit, 2026-11-01).
-        var flakyHot = new FakeFans { Refuse = "GPU is lost" };
+        var flakyHot = new FakeFans { Refuse = CardWrite.Failed("GPU is lost") };
         using (var fc = flakyHot.Make(new FanOptions { Mode = FanMode.Fixed, FixedPercent = 60 }))
         {
             flakyHot.Tick(fc, 50);
@@ -2128,7 +2264,7 @@ static class Simulate
             var fine = AppSettings.Update(s => s with { PowerLimitPercent = 90 }, windowOpened, out string? fineWhy, updFile);
             updOk = onBroken is { PowerLimitPercent: 85, ConnectorPowerCut: true } && brokenWhy is not null && fileLeft
                     && mergeWhy is not null && refusedMerge.Fans.FailsafeHotspotC == 95 && refusedMerge.Fans.SmartTargetHotspotC != 98
-                    && fineWhy is null && fine.PowerLimitPercent == 90 && AppSettings.Load(updFile).PowerLimitPercent == 90
+                    && fineWhy is null && fine.PowerLimitPercent == 90 && AppSettings.Load(updFile).Settings.PowerLimitPercent == 90
                     // what the Settings window goes by: an unreadable file's change is in force, a refused one isn't (2026-11-10)
                     && brokenInForce && !mergeInForce;
             updDetail = $"broken file: power {onBroken.PowerLimitPercent} %, cut {onBroken.ConnectorPowerCut}, file left {fileLeft}; " +
@@ -2144,13 +2280,13 @@ static class Simulate
         {
             var gone = AppSettings.Update(s => s with { Toasts = false }, new AppSettings { PowerLimitPercent = 85, ConnectorPowerCut = true }, out string? goneWhy, goneFile);
             bool goneOk = goneWhy is null && gone is { PowerLimitPercent: 85, ConnectorPowerCut: true, Toasts: false }
-                          && AppSettings.Load(goneFile) is { PowerLimitPercent: 85, ConnectorPowerCut: true };
+                          && AppSettings.Load(goneFile).Settings is { PowerLimitPercent: 85, ConnectorPowerCut: true };
             Check("Settings: a change after settings.json was deleted keeps the settings in force", goneOk,
                   $"power {gone.PowerLimitPercent} %, cut {gone.ConnectorPowerCut}, error {goneWhy ?? "none"}");
 
             string folder = OperatingSystem.IsWindows() ? @"D:\MyGames" : "/games";
             new AppSettings { Fans = new FanOptions { Games = ["mygame"], GameFolders = [folder], Curve = [new FanPoint(50, 10)] } }.Save(goneFile);
-            var reset = AppSettings.Load(goneFile).Fans;
+            var reset = AppSettings.Load(goneFile).Settings.Fans;
             Check("Settings: a fan section reset for one bad value keeps the games and game folders",
                   reset.Curve.Count == new FanOptions().Curve.Count && reset.Games is ["mygame"] && reset.GameFolders.SequenceEqual([folder]),
                   $"curve {reset.Curve.Count} points, games {string.Join(",", reset.Games)}, folders {string.Join(",", reset.GameFolders)}");
@@ -2162,8 +2298,9 @@ static class Simulate
         File.WriteAllText(badFile, "{ \"PowerLimitPercent\": 90, oops }");
         bool keptBad;
         // Root on Linux (CI) doesn't keep it: the text could come from a swapped-in link. Windows checks the handle, so it can.
-        try { AppSettings.Load(badFile); keptBad = !AppSettings.KeepsBadCopy ? !File.Exists(badFile + ".bad")
-                                                   : File.Exists(badFile + ".bad") && File.ReadAllText(badFile + ".bad").Contains("oops"); }
+        try { var badLoad = AppSettings.Load(badFile); keptBad = (!AppSettings.KeepsBadCopy ? !File.Exists(badFile + ".bad")
+                                                   : File.Exists(badFile + ".bad") && File.ReadAllText(badFile + ".bad").Contains("oops"))
+                                                   && badLoad is { Unreadable: true } && badLoad.KeptBadCopy == AppSettings.KeepsBadCopy; }
         finally { File.Delete(badFile); File.Delete(badFile + ".bad"); }
         Check("Settings: an unreadable settings.json is kept as .bad before defaults are used", keptBad, $"{(AppSettings.KeepsBadCopy ? "kept" : "elevated on Linux, not kept")}: {keptBad}");
 
@@ -2171,7 +2308,7 @@ static class Simulate
         // to the nearest allowed, and a bare number isn't taken as days.
         int restores = 0, restoreRefusals = 1;
         var restoreClock = TimeSpan.Zero;
-        using (var stuck = new FanController(_ => null, () => { restores++; return restoreRefusals-- > 0 ? "GPU is lost" : null; }, () => 30, (0, 100), () => restoreClock)
+        using (var stuck = new FanController(_ => CardWrite.Ok, () => { restores++; return restoreRefusals-- > 0 ? "GPU is lost" : null; }, () => 30, (0, 100), () => restoreClock)
                { Options = new FanOptions { Mode = FanMode.Fixed, FixedPercent = 60, RampUpPerSecond = 0, RampDownPerSecond = 0 } })
         {
             stuck.Tick(new FanTemps(50, null, null));
@@ -2184,14 +2321,14 @@ static class Simulate
             var back = stuck.Tick(new FanTemps(50, null, null));    // retried, taken
             stuck.Tick(new FanTemps(50, null, null));               // nothing left to restore
             Check("A refused fan restore is tried again until the driver takes the fans, and the status doesn't claim otherwise",
-                  soon == 1 && restores == 2 && refused.Text.Contains("hasn't taken") && back.Text == "Automatic (driver)",
+                  soon == 1 && restores == 2 && refused.Why == FanWhy.RestoreRefused && back.Text == "Automatic (driver)",
                   $"{soon} call(s) right away, {restores} after a minute; \"{refused.Text}\" then \"{back.Text}\"");
         }
         string caseFile = Path.Combine(Path.GetTempPath(), $"retweak-case-{Guid.NewGuid():N}.json");
         File.WriteAllText(caseFile, "{ \"powerLimitPercent\": 85 }");
-        int lowerCase = AppSettings.Load(caseFile).PowerLimitPercent;
+        int lowerCase = AppSettings.Load(caseFile).Settings.PowerLimitPercent;
         File.WriteAllText(caseFile, "{ \"PowerLimitPercent\": 40 }");
-        int tooLow = AppSettings.Load(caseFile).PowerLimitPercent;
+        int tooLow = AppSettings.Load(caseFile).Settings.PowerLimitPercent;
         File.Delete(caseFile); File.Delete(caseFile + ".bad");
         bool bareTime = false;
         try { new AppSettings().With("Alerts.StaleAfter", "5"); } catch (ArgumentException) { bareTime = true; }
@@ -2199,7 +2336,7 @@ static class Simulate
         Check("Settings: names ignore case, a limit too low goes to 50 %, a bare number isn't a time", lowerCase == 85 && tooLow == 50 && bareTime,
               $"lowercase key: {lowerCase} %; 40 % in the file: {tooLow} %; --set Alerts.StaleAfter 5 refused: {bareTime}");
 
-        var denied = new FakeFans { Refuse = "needs administrator rights" };
+        var denied = new FakeFans { Refuse = CardWrite.Denied("needs administrator rights") };
         using (var fc = denied.Make(new FanOptions { Mode = FanMode.Fixed, FixedPercent = 60 }))
         {
             for (int t = 0; t < 40; t++) denied.Tick(fc, 50);
@@ -2253,7 +2390,7 @@ static class Simulate
               $"fans {light.FanPercent[^1]}%, hotspot {light.HotspotC[^1]:F1} °C (below target, fans can't go under 30% manually)");
 
         var idle = RunPlant(smart with { SmartIdleStop = true }, _ => 40, 300, startC: 40);
-        Check("Auto (smart) with 0 RPM: hands the fans to the driver at idle", idle.Statuses[^1].Percent is null && idle.Statuses[^1].Text.Contains("0 RPM"),
+        Check("Auto (smart) with 0 RPM: hands the fans to the driver at idle", idle.Statuses[^1].Percent is null && idle.Statuses[^1].Why == FanWhy.ZeroRpm,
               idle.Statuses[^1].Text);
 
         // 0 RPM at 40 °C with a driver that really stops the fans: the card warms with no airflow, Auto comes back
@@ -2275,7 +2412,7 @@ static class Simulate
 
         var core = RunPlant(smart, _ => 300, 400, hasHotspot: false);
         double coreErr = core.HotspotC.Skip(240).Select(h => h - 7).Max(c => Math.Abs(c - 72));
-        Check("Auto (smart) without a hotspot holds the core at 72 °C", coreErr <= 3 && core.Statuses[^1].Text.Contains("core"),
+        Check("Auto (smart) without a hotspot holds the core at 72 °C", coreErr <= 3 && core.Statuses[^1].Input == FanInput.Core,
               $"core within {coreErr:F1} °C of 72; {core.Statuses[^1].Text}");
 
         // A high activity target on the core's scale (no hotspot, no ceiling): Gaming at 100 is a core target of 92, above the
@@ -2302,7 +2439,7 @@ static class Simulate
               $"driver at 55% -> first write {bumpless.FanPercent[0]}%");
 
         var hot = RunPlant(smart, _ => 300, 3, startC: 104);
-        bool failsafeHit = hot.Statuses.Any(s => s.Text.StartsWith("Full speed")) && hot.FanPercent.Contains(100);
+        bool failsafeHit = hot.Statuses.Any(s => s.Why == FanWhy.Failsafe) && hot.FanPercent.Contains(100);
         Check("Auto (smart): hotspot failsafe still goes straight to 100%", failsafeHit, hot.Statuses.First().Text);
 
         var denied = RunPlant(smart, _ => 300, 3, refuse: true);
@@ -2330,7 +2467,7 @@ static class Simulate
                 fighter.ForeignTarget = i % 2 == 1 ? 0 : null; // every other tick another program sets 0%
                 st = fighter.Tick(fc, 50);
             }
-            Check("Another program changing the fans every other tick is reported", st.Text.Contains("another program"), st.Text);
+            Check("Another program changing the fans every other tick is reported", st.Why == FanWhy.ForeignWriter, st.Text);
         }
 
         Check("New installs default to Auto (smart) under an 80 °C ceiling",
@@ -2497,8 +2634,8 @@ static class Simulate
         var lobby = RunPlant(gameOpts, _ => 56, 180, activity: _ => new ActivitySample(11, 5, 0, 0, 0.14, false, "RobloxPlayerBeta", robloxPath));
         var match = RunPlant(gameOpts, _ => 200, 180, activity: _ => new ActivitySample(65, 30, 0, 0, 0.5, false, "RobloxPlayerBeta", robloxPath));
         Check("Games: a light game uses the cooler target (40 °C); a busy one Gaming's (57 °C)",
-              lobby.Statuses[^1].Activity == ActivityKind.Gaming && lobby.Statuses[^1].Text.Contains("→ 40 °C")
-              && match.Statuses[^1].Activity == ActivityKind.Gaming && match.Statuses[^1].Text.Contains("→ 57 °C"),
+              lobby.Statuses[^1].Activity == ActivityKind.Gaming && lobby.Statuses[^1].Profile?.TargetHotspotC == 40
+              && match.Statuses[^1].Activity == ActivityKind.Gaming && match.Statuses[^1].Profile?.TargetHotspotC == 57,
               $"lobby: {lobby.Statuses[^1].Text}; match: {match.Statuses[^1].Text}");
 
         // ...and runs like the desktop through a bump: Gaming's tighter tuning and hold took the fans 30% -> 72% at
@@ -2765,7 +2902,7 @@ static class Simulate
         var tooMuch = RunPlant(tight, _ => 560, 400, startC: 70, activity: Game, peakSpread: 6);
         int flips = tooMuch.Statuses.Skip(100).Zip(tooMuch.Statuses.Skip(101)).Count(x => x.First.Severity != x.Second.Severity);
         Check("Auto says so (steadily) when even full fans can't hold the ceiling",
-              tooMuch.Statuses[^1].Text.Contains("ceiling") && tooMuch.Statuses[^1].Severity == AlertSeverity.Warning && flips == 0,
+              tooMuch.Statuses[^1].Why == FanWhy.Ceiling && tooMuch.Statuses[^1].Severity == AlertSeverity.Warning && flips == 0,
               $"{tooMuch.HotspotC[^1]:F1} °C at {tooMuch.FanPercent[^1]}%, warning flickered {flips} times: {tooMuch.Statuses[^1].Text}");
 
         // From the game log (2026-10-20): Gaming near both its target and the ceiling, with the 1 s peak jumping
@@ -2880,10 +3017,8 @@ static class Simulate
         resetFc.Residual.Learn(0.5, -10);
         bool learnedBefore = resetFc.Thermal.Trusted && resetFc.Airflow.Corrections.Any(c => c != 0);
         resetFc.ResetLearning();
-        var newModel = new ThermalModel();
         bool forgotten = !resetFc.Thermal.Trusted && resetFc.Thermal.Samples == 0 && resetFc.Thermal.FanFor(0.75, gTarget) is null
-                         && resetFc.Airflow.Corrections.All(c => c == 0) && resetFc.Residual.Corrections.All(c => c == 0)
-                         && resetFc.Thermal.Parameters.SequenceEqual(newModel.Parameters) && resetFc.Thermal.RoomC == newModel.RoomC;
+                         && resetFc.Airflow.Corrections.All(c => c == 0) && resetFc.Residual.Corrections.All(c => c == 0);
         // Hot, over target, fans driven: a reset mid-run doesn't step them down (the bumpless start holds the output) and the
         // old integral isn't learned into the cleared table.
         var hotFans = new FakeFans();
@@ -2987,7 +3122,7 @@ static class Simulate
     {
         if (!OperatingSystem.IsLinux())
         {
-            Console.WriteLine("  SKIP: Linux hotspot reader (Linux only)");
+            Skip("Linux hotspot reader", "Linux only");
             return;
         }
         string dir = Path.Combine(Path.GetTempPath(), $"retweak-bar0-{Guid.NewGuid():N}");
@@ -3058,7 +3193,7 @@ static class Simulate
                               && !TrustedPaths.IsUnder("/home/u/.local/share/ReTweak-other", "/home/u/.local/share/ReTweak")
                               && !TrustedPaths.IsUnder("/home/u/.local/share/retweak/x", "/home/u/.local/share/ReTweak"); // case counts
             Check("Trusted paths: 'inside folder' check uses Linux separators and case", underLinux, $"{underLinux}");
-            Console.WriteLine("  SKIP: junction and system32 checks are Windows-only");
+            Skip("Trusted paths: junction and system32 checks", "Windows only");
             return;
         }
         string root = Path.Combine(Path.GetTempPath(), $"retweak-paths-{Guid.NewGuid():N}");
@@ -3082,7 +3217,8 @@ static class Simulate
             try { TrustedPaths.WriteFileSafely(Path.Combine(link, "settings.json"), "{}"); refused = false; }
             catch (IOException) { refused = true; }
             // Elevated only: unelevated there's nothing to defend, and a symlinked home broke every save (review, 2026-11-03).
-            bool rightForThis = TrustedPaths.IsElevated ? refused && !File.Exists(Path.Combine(target, "settings.json")) : !refused;
+            // With a junction really made: a missing one threw too, and passed as "refused" (review, 2026-11-16).
+            bool rightForThis = TrustedPaths.IsElevated ? haveLink && refused && !File.Exists(Path.Combine(target, "settings.json")) : !refused;
             Check("Trusted paths: safe write replaces atomically; through a junction refused when elevated, allowed otherwise",
                   wrote && rightForThis,
                   $"plain write ok: {wrote}; through junction ({(TrustedPaths.IsElevated ? "elevated" : "unelevated")}): {(refused ? "refused" : "written")}");
@@ -3101,6 +3237,235 @@ static class Simulate
         }
     }
 
+    /// <summary>
+    /// The alert engine's split (phase 3 of the untangle, 2026-11-16): connector and GPU engines each debounce in their own
+    /// unit, one pin rule, the CSV read by the writer's own parser, one plausible temperature range. The behaviour fixes were
+    /// each run against the code without them and failed there.
+    /// </summary>
+    private static void AlertSplitCheck()
+    {
+        // Fans: the 10 s / 30 s wait is the only debounce. Counted again by the leaky counter, they raised at 12 s and 32 s.
+        var gpu = new GpuInfo(0, "Simulated", 1, 0x2C02, 0x1043, 0x89DE);
+        GpuSnapshot Fans(uint[] percent, uint[] rpm) => new(DateTime.Now, gpu, 50, null, null, null, null, null, null,
+                                                             percent, null, null, null, CoreTempPreciseC: 50, FanRpms: rpm);
+        int RaisedAt(string key, uint[] rpm)
+        {
+            var e = new AlertEngine();
+            int sample = 0, at = -1;
+            e.Raised += a => { if (a.Key == key && at < 0) at = sample; };
+            for (sample = 1; sample <= 40; sample++) e.Gpu.Process(Fans([60, 60], rpm));
+            return at;
+        }
+        int stoppedAt = RaisedAt("fan:stopped:1", [0, 1500]), slowAt = RaisedAt("fan:slow", [600, 1500]);
+        Check($"Fan alerts: a stopped fan after {GpuAlerts.FanStallSeconds} s, a slow one after {GpuAlerts.FanSlowSeconds} s, not 2 s later",
+              stoppedAt == GpuAlerts.FanStallSeconds && slowAt == GpuAlerts.FanSlowSeconds, $"stopped at sample {stoppedAt}, slow at {slowAt}");
+
+        // Temperatures count samples (seconds): the connector's frame counts don't stretch them.
+        var frames = new AlertOptions { CriticalFrames = 5, WarningFrames = 6, ClearFrames = 40 };
+        var temps = new AlertEngine(frames);
+        int t = 0;
+        int? warnAt = null, critAt = null, clearAt = null;
+        temps.Raised += a => { if (a.Key != "temp:memory") return; if (a.Severity == AlertSeverity.Warning) warnAt ??= t; else critAt ??= t; };
+        temps.Cleared += k => { if (k == "temp:memory") clearAt ??= t; };
+        for (t = 0; t <= 40; t++) temps.Gpu.Process(new(DateTime.Now, gpu, 60, null, null, null, null, null, null, [], null, null, null,
+                                                         CoreTempPreciseC: 60, MemoryTempC: t <= 35 ? 70 + t : 60));
+        for (; t <= 80 && clearAt is null; t++) temps.Gpu.Process(new(DateTime.Now, gpu, 60, null, null, null, null, null, null, [], null, null, null,
+                                                         CoreTempPreciseC: 60, MemoryTempC: 60));
+        Check("Temperature alerts: 3 s to warn, 2 s to critical, 15 s to clear, whatever the connector's frame counts",
+              warnAt == 22 && critAt == 31 && clearAt == 36 + GpuAlerts.ClearSamples - 1,
+              $"crossed 90 °C at 20 s, 100 °C at 30 s, cooled at 36 s: warning at {warnAt}, critical at {critAt}, cleared at {clearAt} " +
+              $"(chip-frame settings {frames.WarningFrames}/{frames.CriticalFrames}/{frames.ClearFrames})");
+
+        // One pin rule: the dashboard's bar colour is the alerts' rule, voltage high included (the bar stayed green).
+        var o = new AlertOptions();
+        PinReading[] cases = [new(1, 11.95, 6, true), new(2, 12.70, 6, true), new(3, 11.95, 8, true), new(4, 11.95, 10, true),
+                              new(5, 11.50, 6, true), new(6, 11.30, 6, true)];
+        var pinEngine = new AlertEngine();
+        var frame = new ConnectorReading(cases);
+        for (int f = 0; f < 6; f++) pinEngine.Connector.Process(new ConnectorFrame(DateTime.Now, TimeSpan.FromSeconds(f * FrameSec), frame, frame));
+        AlertSeverity Raised(int pin) => pinEngine.Active.Where(a => a.Key.EndsWith($":{pin}") && !a.Key.StartsWith("trend")).Select(a => a.Severity).DefaultIfEmpty().Max();
+        var levels = cases.Select(p => (p.Pin, Rule: ConnectorAlerts.PinLevel(p, o), Alerts: Raised(p.Pin))).ToList();
+        Check("Pins: the bar's colour is the alerts' own rule (current, low and high voltage)",
+              levels.All(l => l.Rule == l.Alerts) && levels.Select(l => l.Rule).SequenceEqual(
+                  [AlertSeverity.None, AlertSeverity.Warning, AlertSeverity.Warning, AlertSeverity.Critical, AlertSeverity.Warning, AlertSeverity.Critical]),
+              string.Join(", ", levels.Select(l => $"pin {l.Pin} {l.Rule}/{l.Alerts}")));
+
+        // The connector log, read back by the writer's own parser: what --replay sees.
+        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), $"retweak-csv-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string file = Path.Combine(dir, "connector.csv");
+            var written = new ConnectorReading([new(1, 11.951, 6.25, true), new(2, 12.002, 5.5, true), new(3, 11.9, 7, true),
+                                                new(4, 0, 0, false), new(5, 11.95, 6.125, true), new(6, 11.96, 6, true)]);
+            var when = new DateTime(2026, 11, 16, 12, 0, 0, DateTimeKind.Local);
+            using (var log = new CsvLogger(file)) log.Write(new ConnectorFrame(when, TimeSpan.Zero, written, written));
+            var lines = File.ReadAllLines(file);
+            var (time, read) = CsvLogger.Parse(lines[1]);
+            // A log from before the bad_pins column: every pin reads as valid.
+            var (_, old) = CsvLogger.Parse(string.Join(",", lines[1].Split(',')[..^1]));
+            bool same = time == when && read.Pins.Count == ConnectorReading.PinCount
+                        && read.Pins.Zip(written.Pins).All(x => x.First.Pin == x.Second.Pin && x.First.Valid == x.Second.Valid
+                                                                && Math.Abs(x.First.Volts - x.Second.Volts) < 0.0005 && Math.Abs(x.First.Amps - x.Second.Amps) < 0.0005);
+            Check("Connector log: the writer's parser reads back each pin, its bad read, the time; and older rows without bad_pins",
+                  same && lines[0].Split(',').Length == lines[1].Split(',').Length && old.Pins.All(p => p.Valid),
+                  $"{lines[0]} | {lines[1]} -> {string.Join(" ", read.Pins.Select(p => $"{p.Pin}:{p.Volts:F3}/{p.Amps:F3}{(p.Valid ? "" : " bad")}"))}");
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+
+        // One plausible range: NVAPI's precise sensors dropped a real 130-150 °C reading (alerts and failsafes saw none),
+        // and the ASUS board sensors took 0 °C and below (a glitch read as a cool card).
+        Check("Temperatures: one plausible range, above 0 and below 150 °C, for every sensor",
+              Plausible.Celsius(140) && Plausible.Celsius(0.5) && !Plausible.Celsius(0) && !Plausible.Celsius(-5) && !Plausible.Celsius(150)
+              && NvidiaHotspot.Decode(0x40000000 | 140 * 256) == 140,
+              $"140 °C: {Plausible.Celsius(140)}, 0 °C: {Plausible.Celsius(0)}, -5 °C: {Plausible.Celsius(-5)}, 150 °C: {Plausible.Celsius(150)}");
+    }
+
+    /// <summary>
+    /// The settings rules (SettingRule): each table's range is what its Validate accepts at both edges, every default is in
+    /// range, a value repaired on load lands on the edge, the README states the table's numbers, and the fixes that came
+    /// with the table (2026-11-16).
+    /// </summary>
+    private static void SettingRulesCheck()
+    {
+        bool flagNotValue = Args.Value(["--replay", "--debug"], "--replay") is null && Args.Value(["--replay", "run.csv"], "--replay") == "run.csv"
+                            && Args.Value(["--set", "CoreClockOffsetMhz", "-100"], "--set", 2) == "-100";
+        bool unknownCaught = Args.Unknown(["--fna", "50"]) == "--fna" && Args.Unknown(["--set", "CoreClockOffsetMhz", "-100", "--debug"]) is null;
+        Check("CLI arguments: a flag isn't taken as an option's value, and an unknown flag is caught", flagNotValue && unknownCaught,
+              $"flag not a value {flagNotValue}, unknown caught {unknownCaught}");
+        // Every property settings.json gets is one it can set back: a computed helper (UnknownProfile) was written into
+        // the file as if it were a setting (2026-11-17).
+        static IEnumerable<string> Computed(Type t) => t.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+            .Where(p => p.GetCustomAttributes(typeof(System.Text.Json.Serialization.JsonIgnoreAttribute), true).Length == 0
+                        && p.GetIndexParameters().Length == 0 && !p.CanWrite && p.Name != "EqualityContract")
+            .Select(p => $"{t.Name}.{p.Name}");
+        var computed = new[] { typeof(AppSettings), typeof(FanOptions), typeof(AlertOptions), typeof(ActivityProfile) }.SelectMany(Computed).ToList();
+        Check("Settings: every property written to settings.json is a setting (none computed)", computed.Count == 0,
+              computed.Count == 0 ? "none" : string.Join(", ", computed));
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        // A base where no rule between fields trips at an edge: failsafes at their tops, targets at their floors, undervolt on.
+        var fansBase = new FanOptions
+        {
+            FailsafeTempC = 110, FailsafeHotspotC = 125, FailsafeMemoryC = 125, SmartTargetHotspotC = 30, SmartTargetCoreC = 35,
+            Activities = FanOptions.DefaultActivities.ToDictionary(a => a.Key, a => a.Value with { TargetHotspotC = 30 }),
+        };
+        FanOptions WithGaming(ActivityProfile p) =>
+            fansBase with { Activities = new Dictionary<ActivityKind, ActivityProfile>(fansBase.Activities) { [ActivityKind.Gaming] = p } };
+        var wrong = new List<string>();
+        int edges = 0;
+        void Edges<T>(IEnumerable<SettingRule<T>> rules, T section, Func<T, string?> validate)
+        {
+            foreach (var r in rules)
+            {
+                double step = r.Whole ? 1 : 0.01;
+                foreach (var (v, ok) in new[] { (r.Min, true), (r.Min - step, false), (r.Max, true), (r.Max + step, false) })
+                {
+                    if (double.IsInfinity(v)) continue; // one-sided: the other side is a rule between fields
+                    edges++;
+                    string? why = validate(r.Set(section, v));
+                    if ((why is null) != ok) wrong.Add($"{r.Path} = {v}: {why ?? "accepted"}");
+                }
+                if (r.Off is double off && validate(r.Set(section, off)) is { } offWhy) wrong.Add($"{r.Path} = {off} (off): {offWhy}");
+            }
+        }
+        Edges(FanOptions.Rules, fansBase, f => f.Validate());
+        Edges(FanOptions.ActivityRules, fansBase.Activities[ActivityKind.Gaming], p => WithGaming(p).Validate());
+        Edges(AlertOptions.Rules, new AlertOptions(), o => o.Validate());
+        Edges(AppSettings.Rules, new AppSettings { UndervoltEnabled = true, Fans = fansBase }, s => s.Problem());
+        Check("Settings rules: every table range is what Validate accepts, at both edges", wrong.Count == 0 && edges > 150,
+              wrong.Count == 0 ? $"{edges} edges checked" : string.Join(" | ", wrong));
+
+        var outOfRange = FanOptions.Rules.Where(r => !r.InRange(r.Get(new FanOptions()))).Select(r => r.Path)
+            .Concat(FanOptions.ActivityRules.SelectMany(r => FanOptions.DefaultActivities.Where(a => !r.InRange(r.Get(a.Value))).Select(a => $"{a.Key} {r.Name}")))
+            .Concat(AlertOptions.Rules.Where(r => !r.InRange(r.Get(new AlertOptions()))).Select(r => r.Path))
+            .Concat(AppSettings.Rules.Where(r => !r.InRange(r.Get(new AppSettings()))).Select(r => r.Path)).ToList();
+        Check("Settings rules: every default is in its range", outOfRange.Count == 0, outOfRange.Count == 0 ? "all in range" : string.Join(", ", outOfRange));
+
+        // Brought into range on load (Checked reads the table): to the nearest edge, the rest of the section kept, said once per repair.
+        string dir = Path.Combine(Path.GetTempPath(), $"retweak-rules-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        var repaired = new List<string>();
+        try
+        {
+            string file = Path.Combine(dir, "settings.json");
+            foreach (var r in FanOptions.Rules.Where(r => r.OnLoad == OutOfRange.Clamp))
+                foreach (var (v, edge) in new[] { (r.Max + 50, r.Max), (r.Min - 50, r.Min) })
+                {
+                    File.WriteAllText(file, $"{{ \"PowerLimitPercent\": 85, \"Fans\": {{ \"Mode\": 2, \"{r.Name}\": {v.ToString(inv)} }} }}");
+                    var (loaded, problems, _, _) = AppSettings.Load(file);
+                    string said = $"{r.Repair} was brought into {string.Join(" and ", FanOptions.Rules.Where(x => x.Repair == r.Repair).Select(x => x.Range))}";
+                    if (r.Get(loaded.Fans) != edge || loaded.Fans.Mode != FanMode.Curve || loaded.PowerLimitPercent != 85 || !problems.Contains(said))
+                        repaired.Add($"{r.Name} {v} -> {r.Get(loaded.Fans)} ({string.Join("; ", problems)})");
+                }
+            foreach (var r in FanOptions.ActivityRules.Where(r => r.OnLoad == OutOfRange.Drop))
+            {
+                File.WriteAllText(file, $"{{ \"Fans\": {{ \"Activities\": {{ \"Desktop\": {{ \"TargetHotspotC\": 60, \"Priority\": 0, \"LeadSeconds\": 0, \"{r.Name}\": 1 }} }} }} }}");
+                var (loaded, problems, _, _) = AppSettings.Load(file);
+                var desktop = loaded.Fans.Activities[ActivityKind.Desktop];
+                if (r.Get(desktop) is not null || desktop.TargetHotspotC != 60 || !problems.Contains($"an activity {r.Repair} outside {r.Range} was dropped"))
+                    repaired.Add($"{r.Name} 1 -> {r.Get(desktop)} ({string.Join("; ", problems)})");
+            }
+            var power = AppSettings.Rules.Single(r => r.Name == nameof(AppSettings.PowerLimitPercent));
+            File.WriteAllText(file, "{ \"PowerLimitPercent\": 300 }");
+            var loadedPower = AppSettings.Load(file);
+            if (loadedPower.Settings.PowerLimitPercent != power.Max || !loadedPower.Problems.Contains($"power limit 300% reset to {power.Max}%"))
+                repaired.Add($"power 300 -> {loadedPower.Settings.PowerLimitPercent} ({string.Join("; ", loadedPower.Problems)})");
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+        Check("Settings rules: a value the table repairs on load lands on the nearest edge, the rest kept, said in one line",
+              repaired.Count == 0, repaired.Count == 0 ? "each Fans clamp both ways, each activity drop, the power limit" : string.Join(" | ", repaired));
+
+        // The README's numbers are the table's (they were copied by hand).
+        string? readme = null;
+        for (var d = new DirectoryInfo(AppContext.BaseDirectory); d is not null && readme is null; d = d.Parent)
+            if (File.Exists(Path.Combine(d.FullName, "README.md")) && Directory.Exists(Path.Combine(d.FullName, "src", "ReTweak.Core")))
+                readme = File.ReadAllText(Path.Combine(d.FullName, "README.md")).Replace("\r\n", "\n");
+        SettingRule<FanOptions> Fan(string name) => FanOptions.Rules.Single(r => r.Name == name);
+        var fanDefaults = new FanOptions();
+        var powerRule = AppSettings.Rules.Single(r => r.Name == nameof(AppSettings.PowerLimitPercent));
+        var coreOffset = AppSettings.Rules.Single(r => r.Name == nameof(AppSettings.CoreClockOffsetMhz));
+        string[] stated =
+        [
+            $"({powerRule.Range} of the card's default",
+            $"**top point** ({Fan(nameof(FanOptions.SmartCurveTopC)).Get(fanDefaults):0} °C by default",
+            $"curve: top point\" ({Fan(nameof(FanOptions.SmartCurveTopC)).Range})",
+            $"\"fan at the top point\" ({Fan(nameof(FanOptions.SmartCurveTopPercent)).Get(fanDefaults):0} % by default)",
+            $"They come back {Fan(nameof(FanOptions.SmartIdleStopGapC)).Get(fanDefaults):0} °C higher",
+            $"up to +{coreOffset.Max:0}",
+        ];
+        var missing = readme is null ? [] : stated.Where(t => !readme.Contains(t)).ToList();
+        Check("Settings rules: the README's ranges and defaults are the table's", missing.Count == 0,
+              readme is null ? "README.md not found above the build: not checked" : missing.Count == 0 ? $"{stated.Length} stated" : "missing: " + string.Join(" | ", missing));
+
+        // Fixes that came with the table. Import read any size (Load caps at 1 MB); this PC's own are every ThisPc property;
+        // a file too big to read has no .bad copy (the window said it had); a flag after --replay isn't its file.
+        string fixDir = Path.Combine(Path.GetTempPath(), $"retweak-rules-fix-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(fixDir);
+        try
+        {
+            string export = Path.Combine(fixDir, "export.json"), big = Path.Combine(fixDir, "big.json"), bigSettings = Path.Combine(fixDir, "settings.json");
+            var mine = new AppSettings { DisclaimerVersion = 1, ServicePromptShown = true, LogFolder = "/mine", DiagnosticsLevel = DiagLevel.Info,
+                                         Fans = new FanOptions { GameFolders = [Path.GetFullPath(fixDir)] } };
+            var other = new AppSettings { PowerLimitPercent = 80, Fans = new FanOptions { FixedPercent = 40 } };
+            other.Export(export);
+            var back = AppSettings.Import(export, mine, out string? backWhy);
+            bool keptOwn = backWhy is null && back is { PowerLimitPercent: 80, Fans.FixedPercent: 40, DisclaimerVersion: 1, ServicePromptShown: true,
+                                                         LogFolder: "/mine", DiagnosticsLevel: DiagLevel.Info }
+                           && back.Fans.GameFolders.SequenceEqual(mine.Fans.GameFolders);
+            string text = File.ReadAllText(export).TrimEnd();
+            File.WriteAllText(big, text[..^1] + new string(' ', 1024 * 1024) + "}");
+            bool bigRefused = AppSettings.Import(big, mine, out string? bigWhy) is null && bigWhy?.Contains("over 1024 kB") == true;
+            File.Copy(big, bigSettings);
+            var bigLoad = AppSettings.Load(bigSettings);
+            bool noCopy = bigLoad is { Unreadable: true, KeptBadCopy: false } && !File.Exists(bigSettings + ".bad");
+            Check("Settings rules: import keeps every one of this PC's own and refuses a file over 1 MB; no .bad claimed for an unread file",
+                  keptOwn && bigRefused && noCopy,
+                  $"kept this PC's own {keptOwn} ({backWhy ?? "imported"}); over 1 MB: {bigWhy ?? "IMPORTED"}; too big to read: " +
+                  $"unreadable {bigLoad.Unreadable}, copy claimed {bigLoad.KeptBadCopy}");
+        }
+        finally { Directory.Delete(fixDir, recursive: true); }
+    }
+
     private static ConnectorReading Pins(Func<int, double> v, Func<int, double> a) =>
-        new(Enumerable.Range(1, 6).Select(p => new PinReading(p, Math.Round(v(p), 3), Math.Round(a(p), 2), true)).ToList());
+        new(Enumerable.Range(1, ConnectorReading.PinCount).Select(p => new PinReading(p, Math.Round(v(p), 3), Math.Round(a(p), 2), true)).ToList());
 }

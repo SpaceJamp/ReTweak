@@ -19,8 +19,9 @@ public sealed class ConnectorSampler : IDisposable
 {
     private readonly GpuMonitor _monitor;
     private readonly int _gpuIndex;
-    private readonly TimeSpan _interval;
-    private readonly double _smoothing;
+    private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(100);
+    /// <summary>EMA weight for new frames: 0.3 averages over ~3 frames (~0.6 s).</summary>
+    private const double Smoothing = 0.3;
     private readonly Thread _thread;
     private readonly CancellationTokenSource _cts = new();
     private CsvLogger? _log;
@@ -28,7 +29,7 @@ public sealed class ConnectorSampler : IDisposable
 
     private ConnectorReading? _lastRaw;
     private TimeSpan _lastChange, _lastFrameAt;
-    private readonly double?[] _emaVolts = new double?[6], _emaAmps = new double?[6];
+    private readonly double?[] _emaVolts = new double?[ConnectorReading.PinCount], _emaAmps = new double?[ConnectorReading.PinCount];
     private readonly ConnectorMinute _minute = new();
 
     public AlertEngine Alerts { get; }
@@ -45,16 +46,12 @@ public sealed class ConnectorSampler : IDisposable
     /// <summary>Raised on the sampler thread if a subscriber or the logger throws. Monitoring continues.</summary>
     public event Action<Exception>? Error;
 
-    /// <param name="smoothing">EMA weight for new frames (0..1]; 0.3 averages over ~3 frames (~0.6 s).</param>
-    public ConnectorSampler(GpuMonitor monitor, int gpuIndex, AlertEngine? alerts = null,
-                            TimeSpan? interval = null, double smoothing = 0.3, CsvLogger? log = null)
+    public ConnectorSampler(GpuMonitor monitor, int gpuIndex, AlertEngine? alerts = null, CsvLogger? log = null)
     {
         if (!monitor.HasConnectorSensor(gpuIndex))
             throw new InvalidOperationException("This GPU has no connector sensor.");
         _monitor = monitor;
         _gpuIndex = gpuIndex;
-        _interval = interval ?? TimeSpan.FromMilliseconds(100);
-        _smoothing = Math.Clamp(smoothing, 0.01, 1);
         _log = log;
         Alerts = alerts ?? new AlertEngine();
         _thread = new Thread(Run) { IsBackground = true, Name = "ConnectorSampler", Priority = ThreadPriority.AboveNormal };
@@ -76,30 +73,12 @@ public sealed class ConnectorSampler : IDisposable
                 try { Error?.Invoke(ex); } catch { }
             }
 
-            next += _interval;
+            next += Interval;
             var wait = next - _clock.Elapsed;
             if (wait > TimeSpan.Zero) token.WaitHandle.WaitOne(wait);
             else next = _clock.Elapsed; // fell behind; don't burst to catch up
         }
     }
-
-    /// <summary>
-    /// How long the connector counts as frozen. A chip at idle repeats itself for a while: an RTX 5080 showed gaps of 10-24 s
-    /// under 120 W (logs, 2026-11-05), and later 60, 65, 66 and 236 s at 13-18 W, each a false "readings frozen" against the
-    /// old 60 s allowance (logs, 2026-11-07 to 11-09). Under load the alert's own StaleAfter (10 s) applies, and the card's
-    /// own power says so too (<paramref name="boardWatts"/>): a chip that froze at idle still shows idle amps under a game.
-    /// </summary>
-    public static TimeSpan StaleQuiet(double lastTotalAmps, double? boardWatts, TimeSpan quiet, double minLoadAmps) =>
-        lastTotalAmps < minLoadAmps && !(boardWatts >= minLoadAmps * 12) && quiet < IdleQuietAllowed ? TimeSpan.Zero : quiet;
-
-    /// <summary>The board power from the last GPU snapshot (the caller's 1 s loop), for <see cref="StaleQuiet"/>.</summary>
-    public double? BoardWatts
-    {
-        get { double w = Volatile.Read(ref _boardWatts); return double.IsNaN(w) ? null : w; }
-        set => Volatile.Write(ref _boardWatts, value ?? double.NaN);
-    }
-    private double _boardWatts = double.NaN;
-    public static readonly TimeSpan IdleQuietAllowed = TimeSpan.FromSeconds(300);
 
     private void Tick()
     {
@@ -109,14 +88,14 @@ public sealed class ConnectorSampler : IDisposable
         if (raw is null)
         {
             Diag.Warn(DiagCategory.Connector, "connector read failed");
-            Alerts.ReadFailed();
+            Alerts.Connector.ReadFailed();
             return;
         }
         if (_lastRaw is not null && raw.Pins.SequenceEqual(_lastRaw.Pins))
         {
             // Reads succeed but the chip hasn't published anything new.
             // A chip at idle repeats itself: an RTX 5080 showed gaps of 10-24 s under 120 W, 66 against 1 under load (logs, 2026-11-05).
-            Alerts.NoNewData(StaleQuiet(_lastRaw.TotalAmps, BoardWatts, uptime - _lastChange, Alerts.Options.MinLoadAmpsForBalance));
+            Alerts.Connector.NoNewData(uptime - _lastChange, _lastRaw.TotalAmps); // ConnectorAlerts.Frozen decides
             return;
         }
 
@@ -134,7 +113,7 @@ public sealed class ConnectorSampler : IDisposable
         _lastFrameAt = uptime;
         if (Diag.IsOn(DiagLevel.Info) && _minute.Add(frame, Alerts.Options.MinLoadAmpsForBalance) is { } summary)
             Diag.Info(DiagCategory.Connector, "connector minute", summary);
-        Alerts.Process(frame);
+        Alerts.Connector.Process(frame);
         // A full disk ends the log, not the live readings.
         try { Volatile.Read(ref _log)?.Write(frame); }
         catch (Exception ex)
@@ -154,8 +133,8 @@ public sealed class ConnectorSampler : IDisposable
             if (p.Valid && i < _emaVolts.Length)
             {
                 // Seed from the first *valid* value so a glitched first frame can't poison the average.
-                _emaVolts[i] = _emaVolts[i] is double v ? v + _smoothing * (p.Volts - v) : p.Volts;
-                _emaAmps[i] = _emaAmps[i] is double a ? a + _smoothing * (p.Amps - a) : p.Amps;
+                _emaVolts[i] = _emaVolts[i] is double v ? v + Smoothing * (p.Volts - v) : p.Volts;
+                _emaAmps[i] = _emaAmps[i] is double a ? a + Smoothing * (p.Amps - a) : p.Amps;
             }
             bool have = i < _emaVolts.Length && _emaVolts[i].HasValue;
             pins[i] = new PinReading(p.Pin, _emaVolts[i] ?? 0, _emaAmps[i] ?? 0, p.Valid && have);

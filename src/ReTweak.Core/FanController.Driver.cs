@@ -9,10 +9,11 @@ public sealed partial class FanController
         // Cooler contact shows as a sustained gap, so compare the averaged hotspot; its 1 s peak runs ~10 °C
         // above the core from noise alone (research/hotspot_probe.py).
         double? gap = t.HotspotC - t.CoreC;
-        string? hot = failsafe
-            ?? (t.HotspotPeakC >= o.AssistHotspotC ? $"hotspot {t.HotspotPeakC:F0} °C" : null)
-            ?? (t.MemoryC >= o.AssistMemoryC ? $"memory {t.MemoryC:F0} °C" : null)
-            ?? (gap >= o.AssistGapC ? $"hotspot {gap:F0} °C above core (check cooler contact)" : null);
+        (string Text, FanSensor? Sensor)? hot = failsafe is not null ? (failsafe, _failsafeSensor)
+            : t.HotspotPeakC >= o.AssistHotspotC ? ($"hotspot {t.HotspotPeakC:F0} °C", FanSensor.Hotspot)
+            : t.MemoryC >= o.AssistMemoryC ? ($"memory {t.MemoryC:F0} °C", FanSensor.Memory)
+            : gap >= o.AssistGapC ? ($"hotspot {gap:F0} °C above core (check cooler contact)", FanSensor.CoolerContact)
+            : null;
         // With no hotspot or memory reading, the core is all there is: without it "cool" held with nothing to go on, and
         // after a core failsafe the fans went back to the driver 30 s later at 74 °C (review, 2026-11-09).
         bool cool = !(t.HotspotPeakC >= o.AssistHotspotC - o.AssistReleaseMarginC)
@@ -52,8 +53,8 @@ public sealed partial class FanController
 
         int target = Math.Clamp(failsafe is not null ? 100 : (int)Math.Round(_assistTarget), _range.Min, _range.Max);
         if (Drive(target, jump: failsafe is not null, o, dt) is { } blocked) return blocked;
-        string why = hot ?? (_coolSince is null ? "cooling down" : $"cool, handing back in {o.AssistHoldSeconds - (now - _coolSince.Value).TotalSeconds:F0} s");
+        string why = hot?.Text ?? (_coolSince is null ? "cooling down" : $"cool, handing back in {o.AssistHoldSeconds - (now - _coolSince.Value).TotalSeconds:F0} s");
         return Status = new(FanMode.Driver, _applied, failsafe is not null ? $"Full speed: {failsafe}" : $"Safety net · {_applied}% · {why}",
-                            AlertSeverity.Warning, Assisting: true);
+                            AlertSeverity.Warning, Assisting: true, Why: failsafe is not null ? FanWhy.Failsafe : FanWhy.SafetyNet, Sensor: hot?.Sensor);
     }
 }

@@ -38,12 +38,7 @@ public static class DiagnosticsBundle
             fanRange = monitor.FanSpeedRange(g.Index) is var (min, max) ? $"{min}-{max}%" : null,
             details = monitor.Details(g.Index),
         }),
-        otherFanTools = Process.GetProcesses().Select(p => p.ProcessName)
-            .Where(n => n.Contains("GPU Tweak", StringComparison.OrdinalIgnoreCase) || n.Contains("ASUSGPUFan", StringComparison.OrdinalIgnoreCase)
-                     || n.Contains("Afterburner", StringComparison.OrdinalIgnoreCase) || n.Contains("FanControl", StringComparison.OrdinalIgnoreCase)
-                     || n.Contains("HWiNFO", StringComparison.OrdinalIgnoreCase) || n.Contains("HWMonitor", StringComparison.OrdinalIgnoreCase)
-                     || n.Contains("lact", StringComparison.OrdinalIgnoreCase))
-            .Distinct(),
+        otherFanTools = SecurityCheck.RunningFanTools(),
         settings,
     };
 
@@ -100,10 +95,11 @@ public static class DiagnosticsBundle
         foreach (var file in Diag.LogFiles(Diag.DefaultFolder)) AddShared(zip, file, "diagnostics/" + Path.GetFileName(file));
         // Both folders are the user's to change: elevated, only copy from plain folders in their profile, so a
         // junction or a planted log folder can't make ReTweak copy files only administrators can read into a
-        // zip the user can open.
-        string settingsFile = Path.Combine(AppSettings.Folder, "settings.json");
-        if (File.Exists(settingsFile) && TrustedPaths.IsAllowedUserFolder(AppSettings.Folder))
-            using (TrustedPaths.HoldPlainFolder(AppSettings.Folder)) AddShared(zip, settingsFile, "settings.json");
+        // zip the user can open. The settings file in use: on a Linux service following the window's, that one, outside
+        // root's profile (FollowedSettings took only a plain path, and AddShared reads it as a user's file).
+        string settingsFile = ServiceLink.SettingsFileInUse(), settingsFolder = Path.GetDirectoryName(settingsFile)!;
+        if (File.Exists(settingsFile) && (settingsFile != AppSettings.FilePath || TrustedPaths.IsAllowedUserFolder(settingsFolder)))
+            using (TrustedPaths.HoldPlainFolder(settingsFolder)) AddShared(zip, settingsFile, "settings.json");
         if (Directory.Exists(settings.LogFolder) && TrustedPaths.IsAllowedUserFolder(settings.LogFolder))
             using (TrustedPaths.HoldPlainFolder(settings.LogFolder))
                 foreach (var csv in Directory.GetFiles(settings.LogFolder, "retweak-*.csv").OrderByDescending(File.GetLastWriteTime).Take(2))
@@ -117,13 +113,10 @@ public static class DiagnosticsBundle
         try
         {
             if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return; // a link: could point anywhere
-            using var src = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            // On the open handle: a hard link (or a file swapped for a link after the check above) to a file only
-            // administrators may read isn't copied into a zip you can open (review, 2026-11-03).
-            if (TrustedPaths.IsElevated && !TrustedPaths.OpenedAsNamed(src.SafeFileHandle, path)) return;
+            using var src = TrustedPaths.OpenUserFile(path, long.MaxValue);
             using var dst = zip.CreateEntry(name, CompressionLevel.Optimal).Open();
             src.CopyTo(dst);
         }
-        catch (IOException) { /* skip a file that vanished */ }
+        catch (IOException) { /* skip a file that vanished, or one that isn't what its name says */ }
     }
 }

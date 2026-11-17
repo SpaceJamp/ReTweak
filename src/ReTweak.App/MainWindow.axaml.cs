@@ -102,9 +102,9 @@ public sealed partial class MainWindow : Window
     private async Task OfferService()
     {
         if (ViewModel.Settings.ServicePromptShown || !await Task.Run(LinuxService.InstalledButOff)) return;
-        ViewModel.Apply(AppSettings.Update(s => s with { ServicePromptShown = true }, ViewModel.Settings));
+        ViewModel.QuickChange(s => s with { ServicePromptShown = true });
         const string later = "You can turn it on later with: sudo systemctl enable --now retweak";
-        if (!await SettingsWindow.Ask(this, "Turn on the ReTweak service?",
+        if (!await Dialogs.Ask(this, "Turn on the ReTweak service?",
                 "This window runs as you, so it only monitors. The ReTweak service runs as root from boot and applies your fan " +
                 "control, power limit, clock offsets and connector power cut, even with this window closed. It hands the fans " +
                 "back to the driver when it stops.\n\nIt follows the settings you make here, and this window shows what it's doing. " +
@@ -115,7 +115,7 @@ public sealed partial class MainWindow : Window
         }
         string? error = await Task.Run(() => LinuxService.Enable(AppSettings.FilePath));
         Diag.Write(error is null ? DiagLevel.Info : DiagLevel.Warn, DiagCategory.App, error is null ? "service turned on" : "service not turned on", new { error });
-        await SettingsWindow.Message(this, error is null ? "Service on" : "Service not turned on",
+        await Dialogs.Message(this, error is null ? "Service on" : "Service not turned on",
             error is null
                 ? "The ReTweak service is running and starts at boot. It follows the settings you make here (within 5 seconds), " +
                   "and the fan card shows what it's doing."
@@ -149,14 +149,13 @@ public sealed partial class MainWindow : Window
             if (!IsVisible) Show();
             return;
         }
-        string[] names = ["Auto", "Driver", "Fixed", "Curve"]; // in FanModeOrder's order, as on the dashboard
-        var modes = names.Select((name, i) =>
+        var modes = MainViewModel.FanModeLabels.Select((name, i) =>
         {
             var item = new NativeMenuItem($"Fans: {name}") { ToggleType = MenuItemToggleType.Radio };
             item.Click += (_, _) => ViewModel.FanModeIndex = i;
             return item;
         }).ToArray();
-        var cut = new NativeMenuItem("Cut power on connector trouble") { ToggleType = MenuItemToggleType.CheckBox };
+        var cut = new NativeMenuItem(MainViewModel.CutLabel) { ToggleType = MenuItemToggleType.CheckBox };
         cut.Click += (_, _) => ViewModel.SetConnectorPowerCut(!ViewModel.Settings.ConnectorPowerCut);
         var open = new NativeMenuItem("Open ReTweak");
         open.Click += (_, _) => ShowFromTray();
@@ -176,10 +175,10 @@ public sealed partial class MainWindow : Window
                 if (modes[i].IsChecked != (ViewModel.FanModeIndex == i)) modes[i].IsChecked = ViewModel.FanModeIndex == i;
             if (cut.IsChecked != ViewModel.Settings.ConnectorPowerCut) cut.IsChecked = ViewModel.Settings.ConnectorPowerCut;
             if (_linuxTray.ToolTipText != ViewModel.TrayText) _linuxTray.ToolTipText = ViewModel.TrayText;
+            // As Windows' menu, and kept current: set once, they went stale when the service started or stopped (review).
+            foreach (var m in modes) if (m.IsEnabled != ViewModel.FanControlsEnabled) m.IsEnabled = ViewModel.FanControlsEnabled;
+            if (cut.IsEnabled != ViewModel.CanToggleCut) cut.IsEnabled = ViewModel.CanToggleCut;
         }
-        // As Windows' menu: not while another copy (the service) drives the fans, no cut without power limits (review).
-        foreach (var m in modes) m.IsEnabled = ViewModel.FanControlsEnabled;
-        cut.IsEnabled = ViewModel.FanControlsEnabled && (ViewModel.PowerLimitInfo is not null || ViewModel.Settings.ConnectorPowerCut); // on: still switchable off
         Refresh();
         ViewModel.FanChanged += Refresh;
         Closed += (_, _) => _linuxTray.Dispose();
@@ -235,7 +234,7 @@ public sealed partial class MainWindow : Window
             if (_toldAboutTray) return;
             _toldAboutTray = true;
             if (Notifications.Enabled) Notifications.ShowInfo("ReTweak is still monitoring", where);
-            else await SettingsWindow.Message(this, "ReTweak is still monitoring", where);
+            else await Dialogs.Message(this, "ReTweak is still monitoring", where);
         }
     }
 
@@ -280,7 +279,7 @@ public sealed partial class MainWindow : Window
     {
         if ((sender as Control)?.Tag is string name && FanOptions.Presets.TryGetValue(name, out var curve)
             && ViewModel.SetFanCurve(curve, switchToCurve: true) is { } problem)
-            await SettingsWindow.Message(this, "Can't use that preset", problem);
+            await Dialogs.Message(this, "Can't use that preset", problem);
     }
 
     /// <summary>Size of the plot area (the canvas minus the axes).</summary>
@@ -338,7 +337,7 @@ public sealed partial class MainWindow : Window
         e.Pointer.Capture(null);
         e.Handled = true;
         if (ViewModel.SetFanCurve(curve, switchToCurve: false) is { } problem)
-            await SettingsWindow.Message(this, "Can't save the curve", problem);
+            await Dialogs.Message(this, "Can't save the curve", problem);
         DrawFanCurve();
     }
 
@@ -350,9 +349,9 @@ public sealed partial class MainWindow : Window
         DrawFanCurve();
     }
 
-    // The fan chart is rebuilt only when its size, the settings or a drag change; the once-a-second
+    // The fan chart is rebuilt only when its size, its state or a drag change; the once-a-second
     // update just moves the "now" dot (rebuilding ~60 elements every second cost ~10% of a core).
-    private (double W, double H, FanOptions? Options, ActivityKind Activity, ActivityProfile Profile, string Curve)? _fanChartKey;
+    private (double W, double H, FanChartState State)? _fanChartKey;
     private Ellipse? _fanNowDot;
     /// <summary>Curve style: the fans' real speed, while the dot sits on the curve where Auto is heading.</summary>
     private Ellipse? _fanRealRing;
@@ -369,24 +368,19 @@ public sealed partial class MainWindow : Window
         Canvas.SetTop(c, y);
     }
 
+    /// <summary>Draws <see cref="MainViewModel.FanChart"/> as it is: what the lines are and where is worked out in Core, from one status.</summary>
     private void DrawFanCurve()
     {
-        if (!IsVisible || !ViewModel.HasFanControl) return;
+        if (!IsVisible || !ViewModel.HasFanControl || ViewModel.FanChart is not { } chart) return;
         var canvas = FanChart;
         var (w, h) = FanChartSize;
         if (w <= 0 || h <= 0) return;
 
-        var o = ViewModel.FanOptions;
-        // The target line moves with the activity, and with the profile (a lobby runs on Desktop's while still Gaming).
-        var autoCurve = ViewModel.AutoCurve;
-        // The learned curve too: a point that moved redraws it (rounded, so the dot's tick-to-tick moves don't).
-        var key = (w, h, (FanOptions?)o, ViewModel.FanActivity, ViewModel.FanProfile,
-                   (autoCurve is null ? "" : string.Join(",", autoCurve.Select(p => Math.Round(p)))) + $"|{ViewModel.FanZeroRpmZone}|{ViewModel.FanZeroRpmStopped}"
-                   // whole degrees: the ceiling follows the live core-hotspot spread, which jitters tick to tick
-                   + $"|{ViewModel.FanCurveActivity}|{Math.Round(ViewModel.FanChartCeilingC ?? 0)}|{Math.Round(ViewModel.FanChartTargetC ?? 0)}");
+        var o = chart.Options;
+        var key = (w, h, chart);
         if (_dragCurve is null && _fanChartKey == key && _fanNowDot is not null)
         {
-            PlaceNowDot(_fanNowDot, o);
+            PlaceNowDot(_fanNowDot);
             return;
         }
         _fanChartKey = _dragCurve is null ? key : null; // while dragging, rebuild on every move
@@ -394,8 +388,6 @@ public sealed partial class MainWindow : Window
         _fanNowDot = null;
         _fanRealRing = null;
         var curve = _dragCurve ?? o.Curve;
-        double X(double c) => FanX(c);
-        double Y(double pct) => FanY(pct);
 
         double left = PlotLeft, top = PlotTop, right = PlotLeft + w, bottom = PlotTop + h;
         TextBlock Label(string text, double size = 11, IBrush? brush = null)
@@ -408,176 +400,123 @@ public sealed partial class MainWindow : Window
         // Fan speed axis (y): gridline and label every 25 %.
         for (int pct = 0; pct <= 100; pct += 25)
         {
-            canvas.Children.Add(Rule(left, Y(pct), right, Y(pct), Palette.GridLine, pct == 0 ? 1.5 : 0.5));
+            canvas.Children.Add(Rule(left, FanY(pct), right, FanY(pct), Palette.GridLine, pct == 0 ? 1.5 : 0.5));
             var t = Label($"{pct}%");
-            Place(t, left - 6 - t.DesiredSize.Width, Y(pct) - t.DesiredSize.Height / 2);
+            Place(t, left - 6 - t.DesiredSize.Width, FanY(pct) - t.DesiredSize.Height / 2);
             canvas.Children.Add(t);
         }
         // Temperature axis (x): gridline every 10 °C, label every 20 °C (every 10 °C when there's room).
         double labelStep = w >= 420 ? 10 : 20;
         for (double c = FanChartMinC; c <= FanChartMaxC; c += 10)
         {
-            canvas.Children.Add(Rule(X(c), top, X(c), bottom, Palette.GridLine, c == FanChartMinC ? 1.5 : 0.5));
+            canvas.Children.Add(Rule(FanX(c), top, FanX(c), bottom, Palette.GridLine, c == FanChartMinC ? 1.5 : 0.5));
             if ((c - FanChartMinC) % labelStep != 0) continue;
             var t = Label($"{c:F0}");
-            Place(t, X(c) - t.DesiredSize.Width / 2, bottom + 3);
+            Place(t, FanX(c) - t.DesiredSize.Width / 2, bottom + 3);
             canvas.Children.Add(t);
         }
-        // Axis titles.
-        var axisSource = o.Mode switch { FanMode.Driver => FanSource.Core, FanMode.Smart => FanSource.Hotspot, _ => o.Source };
-        string axisName = o.Mode == FanMode.Smart && o.SmartInput == SmartInput.Average ? "Average (core, hotspot)"
-            : FanOptions.SourceName(axisSource) switch { "core" => "GPU core", "hottest" => "Hottest sensor", var n => char.ToUpper(n[0]) + n[1..] };
-        var xTitle = Label($"{axisName} temperature (°C)", 12, Palette.Tertiary);
+        var xTitle = Label(chart.AxisTitle, 12, Palette.Tertiary);
         Place(xTitle, left + (w - xTitle.DesiredSize.Width) / 2, bottom + 18);
         canvas.Children.Add(xTitle);
         var yTitle = Label("Fan speed (%)", 12, Palette.Tertiary);
-        // Rotated about its own centre, then centred on the axis.
         yTitle.RenderTransform = new RotateTransform(-90);
         Place(yTitle, 8 - yTitle.DesiredSize.Width / 2, top + h / 2 - yTitle.DesiredSize.Height / 2);
         canvas.Children.Add(yTitle);
 
-        // The x axis is the curve's input; the core failsafe line only lines up when that's the core.
-        double? failsafeC = o.Source == FanSource.Core ? o.FailsafeTempC
-                          : o.Source == FanSource.Hotspot ? o.FailsafeHotspotC
-                          : o.Source == FanSource.Memory ? o.FailsafeMemoryC : null;
         // Only Curve and Fixed plot against that input; Auto's axis is its own, with the ceiling as its red line.
-        if (o.Mode is FanMode.Curve or FanMode.Fixed && failsafeC is double fs)
-            canvas.Children.Add(Rule(X(fs), top, X(fs), bottom, Palette.Critical, 1, 4, 4));
+        if (chart.FailsafeC is double fs)
+            canvas.Children.Add(Rule(FanX(fs), top, FanX(fs), bottom, Palette.Critical, 1, 4, 4));
 
-        double? zeroBelow = o.Mode == FanMode.Curve && o.ZeroRpm ? o.ZeroRpmBelowC
-                          : o.Mode == FanMode.Smart && o.SmartIdleStop ? o.SmartIdleStopBelowC : null;
-        // The controller's own zone when it drives the fans (its scale: 8 °C lower on the core without a hotspot), else the setting.
-        // While this copy drives the fans, only the controller's zone: none (a game, a failsafe) means 0 RPM can't engage now.
-        var zeroRpm = ViewModel.FanZeroRpm;
-        if (ViewModel.FanInControl && zeroBelow is not null) zeroBelow = zeroRpm.Zone?.StopC;
-        if (zeroBelow is double zb)
+        if (chart.ZeroRpmEdgeC is double edge)
         {
-            // Below this the driver has the fans and may stop them (Auto: at light load only). Once stopped they stay
-            // stopped up to the back-on temperature: the zone ended at the stop one, and a stopped dot at 44 °C sat outside
-            // it as if the fans should run (2026-11-09).
-            bool stopped = zeroRpm.Stopped;
-            double backOn = zeroRpm.Zone?.BackOnC ?? zb;
-            double edge = stopped ? backOn : zb;
-            var zone = new Rectangle { Width = Math.Max(0, X(edge) - left), Height = h, Fill = Palette.Muted, Opacity = 0.15 };
+            var zone = new Rectangle { Width = Math.Max(0, FanX(edge) - left), Height = h, Fill = Palette.Muted, Opacity = 0.15 };
             Place(zone, left, top);
             canvas.Children.Add(zone);
-            var t = Label(stopped ? $"0 RPM · back on at {backOn:F0} °C" : "0 RPM", 12);
+            var t = Label(chart.ZeroRpmLabel, 12);
             Place(t, left + 4, bottom - 18);
             canvas.Children.Add(t);
         }
-        string caption = "";
+        FanChartCaption.Text = chart.Caption;
+        FanChartCaption.IsVisible = chart.Caption.Length > 0;
 
         if (o.Mode == FanMode.Smart)
         {
-            // No curve: Auto finds the speed itself. Show the target for the current activity, its dead band
-            // and the ceiling.
-            var activity = ViewModel.FanCurveActivity; // a light lobby runs on Desktop's curve and target: say so
-            var priority = ViewModel.FanProfile.Priority;
-            var tune = FanOptions.SmartTuning.For(priority);
-            double target = ViewModel.FanProfile.TargetHotspotC;
-            // The lines where they act on this axis (the controller's own), the captions in the settings' terms (review, 2026-11-10).
-            // While driving the fans only the controller's (none: no line, the setting's scale may not be this axis);
-            // another copy's chart shows the settings.
-            double? lineAt = ViewModel.FanInControl ? ViewModel.FanChartTargetC : target;
-            if (o.CeilingC > 0 && (ViewModel.FanInControl ? ViewModel.FanChartCeilingC : o.CeilingC) is double ceilAt)
-                canvas.Children.Add(Rule(X(ceilAt), top, X(ceilAt), bottom, Palette.Critical, 1.5, 4, 4));
-            if (autoCurve is { Count: > 0 })
+            if (chart.CeilingC is { } ceilAt)
+                canvas.Children.Add(Rule(FanX(ceilAt.Value), top, FanX(ceilAt.Value), bottom, Palette.Critical, 1.5, 4, 4));
+            if (chart.LearnedCurve is { } learned)
             {
                 // Curve style: the activity's learned curve (not draggable: it moves itself), flat outside its points.
-                var temps = LearnedCurve.Spread(o.SmartCurveTopC); // your top point's spacing, as the controller's
-                var line = new List<Point> { new(X(FanChartMinC), Y(autoCurve[0])) };
-                line.AddRange(temps.Select((c, i) => new Point(X(c), Y(autoCurve[i]))));
-                line.Add(new Point(X(FanChartMaxC), Y(autoCurve[^1])));
+                var temps = learned.TempsC; // its own points' temperatures, as the controller holds them
+                var line = new List<Point> { new(FanX(FanChartMinC), FanY(learned.Percents[0])) };
+                line.AddRange(temps.Select((c, i) => new Point(FanX(c), FanY(learned.Percents[i]))));
+                line.Add(new Point(FanX(FanChartMaxC), FanY(learned.Percents[^1])));
                 canvas.Children.Add(new Polyline { Points = line, Stroke = Palette.Info, StrokeThickness = 2, StrokeJoin = PenLineJoin.Round });
-                for (int i = 0; i < temps.Length; i++) canvas.Children.Add(Dot(X(temps[i]), Y(autoCurve[i]), 6, Palette.Info));
-                if (lineAt is double la) canvas.Children.Add(Rule(X(la), top, X(la), bottom, Palette.Info, 1, 4, 3));
-                FanChartCaption.Text = (activity == ActivityKind.Unknown ? "" : $"{activity}: ") +
-                    $"Auto's learned curve, aiming the {(o.SmartInput == SmartInput.Average ? "core/hotspot average" : "hotspot")} at {target:F0} °C " +
-                    "(dashed line). It lowers itself while the card stays cooler and rises while it runs warmer" +
-                    (o.CeilingC > 0 ? $"; the hotspot is kept under {o.CeilingC:F0} °C (red line)." : ".");
-                FanChartCaption.IsVisible = true;
+                for (int i = 0; i < temps.Count; i++) canvas.Children.Add(Dot(FanX(temps[i]), FanY(learned.Percents[i]), 6, Palette.Info));
+                if (chart.TargetC is { } la) canvas.Children.Add(Rule(FanX(la.Value), top, FanX(la.Value), bottom, Palette.Info, 1, 4, 3));
                 // The dot on the curve where Auto is heading; a ring where the fans are while the hold and ramps catch up.
                 _fanNowDot = Dot(0, 0, 10, Palette.Muted);
                 canvas.Children.Add(_fanNowDot);
                 // Over the dot and a little wider, so a gap of a few % still shows (under it, 1 % was a 2 px sliver).
                 _fanRealRing = new Ellipse { Width = 16, Height = 16, Stroke = Palette.Muted, StrokeThickness = 2 };
                 canvas.Children.Add(_fanRealRing);
-                PlaceNowDot(_fanNowDot, o);
+                PlaceNowDot(_fanNowDot);
                 Glide(_fanNowDot);
                 Glide(_fanRealRing);
                 return;
             }
-            if (lineAt is double at)
+            if (chart.TargetC is { } target)
             {
+                double at = target.Value;
                 var band = new Rectangle
                 {
-                    Width = Math.Max(1, X(at + tune.DeadbandC) - X(at - tune.DeadbandC)), Height = h,
+                    Width = Math.Max(1, FanX(at + chart.DeadbandC) - FanX(at - chart.DeadbandC)), Height = h,
                     Fill = Palette.Info, Opacity = 0.12,
                 };
-                Place(band, X(at - tune.DeadbandC), top);
+                Place(band, FanX(at - chart.DeadbandC), top);
                 canvas.Children.Add(band);
-                canvas.Children.Add(Rule(X(at), top, X(at), bottom, Palette.Info, 2, 4, 3));
+                canvas.Children.Add(Rule(FanX(at), top, FanX(at), bottom, Palette.Info, 2, 4, 3));
             }
-            caption = (activity == ActivityKind.Unknown ? "" : $"{activity}: ") +
-                      $"Auto holds the {(o.SmartInput == SmartInput.Average ? "core/hotspot average" : "hotspot")} at {target:F0} °C ({priority}, blue line)" +
-                      (o.CeilingC > 0 ? $" and keeps the hotspot under {o.CeilingC:F0} °C (red line)." : ".") +
-                      " Every sensor votes; the one closest to its limit sets the speed.";
         }
         else if (o.Mode != FanMode.Driver)
         {
             var preview = o with { Curve = curve };
             var points = new List<Point>();
             for (double c = FanChartMinC; c <= FanChartMaxC; c += 0.5)
-            {
-                double pct = failsafeC is double f && c >= f ? 100 : o.Mode == FanMode.Fixed ? o.FixedPercent : preview.CurvePercent(c);
-                points.Add(new Point(X(c), Y(pct)));
-            }
+                points.Add(new Point(FanX(c), FanY(FanChartState.PreviewPercent(preview, chart.FailsafeC, c))));
             canvas.Children.Add(new Polyline { Points = points, Stroke = Palette.Info, StrokeThickness = 2, StrokeJoin = PenLineJoin.Round });
         }
-        else
-            caption = o.AutoAssist
-                ? $"Driver's curve. Safety net steps in at hotspot {o.AssistHotspotC:F0} °C, memory {o.AssistMemoryC:F0} °C, or hotspot {o.AssistGapC:F0} °C above core."
-                : "Driver's curve. ReTweak doesn't touch the fans.";
-        FanChartCaption.Text = caption;
-        FanChartCaption.IsVisible = caption.Length > 0;
 
         if (o.Mode == FanMode.Curve)
             for (int i = 0; i < curve.Count; i++)
             {
                 bool dragging = i == _dragIndex;
-                canvas.Children.Add(Dot(X(curve[i].TempC), Y(curve[i].Percent), dragging ? 12 : 9, Palette.Info));
+                canvas.Children.Add(Dot(FanX(curve[i].TempC), FanY(curve[i].Percent), dragging ? 12 : 9, Palette.Info));
                 if (dragging)
                 {
                     var tag = Label($"{curve[i].TempC:F0} °C · {curve[i].Percent}%", 12);
-                    Place(tag, Math.Clamp(X(curve[i].TempC) + 8, left, Math.Max(left, right - 90)), Math.Clamp(Y(curve[i].Percent) - 22, top, bottom));
+                    Place(tag, Math.Clamp(FanX(curve[i].TempC) + 8, left, Math.Max(left, right - 90)), Math.Clamp(FanY(curve[i].Percent) - 22, top, bottom));
                     canvas.Children.Add(tag);
                 }
             }
 
         _fanNowDot = Dot(0, 0, 10, Palette.Muted);
         canvas.Children.Add(_fanNowDot);
-        PlaceNowDot(_fanNowDot, o);
+        PlaceNowDot(_fanNowDot);
         Glide(_fanNowDot); // after the first placement, so a rebuilt chart doesn't fly the dot in from the corner
     }
 
-    /// <summary>Moves the live dot to the current temperature and fan speed.</summary>
-    private void PlaceNowDot(Ellipse dot, FanOptions o)
+    /// <summary>Moves the live dot to the current temperature and fan speed (<see cref="MainViewModel.FanNow"/>).</summary>
+    private void PlaceNowDot(Ellipse dot)
     {
-        if (ViewModel.FanTempC is not double now) { dot.IsVisible = false; if (_fanRealRing is { } r0) r0.IsVisible = false; return; }
-        double pct = ViewModel.FanAppliedPercent ?? ViewModel.CurrentFanPercent ?? 0;
+        var now = ViewModel.FanNow;
+        if (now.TempC is not double c) { dot.IsVisible = false; if (_fanRealRing is { } r0) r0.IsVisible = false; return; }
         dot.IsVisible = true;
-        dot.Fill = o.Mode != FanMode.Driver || ViewModel.FanAppliedPercent is not null ? Palette.Ok : Palette.Muted;
-        // Curve style: the dot on the curve (it stuck off it by up to 8.5 % while the hold and ramps caught up, 2026-11-09),
-        // the ring at the real speed, shown only when the two differ.
-        // Only while the curve drives the fans: at 0 RPM or with the driver in charge, the dot shows the real speed alone.
-        bool onCurve = _fanRealRing is not null && ViewModel.FanAppliedPercent is not null && !ViewModel.FanZeroRpmStopped
-                       && !ViewModel.FanFailsafeActive; // a failsafe runs them at 100 %, not on the curve
-        double dotPct = onCurve && ViewModel.AutoCurve is { Count: 10 } curve ? LearnedCurve.PercentAt(curve, now, LearnedCurve.Spread(o.SmartCurveTopC)) : pct;
-        Place(dot, FanX(now) - dot.Width / 2, FanY(dotPct) - dot.Height / 2);
+        dot.Fill = now.Active ? Palette.Ok : Palette.Muted;
+        Place(dot, FanX(c) - dot.Width / 2, FanY(now.DotPercent) - dot.Height / 2);
         if (_fanRealRing is { } ring)
         {
-            ring.IsVisible = Math.Abs(pct - dotPct) >= 1;
-            Place(ring, FanX(now) - ring.Width / 2, FanY(pct) - ring.Height / 2);
+            ring.IsVisible = Math.Abs(now.Percent - now.DotPercent) >= 1;
+            Place(ring, FanX(c) - ring.Width / 2, FanY(now.Percent) - ring.Height / 2);
         }
     }
 

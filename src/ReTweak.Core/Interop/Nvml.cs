@@ -253,7 +253,7 @@ internal static partial class Nvml
     {
         Success => "ok",
         NotSupported => "not supported on this card",
-        // FanController looks for "administrator" in this text to tell a permission problem.
+        // For display only: a fan write tells a permission problem by the code (GpuMonitor.SetFanSpeed).
         NoPermission => OperatingSystem.IsWindows() ? "needs administrator rights" : "needs root (administrator rights)",
         _ => $"NVML error {rc}",
     };

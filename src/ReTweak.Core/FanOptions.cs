@@ -65,7 +65,7 @@ public readonly record struct FanTemps(double? CoreC, double? HotspotC = null, d
         s.FanRpms is { Count: > 0 } rpm && rpm.All(r => r == 0) && s.FanPercents.Count > 0 && s.FanPercents.All(p => p == 0);
 }
 
-public sealed record FanOptions
+public sealed record FanOptions : ISettingsSection
 {
     /// <summary>Fields this build doesn't know, kept and written back unchanged (see <see cref="AppSettings.Unknown"/>).</summary>
     [System.Text.Json.Serialization.JsonExtensionData]
@@ -162,6 +162,7 @@ public sealed record FanOptions
     public IReadOnlyList<string> Games { get; init; } = DefaultGames;
     public static IReadOnlyList<string> DefaultGames { get; } = ["RobloxPlayerBeta"];
     /// <summary>Anything running from these folders counts as a game, like <see cref="Games"/>. Steam libraries always do.</summary>
+    [Setting(SettingPolicy.ThisPc)] // paths of this PC: a Linux one fails a Windows check
     public IReadOnlyList<string> GameFolders { get; init; } = DefaultGameFolders;
     public static IReadOnlyList<string> DefaultGameFolders { get; } = [@"C:\Games"];
 
@@ -195,26 +196,88 @@ public sealed record FanOptions
         ["Performance"] = [new(30, 50), new(45, 65), new(55, 80), new(63, 92), new(70, 100)],
     };
 
-    /// <summary>Null when valid, else what's wrong.</summary>
+    /// <summary>A fan curve point's temperature range (GPU Tweak III's import names its points against it too).</summary>
+    public const double CurvePointMinC = 20, CurvePointMaxC = 110;
+
+    /// <summary>The Fans section's numeric rules, in the order Validate reports them (<see cref="SettingRule{T}"/>).</summary>
+    public static IReadOnlyList<SettingRule<FanOptions>> Rules { get; } =
+    [
+        new($"Fans.{nameof(FixedPercent)}", "Fixed fan speed", 0, 100, "%", f => f.FixedPercent, (f, v) => f with { FixedPercent = (int)v! }, Whole: true),
+        new($"Fans.{nameof(HysteresisC)}", "Hysteresis", 0, 10, "°C", f => f.HysteresisC, (f, v) => f with { HysteresisC = (double)v! }),
+        new($"Fans.{nameof(FailsafeTempC)}", "Core failsafe", 40, 110, "°C", f => f.FailsafeTempC, (f, v) => f with { FailsafeTempC = (double)v! }),
+        new($"Fans.{nameof(FailsafeHotspotC)}", "Hotspot failsafe", 40, 125, "°C", f => f.FailsafeHotspotC, (f, v) => f with { FailsafeHotspotC = (double)v! }),
+        new($"Fans.{nameof(FailsafeMemoryC)}", "Memory failsafe", 40, 125, "°C", f => f.FailsafeMemoryC, (f, v) => f with { FailsafeMemoryC = (double)v! }),
+        new($"Fans.{nameof(ZeroRpmBelowC)}", "Zero RPM threshold", 25, 80, "°C", f => f.ZeroRpmBelowC, (f, v) => f with { ZeroRpmBelowC = (double)v! }),
+        // Brought into range on load, not reset: one value out of 25-70 lost the mode, the curve and every target (review, 2026-11-10).
+        new($"Fans.{nameof(SmartIdleStopBelowC)}", "Auto's 0 RPM threshold", 25, 70, "°C", f => f.SmartIdleStopBelowC,
+            (f, v) => f with { SmartIdleStopBelowC = (double)v! }, OnLoad: OutOfRange.Clamp, Repair: "Auto's 0 RPM temperature"),
+        // Brought into range on load: out of it, Validate reset the whole fan section (curve, failsafes) over a value that does
+        // nothing with 0 RPM off (review, 2026-11-09).
+        new($"Fans.{nameof(SmartIdleStopGapC)}", "Auto's 0 RPM gap", 1, 15, "°C", f => f.SmartIdleStopGapC, (f, v) => f with { SmartIdleStopGapC = (double)v! },
+            OnLoad: OutOfRange.Clamp, Message: "Auto's 0 RPM: the fans must come back {range} above the stop temperature.", Repair: "Auto's 0 RPM gap"),
+        // Not tied to the failsafe: one at 72 °C or below was valid before, and a top above it only means the failsafe comes first.
+        // The curve's top point is brought into range on load too, for the same reason as the gap (2026-11-12).
+        new($"Fans.{nameof(SmartCurveTopC)}", "Auto's curve: the top temperature", 60, 90, "°C", f => f.SmartCurveTopC,
+            (f, v) => f with { SmartCurveTopC = (double)v! }, OnLoad: OutOfRange.Clamp, Repair: "Auto's curve top"),
+        new($"Fans.{nameof(SmartCurveTopPercent)}", "Auto's curve: the fan speed at the top", 20, 100, "%", f => f.SmartCurveTopPercent,
+            (f, v) => f with { SmartCurveTopPercent = (int)v! }, Whole: true, OnLoad: OutOfRange.Clamp, Repair: "Auto's curve top"),
+        new($"Fans.{nameof(RampUpPerSecond)}", "Ramp rates", 0, 100, "%/s", f => f.RampUpPerSecond, (f, v) => f with { RampUpPerSecond = (double)v! }),
+        new($"Fans.{nameof(RampDownPerSecond)}", "Ramp rates", 0, 100, "%/s", f => f.RampDownPerSecond, (f, v) => f with { RampDownPerSecond = (double)v! }),
+        new($"Fans.{nameof(SmoothingSeconds)}", "Temperature smoothing", 0, 30, "s", f => f.SmoothingSeconds, (f, v) => f with { SmoothingSeconds = (double)v! }),
+        // A failsafe at or below a safety-net threshold is fine: full speed simply arrives first.
+        // And at most 125 °C: 300 switched the safety net's step-in off (only the failsafe was left).
+        new($"Fans.{nameof(AssistHotspotC)}", "Safety-net thresholds", 50, 125, "°C", f => f.AssistHotspotC, (f, v) => f with { AssistHotspotC = (double)v! }),
+        new($"Fans.{nameof(AssistMemoryC)}", "Safety-net thresholds", 50, 125, "°C", f => f.AssistMemoryC, (f, v) => f with { AssistMemoryC = (double)v! }),
+        new($"Fans.{nameof(AssistGapC)}", "Hotspot-to-core gap", 5, 60, "°C", f => f.AssistGapC, (f, v) => f with { AssistGapC = (double)v! }),
+        new($"Fans.{nameof(AssistReleaseMarginC)}", "Safety-net release margin", 1, 20, "°C", f => f.AssistReleaseMarginC,
+            (f, v) => f with { AssistReleaseMarginC = (double)v! }),
+        new($"Fans.{nameof(AssistHoldSeconds)}", "Safety-net hold time", 0, 600, "s", f => f.AssistHoldSeconds, (f, v) => f with { AssistHoldSeconds = (double)v! }),
+        new($"Fans.{nameof(AssistBoostPercent)}", "Safety-net boost", 0, 100, "%", f => f.AssistBoostPercent, (f, v) => f with { AssistBoostPercent = (int)v! },
+            Whole: true),
+        // From 30: held on the average of core and hotspot, an idle card sits in the mid 30s.
+        new($"Fans.{nameof(SmartTargetHotspotC)}", "Auto hotspot target", 30, 105, "°C", f => f.SmartTargetHotspotC,
+            (f, v) => f with { SmartTargetHotspotC = (double)v! }),
+        new($"Fans.{nameof(CeilingC)}", "Auto ceiling", 45, 110, "°C", f => f.CeilingC, (f, v) => f with { CeilingC = (double)v! }, Off: 0),
+        new($"Fans.{nameof(SmartTargetCoreC)}", "Auto core target", 35, 95, "°C", f => f.SmartTargetCoreC, (f, v) => f with { SmartTargetCoreC = (double)v! }),
+    ];
+
+    /// <summary>
+    /// Each activity's numeric rules (Fans.Activities.&lt;kind&gt;.…): the target takes Auto's hotspot target's range, the power
+    /// limit and cap the top-level ones. An activity power limit or cap out of range drops just that value on load (yours
+    /// applies), not the whole fan section.
+    /// </summary>
+    public static IReadOnlyList<SettingRule<ActivityProfile>> ActivityRules { get; } =
+    [
+        new($"Fans.{nameof(Activities)}.{{kind}}.{nameof(ActivityProfile.TargetHotspotC)}", "Auto {kind} target",
+            Rules.Single(r => r.Name == nameof(SmartTargetHotspotC)).Min, Rules.Single(r => r.Name == nameof(SmartTargetHotspotC)).Max, "°C",
+            p => p.TargetHotspotC, (p, v) => p with { TargetHotspotC = (double)v! }),
+        new($"Fans.{nameof(Activities)}.{{kind}}.{nameof(ActivityProfile.LeadSeconds)}", "Auto {kind} look-ahead", 0, 15, "s",
+            p => p.LeadSeconds, (p, v) => p with { LeadSeconds = (double)v! }),
+        new($"Fans.{nameof(Activities)}.{{kind}}.{nameof(ActivityProfile.PowerLimitPercent)}", "{kind} power limit",
+            AppSettings.PowerLimitMinPercent, AppSettings.PowerLimitMaxPercent, "%", p => p.PowerLimitPercent,
+            (p, v) => p with { PowerLimitPercent = (int?)v }, Whole: true, OnLoad: OutOfRange.Drop,
+            Message: "{kind} power limit must be {range} (or empty for yours).", Repair: "power limit"),
+        new($"Fans.{nameof(Activities)}.{{kind}}.{nameof(ActivityProfile.CoreClockCapMhz)}", "{kind} undervolt cap",
+            AppSettings.CoreClockCapMinMhz, AppSettings.CoreClockCapMaxMhz, "MHz", p => p.CoreClockCapMhz,
+            (p, v) => p with { CoreClockCapMhz = (int?)v }, Whole: true, OnLoad: OutOfRange.Drop,
+            Message: "{kind} undervolt cap must be {range} (or empty for yours).", Repair: "undervolt cap"),
+    ];
+
+    /// <summary>Null when valid, else what's wrong: the table's ranges first (<see cref="Rules"/>), then the curve and the rules between fields.</summary>
     public string? Validate()
     {
-        if (FixedPercent is < 0 or > 100) return "Fixed fan speed must be 0-100 %.";
+        if (SettingRule<FanOptions>.FirstProblem(Rules, this) is { } range) return range;
         if (Curve.Count < 2) return "The fan curve needs at least two points.";
         for (int i = 0; i < Curve.Count; i++)
         {
             var p = Curve[i];
-            if (p.TempC is < 20 or > 110) return $"Curve point {i + 1}: temperature must be 20-110 °C.";
+            if (p.TempC is < CurvePointMinC or > CurvePointMaxC) return $"Curve point {i + 1}: temperature must be {CurvePointMinC:0}-{CurvePointMaxC:0} °C.";
             if (p.Percent is < 0 or > 100) return $"Curve point {i + 1}: fan speed must be 0-100 %.";
             if (i > 0 && p.TempC <= Curve[i - 1].TempC)
                 return $"Curve point {i + 1} is {p.TempC:0} °C; it must be above point {i} ({Curve[i - 1].TempC:0} °C).";
             if (i > 0 && p.Percent < Curve[i - 1].Percent)
                 return $"Curve point {i + 1} is {p.Percent} %; it can't be below point {i} ({Curve[i - 1].Percent} %): fan speed can't drop as temperature rises.";
         }
-        if (HysteresisC is < 0 or > 10) return "Hysteresis must be 0-10 °C.";
-        if (FailsafeTempC is < 40 or > 110) return "Core failsafe must be 40-110 °C.";
-        if (FailsafeHotspotC is < 40 or > 125) return "Hotspot failsafe must be 40-125 °C.";
-        if (FailsafeMemoryC is < 40 or > 125) return "Memory failsafe must be 40-125 °C.";
-        if (ZeroRpmBelowC is < 25 or > 80) return "Zero RPM threshold must be 25-80 °C.";
         double sourceFailsafe = Source switch
         {
             FanSource.Hotspot => FailsafeHotspotC,
@@ -223,35 +286,12 @@ public sealed record FanOptions
             _ => FailsafeTempC,
         };
         if (ZeroRpm && ZeroRpmBelowC >= sourceFailsafe) return "Zero RPM threshold must be below the failsafe for the curve's input.";
-        if (SmartIdleStopBelowC is < 25 or > 70) return "Auto's 0 RPM threshold must be 25-70 °C.";
-        if (SmartIdleStopGapC is < 1 or > 15) return "Auto's 0 RPM: the fans must come back 1-15 °C above the stop temperature.";
-        // Not tied to the failsafe: one at 72 °C or below was valid before, and a top above it only means the failsafe comes first.
-        if (SmartCurveTopC is < 60 or > 90) return "Auto's curve: the top temperature must be 60-90 °C.";
-        if (SmartCurveTopPercent is < 20 or > 100) return "Auto's curve: the fan speed at the top must be 20-100 %.";
-        if (RampUpPerSecond is < 0 or > 100 || RampDownPerSecond is < 0 or > 100) return "Ramp rates must be 0-100 %/s.";
-        if (SmoothingSeconds is < 0 or > 30) return "Temperature smoothing must be 0-30 s.";
-        // A failsafe at or below a safety-net threshold is fine: full speed simply arrives first.
-        // And at most 125 °C: 300 switched the safety net's step-in off (only the failsafe was left).
-        if (AssistHotspotC is < 50 or > 125 || AssistMemoryC is < 50 or > 125) return "Safety-net thresholds must be 50-125 °C.";
-        if (AssistGapC is < 5 or > 60) return "Hotspot-to-core gap must be 5-60 °C.";
-        if (AssistReleaseMarginC is < 1 or > 20) return "Safety-net release margin must be 1-20 °C.";
-        if (AssistHoldSeconds is < 0 or > 600) return "Safety-net hold time must be 0-600 s.";
-        if (AssistBoostPercent is < 0 or > 100) return "Safety-net boost must be 0-100 %.";
-        // From 30: held on the average of core and hotspot, an idle card sits in the mid 30s.
-        if (SmartTargetHotspotC is < 30 or > 105) return "Auto hotspot target must be 30-105 °C.";
-        if (CeilingC != 0 && CeilingC is < 45 or > 110) return "Auto ceiling must be 45-110 °C (0 = off).";
-        if (SmartTargetCoreC is < 35 or > 95) return "Auto core target must be 35-95 °C.";
         if (SmartTargetHotspotC >= FailsafeHotspotC) return "Auto hotspot target must be below the hotspot failsafe.";
         if (SmartTargetCoreC >= FailsafeTempC) return "Auto core target must be below the core failsafe.";
         foreach (var (kind, prof) in Activities)
         {
-            if (prof.TargetHotspotC is < 30 or > 105) return $"Auto {kind} target must be 30-105 °C.";
+            if (SettingRule<ActivityProfile>.FirstProblem(ActivityRules, prof, kind.ToString()) is { } activity) return activity;
             if (prof.TargetHotspotC >= FailsafeHotspotC) return $"Auto {kind} target must be below the hotspot failsafe.";
-            if (prof.LeadSeconds is < 0 or > 15) return $"Auto {kind} look-ahead must be 0-15 s.";
-            if (prof.PowerLimitPercent is int p && p is < AppSettings.PowerLimitMinPercent or > AppSettings.PowerLimitMaxPercent)
-                return $"{kind} power limit must be {AppSettings.PowerLimitMinPercent}-{AppSettings.PowerLimitMaxPercent} % (or empty for yours).";
-            if (prof.CoreClockCapMhz is int c && c is < AppSettings.CoreClockCapMinMhz or > AppSettings.CoreClockCapMaxMhz)
-                return $"{kind} undervolt cap must be {AppSettings.CoreClockCapMinMhz}-{AppSettings.CoreClockCapMaxMhz} MHz (or empty for yours).";
         }
         // A memory target at or above a lowered memory failsafe just drops that vote (see SmartTick): not an error.
         if (MemoryChipTargetC >= MemoryChipLimitC || VrmTargetC >= VrmLimitC) return "Memory-chip and VRM targets must be below their limits.";
@@ -292,6 +332,20 @@ public sealed record FanOptions
         };
     }
 
+    /// <summary>Auto's profile when it can't tell the activity (or doesn't look): the hotspot target and priority, 3 s look-ahead.</summary>
+    // Not a setting: written into settings.json it looked like one (found comparing --settings, 2026-11-17).
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ActivityProfile UnknownProfile => new(SmartTargetHotspotC, SmartPriority, 3);
+
+    /// <summary>The temperature <paramref name="s"/> reads, as a <see cref="FanInput"/>.</summary>
+    public static FanInput InputOf(FanSource s) => s switch
+    {
+        FanSource.Hotspot => FanInput.Hotspot,
+        FanSource.Memory => FanInput.Memory,
+        FanSource.Hottest => FanInput.Hottest,
+        _ => FanInput.Core,
+    };
+
     public static string SourceName(FanSource s) => s switch
     {
         FanSource.Hotspot => "hotspot",
@@ -301,13 +355,86 @@ public sealed record FanOptions
     };
 }
 
+/// <summary>Why the fans are where they are: what the status text says, for the dashboard and the tests to read.</summary>
+public enum FanWhy
+{
+    /// <summary>The driver's curve, ReTweak not writing: Driver mode (the safety net watching or off), or before the first tick.</summary>
+    Driver,
+    /// <summary>Driver mode's safety net is driving the fans (<see cref="FanStatus.Sensor"/>: what's too hot; none while cooling down).</summary>
+    SafetyNet,
+    /// <summary>A sensor at its failsafe or limit: full speed (<see cref="FanStatus.Sensor"/> says which).</summary>
+    Failsafe,
+    /// <summary>Fixed mode at its speed.</summary>
+    Fixed,
+    /// <summary>Curve mode on your curve.</summary>
+    Curve,
+    /// <summary>Auto, Target style, holding the most urgent vote on its target (<see cref="FanStatus.Steering"/> names it).</summary>
+    Target,
+    /// <summary>Auto, Curve style, on its learned curve.</summary>
+    LearnedCurve,
+    /// <summary>Auto, Curve style: a limit over its own target pushes the fans above the curve (<see cref="FanStatus.Steering"/> names it).</summary>
+    Limit,
+    /// <summary>Auto: the fans are at maximum and the ceiling is still exceeded.</summary>
+    Ceiling,
+    /// <summary>0 RPM: the driver has the fans and may stop them.</summary>
+    ZeroRpm,
+    /// <summary>Another program keeps changing the fans.</summary>
+    ForeignWriter,
+    /// <summary>A fan write failed; the driver has the fans (<see cref="FanStatus.NeedsAdmin"/> when it was permissions).</summary>
+    Blocked,
+    /// <summary>The driver hasn't taken the fans back since ReTweak let go: they may still be at ReTweak's last speed.</summary>
+    RestoreRefused,
+    /// <summary>No temperature reading: the driver has the fans until one is back.</summary>
+    NoReading,
+    /// <summary>This ReTweak doesn't control the fans: another one does, or it's closing.</summary>
+    NotControlling,
+}
+
+/// <summary>The sensor behind a <see cref="FanWhy.Failsafe"/> or <see cref="FanWhy.SafetyNet"/> status.</summary>
+public enum FanSensor { Core, Hotspot, Memory, MemoryChips, Vrm, CoolerContact }
+
+/// <summary>A temperature the fans follow, or the scale a chart's x axis is on.</summary>
+public enum FanInput { Core, Hotspot, Average, Memory, Hottest }
+
+/// <summary>A learned curve's points with their own temperatures, copied (it learns on another thread than the reader's).</summary>
+public sealed record CurvePoints(IReadOnlyList<double> TempsC, IReadOnlyList<double> Percents)
+{
+    /// <summary>The fan % at <paramref name="tempC"/>: the controller's lookup.</summary>
+    public double PercentAt(double tempC) => LearnedCurve.PercentAt(Percents, tempC, TempsC);
+
+    // By value: a copy taken on each tick equals the last one until a point moves.
+    public bool Equals(CurvePoints? other) =>
+        other is not null && TempsC.SequenceEqual(other.TempsC) && Percents.SequenceEqual(other.Percents);
+    public override int GetHashCode() => HashCode.Combine(TempsC.Count, Percents.Count > 0 ? Percents[^1] : 0);
+}
+
+/// <summary>
+/// One tick's fan state, the one snapshot a frame reads: everything the dashboard and the tests read is in it, set together,
+/// so a repaint can't mix two ticks (read live, a controller property could be torn, or mid-tick).
+/// </summary>
 /// <param name="Percent">Speed ReTweak is holding, or null while the driver has the fans.</param>
-/// <param name="SourceTempC">Smoothed temperature the curve used (for the chart).</param>
+/// <param name="SourceTempC">Smoothed temperature the curve used (for the chart), on <paramref name="Axis"/>.</param>
 /// <param name="Assisting">Auto mode's safety net has taken over.</param>
 /// <param name="Activity">What Auto thinks you're doing (Smart mode).</param>
 /// <param name="Steering">The sensor closest to its limit, which is setting the fan speed (Smart mode).</param>
+/// <param name="Curve">Auto's learned curve for <paramref name="CurveActivity"/> in Curve style, else null.</param>
+/// <param name="ZeroRpmZone">0 RPM as the controller decided it this tick, on <paramref name="Axis"/>; null when it doesn't apply.</param>
+/// <param name="Why">Why the fans are where they are (the text says it in words).</param>
+/// <param name="Sensor">The sensor behind a failsafe or the safety net.</param>
+/// <param name="Input">The reading the fans followed this tick (after a missing hotspot fell back to the core); null if none.</param>
+/// <param name="Axis">The scale <paramref name="SourceTempC"/>, the zone and the chart lines are on: the input, or in Auto's Curve
+/// style without a hotspot the core moved onto the scale the curve was set on.</param>
+/// <param name="SmartTargetC">The target Auto steers towards, on its input's scale (before easing); null outside Auto.</param>
+/// <param name="ChartTargetC">Auto's target on <paramref name="Axis"/>, where the chart draws it; null on a tick that didn't steer.</param>
+/// <param name="ChartCeilingC">Auto's hotspot ceiling on <paramref name="Axis"/>; null without one or without the readings.</param>
+/// <param name="CurveActivity">The activity whose curve and profile Auto used (Desktop for a light listed game).</param>
+/// <param name="Profile">The activity profile Auto used (after the light-game rule); null outside Auto.</param>
+/// <param name="FailsafeActive">A sensor was at its failsafe on this tick.</param>
 public sealed record FanStatus(FanMode Mode, int? Percent, string Text, AlertSeverity Severity = AlertSeverity.None,
                                bool NeedsAdmin = false, double? SourceTempC = null, bool Assisting = false,
                                ActivityKind Activity = ActivityKind.Unknown, string? Steering = null,
-                               IReadOnlyList<double>? Curve = null,
-                               (double StopC, double BackOnC)? ZeroRpmZone = null, bool ZeroRpmStopped = false);
+                               CurvePoints? Curve = null,
+                               (double StopC, double BackOnC)? ZeroRpmZone = null, bool ZeroRpmStopped = false,
+                               FanWhy Why = FanWhy.Driver, FanSensor? Sensor = null, FanInput? Input = null, FanInput? Axis = null,
+                               double? SmartTargetC = null, double? ChartTargetC = null, double? ChartCeilingC = null,
+                               ActivityKind CurveActivity = ActivityKind.Unknown, ActivityProfile? Profile = null, bool FailsafeActive = false);

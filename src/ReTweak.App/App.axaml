@@ -19,11 +19,7 @@
             <Setter Property="Padding" Value="16,12" />
         </Style>
         <!-- WinUI's type ramp: Caption 12, Body Strong 14 semibold, Subtitle 20 semibold, Title 28 semibold. -->
-        <Style Selector="TextBlock.caption">
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="Foreground" Value="{x:Static local:Palette.Secondary}" />
-        </Style>
-        <Style Selector="TextBlock.label">
+        <Style Selector="TextBlock.caption, TextBlock.label">
             <Setter Property="FontSize" Value="12" />
             <Setter Property="Foreground" Value="{x:Static local:Palette.Secondary}" />
         </Style>

@@ -10,6 +10,11 @@ public sealed record ConnectorReading(IReadOnlyList<PinReading> Pins)
 {
     /// <summary>Spec limit for a 12V-2x6 power pin.</summary>
     public const double PinRatedAmps = 9.5;
+    /// <summary>12V power pins on a 12V-2x6 / 12VHPWR connector (the ASUS chip reports each).</summary>
+    public const int PinCount = 6;
+
+    /// <summary>Under load: spread and imbalance only mean something then (<see cref="AlertOptions.MinLoadAmpsForBalance"/>).</summary>
+    public bool IsLoaded(double minLoadAmps) => TotalAmps >= minLoadAmps && Pins.Count(p => p.Valid) >= 2;
 
     public double TotalAmps => Pins.Where(p => p.Valid).Sum(p => p.Amps);
     public double TotalWatts => Pins.Sum(p => p.Watts);
@@ -26,6 +31,13 @@ public sealed record ConnectorReading(IReadOnlyList<PinReading> Pins)
             return avg > 0.5 ? MaxAmps / avg : 1.0; // ignore noise at idle
         }
     }
+}
+
+/// <summary>The one plausible range for a temperature read from a sensor: outside it, the sensor is absent or glitched.</summary>
+public static class Plausible
+{
+    /// <summary>Above 0 °C and below 150 °C (no GPU sensor reads 0 or less on a running card, and 150 is past any limit).</summary>
+    public static bool Celsius(double c) => c is > 0 and < 150;
 }
 
 /// <summary>One ASUS board temperature sensor; <see cref="Celsius"/> is null when absent or implausible.</summary>
@@ -88,5 +100,5 @@ public sealed record GpuSnapshot(
     public int? MemoryChipMaxC => MemoryChipsC is { Count: > 0 } c ? c.Max() : null;
 
     /// <summary>Hottest VRM board sensor (ASUS), or null.</summary>
-    public double? VrmMaxC => BoardTemps?.Where(b => b.Name.StartsWith("VRM")).Select(b => b.Celsius).Max();
+    public double? VrmMaxC => BoardTemps is { } b ? AsusPowerDetector.VrmSensors.Where(i => i < b.Count).Select(i => b[i].Celsius).Max() : null;
 }

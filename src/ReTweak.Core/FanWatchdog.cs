@@ -106,8 +106,8 @@ public static partial class FanWatchdog
             {
                 if (Nvml.DeviceGetHandleByIndex(i, out var dev) != Nvml.Success) continue;
                 if (Nvml.DeviceGetNumFans(dev, out uint fans) != Nvml.Success) continue;
-                for (uint f = 0; f < fans; f++)
-                    if (Nvml.DeviceSetDefaultFanSpeed(dev, f) == Nvml.Success) restored++; else refused++;
+                // The monitor's own restore (every fan tried even when one refuses), on a card it never opened.
+                if (GpuMonitor.RestoreFans(dev, fans).IsOk) restored += (int)fans; else refused++;
             }
             return refused > 0 ? -1 : restored;
         }

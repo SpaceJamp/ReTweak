@@ -7,8 +7,6 @@ namespace ReTweak.Core;
 /// </summary>
 public sealed class LearnedCurve
 {
-    /// <summary>The default points (top 72 °C); a curve with another top has its own <see cref="Temps"/>.</summary>
-    public static IReadOnlyList<double> TempsC { get; } = Spread(72);
     /// <summary>10 points evenly from 45 °C to <paramref name="topC"/> (72 gives 45, 48 ... 72).</summary>
     public static double[] Spread(double topC) => [.. Enumerable.Range(0, 10).Select(i => Math.Round(45 + i * (topC - 45) / 9, 3))];
     /// <summary>Rising steadily, no flat run at the bottom and no jump at the top (the user's pick, 2026-11-09).</summary>
@@ -50,9 +48,9 @@ public sealed class LearnedCurve
 
     /// <summary>Fan % on these 10 points at <paramref name="tempC"/>: linear between them, flat beyond the ends. The dashboard
     /// uses it on the status's copy of the curve, so its dot sits where the controller's curve is.</summary>
-    public static double PercentAt(IReadOnlyList<double> points, double tempC, IReadOnlyList<double>? temps = null)
+    public static double PercentAt(IReadOnlyList<double> points, double tempC, IReadOnlyList<double> temps)
     {
-        var t = temps ?? TempsC;
+        var t = temps; // the curve's own: a 72 °C fallback gave the wrong fan % for any other top
         if (tempC <= t[0]) return points[0];
         if (tempC >= t[^1]) return points[^1];
         int i = 0;
@@ -105,6 +103,60 @@ public sealed class LearnedCurve
         _p[^1] = _max;
         if (up) for (int i = 1; i < _p.Length; i++) _p[i] = Math.Max(_p[i], _p[i - 1]);
         else for (int i = _p.Length - 2; i >= 0; i--) _p[i] = Math.Min(_p[i], _p[i + 1]);
+    }
+}
+
+/// <summary>
+/// Curve style's tuning window, beside the curve it teaches: Auto's input smoothed over <see cref="SmoothSeconds"/>, and
+/// the steady stretch so far. A full <see cref="WindowSeconds"/> with nothing blocking it moves the curve one step.
+/// </summary>
+public sealed class CurveTuner
+{
+    /// <summary>Curve style: Auto's input smoothed over this long, so steady load gives steady fans (spec, 2026-11-09).</summary>
+    public const double SmoothSeconds = 15;
+    public const double WindowSeconds = 180;
+    private double? _inputC;
+    private ActivityKind? _activity;
+    private int _ticks;
+    private double _seconds, _tempSum, _powerSum;
+    private double? _powerSmooth; // power over 15 s: per second, a game's swings reset nearly every window (1 in 5 h, log 2026-11-09)
+
+    /// <summary>How long the window has run so far (whole seconds).</summary>
+    public int Seconds => (int)_seconds;
+
+    /// <summary>The curve's input and window start again: after a gap, a reset, a new scale or another mode.</summary>
+    public void Restart() { (_inputC, _powerSmooth) = (null, null); ResetWindow(null); }
+
+    private void ResetWindow(ActivityKind? activity) => (_activity, _ticks, _seconds, _tempSum, _powerSum) = (activity, 0, 0, 0, 0);
+
+    /// <summary>This tick's input averaged over <see cref="SmoothSeconds"/>; a non-number drops the average (null).</summary>
+    public double? Smooth(double rawC, double dt) => _inputC = double.IsFinite(rawC) ? Ema.Next(_inputC, rawC, dt, SmoothSeconds) : null;
+
+    /// <summary>
+    /// One tick of <paramref name="activity"/>'s window. <paramref name="why"/>: what keeps this tick from counting (null: it
+    /// counts). Returns that reason, or "activity changed" / "unsteady power" found here, and the decision once a full window
+    /// taught <paramref name="curve"/> (null otherwise).
+    /// </summary>
+    public (string? Why, CurveDecision? Decision) Step(LearnedCurve curve, ActivityKind activity, double inputC, double targetC,
+                                                        string? why, double power, double dt)
+    {
+        double powerSmooth = Ema.Next(_powerSmooth, power, dt, SmoothSeconds);
+        _powerSmooth = powerSmooth;
+        bool changed = _activity != activity;
+        if (changed && _activity is not null) why ??= "activity changed";
+        // Steady: the 15 s power within 5 % of the window's mean, and at least 1 % of the limit (4 W) at idle.
+        else if (!changed && why is null && _ticks > 0
+                 && Math.Abs(powerSmooth - _powerSum / _ticks) > Math.Max(0.05 * (_powerSum / _ticks), 0.01))
+            why = "unsteady power";
+        if (changed || why is not null) ResetWindow(activity);
+        if (why is not null) return (why, null);
+        (_ticks, _seconds, _tempSum, _powerSum) = (_ticks + 1, _seconds + dt, _tempSum + inputC, _powerSum + powerSmooth);
+        if (_seconds < WindowSeconds) return (null, null);
+        double avg = _tempSum / _ticks;
+        double[] before = [.. curve.Percents];
+        double? step = curve.Learn(avg, targetC);
+        ResetWindow(activity);
+        return (null, new CurveDecision(activity, avg, targetC, step, before, [.. curve.Percents]));
     }
 }
 

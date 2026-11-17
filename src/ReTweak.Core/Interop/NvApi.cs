@@ -143,7 +143,7 @@ internal sealed unsafe class NvApi
     }
 
     /// <summary>Reads <paramref name="buffer"/>.Length bytes starting at a 1-byte register.</summary>
-    public int I2CRead(nint gpu, byte port, byte devAddress8, byte register, Span<byte> buffer, I2CSpeed speed = I2CSpeed.Khz100)
+    public int I2CRead(nint gpu, byte port, byte devAddress8, byte register, Span<byte> buffer)
     {
         byte reg = register;
         fixed (byte* data = buffer)
@@ -157,7 +157,7 @@ internal sealed unsafe class NvApi
                 Data = data,
                 DataSize = (uint)buffer.Length,
                 SpeedDeprecated = 0xFFFF,
-                SpeedKhz = speed,
+                SpeedKhz = I2CSpeed.Khz100,
                 PortId = port,
                 IsPortIdSet = 1,
             };

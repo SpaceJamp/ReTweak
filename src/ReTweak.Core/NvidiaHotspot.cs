@@ -117,7 +117,7 @@ public sealed class NvidiaHotspot : IDisposable
         // One refused read at start cost the hotspot for the whole session, with Auto steering on the core.
         var read = hotspot.ReadChannels();
         for (int i = 0; i < 2 && read is null; i++) { Thread.Sleep(200); read = hotspot.ReadChannels(); }
-        if (read is not { } channels)
+        if (read is null)
         {
             hotspot.Dispose();
             availability = HotspotAvailability.Unsupported;
@@ -126,7 +126,6 @@ public sealed class NvidiaHotspot : IDisposable
         }
         // The register answered. A sample without the valid bit (just after boot or a power-state change)
         // isn't a reason to give up for the session; the sampler skips invalid samples.
-        _ = channels;
         reason = "";
         return hotspot;
     }
@@ -174,7 +173,7 @@ public sealed class NvidiaHotspot : IDisposable
             {
                 var chips = File.ReadAllText(Path.Combine(Path.GetDirectoryName(_moduleFile)!, "memory"))
                     .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .Select(t => int.TryParse(t, out int c) ? c : 0).Where(t => t is > 0 and < 150).ToArray();
+                    .Select(t => int.TryParse(t, out int c) ? c : 0).Where(t => Plausible.Celsius(t)).ToArray();
                 return chips.Length > 0 ? chips : null;
             }
             catch (IOException) { return null; } // an older module without the file, or the GPU asleep
@@ -182,7 +181,7 @@ public sealed class NvidiaHotspot : IDisposable
         if (_pawnIo is null) return null;
         if (_pawnIo.Execute(MemoryFunction, _pciAddress, MemorySensorCount + 2) is not { Length: MemorySensorCount + 2 } r
             || r[1] != MemorySensorCount) return null;
-        var temps = r.Skip(2).Select(v => unchecked((int)v)).Where(t => t != int.MinValue && t is > 0 and < 150).ToArray();
+        var temps = r.Skip(2).Select(v => unchecked((int)v)).Where(t => t != int.MinValue && Plausible.Celsius(t)).ToArray();
         return temps.Length > 0 ? temps : null;
     }
 
@@ -224,7 +223,7 @@ public sealed class NvidiaHotspot : IDisposable
     {
         if ((raw & ValidBit) == 0) return null;
         double c = (raw & 0xFFFF) / 256.0;
-        return c is > 0 and < 150 ? c : null;
+        return Plausible.Celsius(c) ? c : null;
     }
 
     public void Dispose()

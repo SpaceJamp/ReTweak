@@ -141,6 +141,45 @@ public static partial class TrustedPaths
     }
 
     /// <summary>
+    /// Opens a file the user controls (their settings, an import, a log) for reading, safely when elevated: never through a
+    /// junction or symlink on its path, at most <paramref name="maxBytes"/> long, and (Windows) only the file opened under
+    /// that name, not a link swapped in after the check or a hard link to a file elsewhere. Throws <see cref="IOException"/>
+    /// saying why.
+    /// </summary>
+    public static FileStream OpenUserFile(string path, long maxBytes)
+    {
+        // Elevated, never through a junction or symlink in a folder the user controls: it could point at a file they can't read.
+        if (IsElevated && !IsPlainPath(path)) throw new IOException($"{path} is (or is inside) a junction or symlink");
+        var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        try
+        {
+            // On the open file, not the name: root reads the window's, which its user controls (a 2 GB one, every 5 s).
+            if (file.CanSeek && file.Length > maxBytes) throw new IOException($"over {maxBytes / 1024} kB");
+            // On the open handle: a hard link (or a file swapped for a link after the check above) to a file only
+            // administrators may read isn't read for the user (review, 2026-11-03).
+            if (IsElevated && !OpenedAsNamed(file.SafeFileHandle, path))
+                throw new IOException($"{path} is a link; not reading it as administrator.");
+            return file;
+        }
+        catch
+        {
+            file.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>The text of a file the user controls, as <see cref="OpenUserFile"/> opens it.</summary>
+    public static string ReadUserFile(string path, int maxBytes)
+    {
+        using var reader = new StreamReader(OpenUserFile(path, maxBytes));
+        // Up to the cap, not by the length: a device or pipe reports 0 and never ends (review, 2026-11-03).
+        var buf = new char[maxBytes + 1];
+        int n = reader.ReadBlock(buf, 0, buf.Length);
+        if (n > maxBytes) throw new IOException($"over {maxBytes / 1024} kB");
+        return new string(buf, 0, n);
+    }
+
+    /// <summary>
     /// Elevated: opens every folder from the user's profile down to <paramref name="folder"/> without delete
     /// sharing, and checks each is a real folder, not a junction or symlink. While the returned handle is held
     /// none of them can be renamed, deleted or replaced, so a path checked once stays the same path: this closes

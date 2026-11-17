@@ -19,7 +19,7 @@ public abstract class Observable : INotifyPropertyChanged
     }
 }
 
-public sealed partial class PinViewModel(int pin) : Observable
+public sealed class PinViewModel(int pin) : Observable
 {
     public const double BarTrackHeight = 160;
 
@@ -43,13 +43,11 @@ public sealed partial class PinViewModel(int pin) : Observable
         Volts = $"{p.Volts:F3} V";
         Amps = $"{p.Amps:F2} A";
         BarHeight = Math.Clamp(p.Amps / (o.PinCriticalAmps * 1.1), 0, 1) * BarTrackHeight;
-        Brush = p.Amps >= o.PinCriticalAmps || p.Volts < o.CriticalLowVolts ? Palette.Critical
-              : p.Amps >= o.PinWarnAmps || p.Volts < o.WarnLowVolts ? Palette.Warn
-              : Palette.Ok;
+        Brush = Palette.For(ConnectorAlerts.PinLevel(p, o)); // the alerts' own rule: current, low and high voltage
     }
 }
 
-public sealed partial class BoardTempViewModel(string name) : Observable
+public sealed class BoardTempViewModel(string name) : Observable
 {
     private string _value = "-";
     public string Name { get; } = name;
@@ -58,7 +56,7 @@ public sealed partial class BoardTempViewModel(string name) : Observable
 
 public sealed record AlertViewModel(string Key, string Title, string Detail, IBrush Brush);
 
-public sealed partial class MainViewModel : Observable, IDisposable
+public sealed class MainViewModel : Observable, IDisposable
 {
     /// <summary>
     /// The connector charts' span. Kept by age, not count: the chip publishes a frame every ~600 ms
@@ -68,11 +66,12 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public const double HistorySeconds = 60;
 
     private readonly GpuMonitor _monitor;
-    private readonly ConnectorSampler? _sampler;
-    // Fan control, the power limit and the emergency cut live in Core (shared with the CLI and Linux).
-    private readonly GpuControl _control;
+    // The poll tick, fan control, the power limit and the emergency cut live in Core (shared with the CLI and Linux).
+    private readonly GpuSession _session;
+    private ConnectorSampler? _sampler => _session.Sampler;
+    private GpuControl _control => _session.Control!; // a controlling session: always there
     private FanController? _fan => _control.Fan;
-    private readonly AlertEngine _alerts; // shared: connector frames (sampler thread) + GPU temps (UI thread)
+    private AlertEngine _alerts => _session.Alerts; // shared: connector frames (sampler thread) + GPU temps (UI thread)
     private readonly DispatcherTimer _timer;
     private readonly int _gpu;
 
@@ -121,7 +120,6 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public string MemoryTempSource { get => _memSource; private set => Set(ref _memSource, value); }
     /// <summary>ASUS board sensors (register 0x60); empty on cards without the ASUS chip.</summary>
     public ObservableCollection<BoardTempViewModel> BoardTemps { get; } = [];
-    public bool HasBoardTemps => HasConnector;
     public string CoreClock { get => _core; private set => Set(ref _core, value); }
     public string MemoryClock { get => _mem; private set => Set(ref _mem, value); }
     private string _coreOffset = "", _memoryOffset = "";
@@ -151,7 +149,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public string Vram { get => _vram; private set => Set(ref _vram, value); }
     public double VramPercent { get => _vramPercent; private set => Set(ref _vramPercent, value); }
 
-    public ObservableCollection<PinViewModel> Pins { get; } = new(Enumerable.Range(1, 6).Select(i => new PinViewModel(i)));
+    public ObservableCollection<PinViewModel> Pins { get; } = new(Enumerable.Range(1, ConnectorReading.PinCount).Select(i => new PinViewModel(i)));
     public string ConnectorAmps { get => _connAmps; private set => Set(ref _connAmps, value); }
     public string ConnectorWatts { get => _connWatts; private set => Set(ref _connWatts, value); }
     public string Spread { get => _spread; private set => Set(ref _spread, value); }
@@ -174,22 +172,43 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public string FanSpeedRange { get => _fanSpeedRange; private set => Set(ref _fanSpeedRange, value); }
     /// <summary>Order of the mode buttons and Settings list: Auto (smart) first, then Driver, Fixed, Curve.</summary>
     public static readonly FanMode[] FanModeOrder = [FanMode.Smart, FanMode.Driver, FanMode.Fixed, FanMode.Curve];
+    /// <summary>The mode buttons' and the trays' labels, in <see cref="FanModeOrder"/>; Settings words them longer.</summary>
+    public static IReadOnlyList<string> FanModeLabels { get; } = ["Auto", "Driver", "Fixed", "Curve"];
+    /// <summary>The trays' connector-cut switch.</summary>
+    public const string CutLabel = "Cut power on connector trouble";
+    /// <summary>The cut can be switched here: this copy controls the card, and the card has power limits; one left on stays
+    /// switchable off (review of the fix, 2026-11-03). Both trays use it.</summary>
+    public bool CanToggleCut => FanControlsEnabled && (PowerLimitInfo is not null || _settings.ConnectorPowerCut);
 
     /// <summary>"ReTweak running as administrator" (Windows) or "root or the ReTweak service" (Linux).</summary>
     private static string AdminWord => OperatingSystem.IsWindows() ? "ReTweak running as administrator" : "root or the ReTweak service";
 
-    /// <summary>A quick setting applied but not saved (an unreadable file): said, not silent (review, 2026-11-03).</summary>
-    private static void NotSaved(string? error)
+    /// <summary>
+    /// The one way the app changes a setting: onto settings.json as it is now (<see cref="AppSettings.Update"/>, so a change made
+    /// elsewhere meanwhile isn't undone), then applied. In force but not saved (an unreadable file, a failed save) is said here,
+    /// once, not silent (review, 2026-11-03); a change that breaks a rule changes nothing, and its caller shows why.
+    /// </summary>
+    public SettingsChange Change(Func<AppSettings, AppSettings> change)
     {
-        if (error is not null) Notifications.ShowInfo("ReTweak: in use, not saved", error);
+        var result = new SettingsChange(AppSettings.Update(change, _settings, out string? error, out bool inForce), error, inForce);
+        if (!result.InForce) return result;
+        Apply(result.Settings);
+        if (result.NotSaved is { } why) TellNotSaved(why);
+        return result;
+    }
+
+    /// <summary>"Not saved", the one way it's said (also for the disclaimer's answer, before there's a view model).</summary>
+    public static void TellNotSaved(string why) => Notifications.ShowInfo("ReTweak: in use, not saved", why);
+
+    /// <summary>A one-click setting (the dashboard, the tray, a question answered): with no window of its own to show a broken
+    /// rule in, that's said like "not saved".</summary>
+    public void QuickChange(Func<AppSettings, AppSettings> change)
+    {
+        if (Change(change).Refused is { } why) TellNotSaved(why);
     }
 
     /// <summary>The connector power cut on or off (the tray menu), saved like the other quick settings.</summary>
-    public void SetConnectorPowerCut(bool on)
-    {
-        Apply(AppSettings.Update(s => s with { ConnectorPowerCut = on }, _settings, out string? error));
-        NotSaved(error);
-    }
+    public void SetConnectorPowerCut(bool on) => QuickChange(s => s with { ConnectorPowerCut = on });
 
     /// <summary>Selected index of the dashboard's mode buttons (see <see cref="FanModeOrder"/>); setting it saves the mode.</summary>
     public int FanModeIndex
@@ -199,8 +218,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         {
             if (value < 0 || value == _fanModeIndex) return;
             Set(ref _fanModeIndex, value);
-            Apply(AppSettings.Update(s => s with { Fans = s.Fans with { Mode = FanModeOrder[value] } }, _settings, out string? error));
-            NotSaved(error);
+            QuickChange(s => s with { Fans = s.Fans with { Mode = FanModeOrder[value] } });
             PollGpu(); // react now rather than in up to a second
         }
     }
@@ -208,21 +226,18 @@ public sealed partial class MainViewModel : Observable, IDisposable
     /// <summary>Caption over the fan chart: what the x axis is.</summary>
     public string FanChartLabel { get => _fanChartLabel; private set => Set(ref _fanChartLabel, value); }
 
-    /// <summary>Saves a new curve (from dragging points or a preset); null if saved, else why not.</summary>
+    /// <summary>Saves a new curve (from dragging points or a preset); null if it's in force, else the rule it breaks.</summary>
     public string? SetFanCurve(IReadOnlyList<FanPoint> curve, bool switchToCurve)
     {
-        var fans = _settings.Fans with { Curve = curve, Mode = switchToCurve ? FanMode.Curve : _settings.Fans.Mode };
-        if (fans.Validate() is { } problem) return problem;
         // The mode from disk unless this switches to Curve: the in-memory one may be stale (the CLI changed it meanwhile).
-        Apply(AppSettings.Update(s => s with { Fans = s.Fans with { Curve = curve, Mode = switchToCurve ? FanMode.Curve : s.Fans.Mode } },
-                                 _settings, out string? error));
+        var result = Change(s => s with { Fans = s.Fans with { Curve = curve, Mode = switchToCurve ? FanMode.Curve : s.Fans.Mode } });
         PollGpu(); // react now rather than in up to a second (also when not saved: it's in force until a restart)
-        if (error is not null) return error;
-        return null;
+        return result.Refused;
     }
 
-    /// <summary>Last temperature the fans were driven from (the curve's input), for the curve chart.</summary>
-    public double? FanTempC { get; private set; }
+    /// <summary>What the fan chart draws and where its "now" dot is, from this tick's status (one read); null before the first.</summary>
+    public FanChartState? FanChart { get; private set; }
+    public FanChartDot FanNow { get; private set; }
     /// <summary>Raised on the UI thread when the fan status or curve changes.</summary>
     public event Action? FanChanged;
 
@@ -266,24 +281,15 @@ public sealed partial class MainViewModel : Observable, IDisposable
               "FanControl. ReTweak only loads PawnIO's signed NVIDIA module, which can only read those registers. " +
               "PawnIO is optional: everything else in ReTweak works without it. It needs ReTweak to run as administrator.";
 
-        _alerts = new AlertEngine(settings.Alerts);
+        _session = new GpuSession(monitor, _gpu, settings.Alerts);
         // Raised on the sampler thread or the UI thread; always marshal so handlers run on the UI thread.
-        _alerts.Raised += a => Dispatcher.UIThread.Post(() => OnAlert(a));
-        _alerts.Cleared += k => Dispatcher.UIThread.Post(() => OnCleared(k));
+        _session.AlertRaised += a => Dispatcher.UIThread.Post(() => OnAlert(a));
+        _session.AlertCleared += k => Dispatcher.UIThread.Post(() => OnCleared(k));
+        if (_sampler is not null) _sampler.FrameReceived += f => Dispatcher.UIThread.Post(() => OnFrame(f));
 
-        if (monitor.HasConnectorSensor(_gpu))
-        {
-            _sampler = new ConnectorSampler(monitor, _gpu, _alerts);
-            _sampler.FrameReceived += f => Dispatcher.UIThread.Post(() => OnFrame(f));
-        }
-
-        _control = new GpuControl(monitor, _gpu) { Connector = _sampler is null ? null : _alerts };
         _control.Notice += Notifications.ShowInfo;
         _control.EmergencyChanged += RefreshStatus;
-        // A manual speed, or a power cut, would outlive ReTweak: undo both however the process ends. Also without fans: the
-        // connector cut runs there too (review, 2026-11-03).
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => _control.Dispose();
-        AppDomain.CurrentDomain.UnhandledException += (_, _) => _control.Dispose();
+        _session.ReleaseOnExit();
         if (_fan is not null) FanSpeedRange = $" · driver allows {_fan.Range.Min}-{_fan.Range.Max} %";
 
         Apply(settings);
@@ -292,19 +298,19 @@ public sealed partial class MainViewModel : Observable, IDisposable
         PollGpu(); // before the timer: a throw here left it polling a disposed monitor behind the error window (review)
         _timer.Start();
         // Last: started before the control and Apply, a throw there left its thread reading a disposed monitor (review).
-        _sampler?.Start();
+        _session.Start();
     }
 
     /// <summary>The card's power range for the Settings dialog, or null if it doesn't report one.</summary>
     public string? PowerLimitInfo => _monitor.PowerLimits(_gpu) is { } l
         ? $"default {l.DefaultW:F0} W; ReTweak sets {Math.Max(AppSettings.PowerLimitMinPercent, l.MinW / l.DefaultW * 100):F0}-{AppSettings.PowerLimitMaxPercent} % " +
           $"(the driver allows up to {l.MaxW / l.DefaultW * 100:F0} %)" +
-          (Elevation.IsAdmin ? "" : $". Needs {AdminWord}.")
+          (TrustedPaths.IsElevated ? "" : $". Needs {AdminWord}.")
         : null;
 
     /// <summary>The clock-offset ranges this card's driver allows, or null if it can't set offsets.</summary>
     public string? ClockOffsetInfo => _monitor.ClockOffsetSummary(_gpu) is { } now
-        ? $"Now {now}." + (Elevation.IsAdmin ? "" : $" Needs {AdminWord}.")
+        ? $"Now {now}." + (TrustedPaths.IsElevated ? "" : $" Needs {AdminWord}.")
         : null;
 
     /// <summary>Applies settings live: thresholds from the next frame, logging on/off, toasts.</summary>
@@ -314,8 +320,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         Diag.Info(DiagCategory.Settings, "settings applied", settings);
         _settings = settings;
         Notifications.Enabled = settings.Toasts;
-        _alerts.Options = settings.Alerts;
-        _control.Apply(settings);
+        _session.Apply(settings);
         if (_fan is not null)
         {
             Set(ref _fanModeIndex, Math.Max(0, Array.IndexOf(FanModeOrder, settings.Fans.Mode)), nameof(FanModeIndex));
@@ -337,7 +342,11 @@ public sealed partial class MainViewModel : Observable, IDisposable
         }
         if (_sampler is null) return;
         bool logging = _sampler.LogPath is not null;
-        if (settings.LogConnector && (!logging || !_sampler.LogPath!.StartsWith(settings.LogFolder, StringComparison.OrdinalIgnoreCase)))
+        static bool SameFolder(string? a, string b) =>
+            a is not null && string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)),
+                                           Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)), StringComparison.OrdinalIgnoreCase);
+        // The folder itself, not a prefix: logging to C:\Logs2 counted as already logging to C:\Logs (review, 2026-11-17).
+        if (settings.LogConnector && (!logging || !SameFolder(Path.GetDirectoryName(_sampler.LogPath!), settings.LogFolder)))
         {
             try { _sampler.SetLog(CsvLogger.Daily(settings.LogFolder)); }
             catch (Exception ex) when (Diag.IsOn(DiagLevel.Warn) && LogRefused(ex)) { }
@@ -363,9 +372,13 @@ public sealed partial class MainViewModel : Observable, IDisposable
 
     private void PollGpu()
     {
-        var s = _monitor.Sample(_gpu, includeConnector: false);
-        if (_sampler is not null) _sampler.BoardWatts = s.PowerWatts; // idle or not, for a frozen-connector check
-        _alerts.ProcessGpu(s);
+        var (s, st) = _session.Tick();
+        // Linux, as you: the service (root) controls the fans. Its status is read once a tick, before the tiles: its clock cap
+        // showed a tick late, read after them.
+        var svc = OperatingSystem.IsLinux() && !TrustedPaths.IsElevated ? ServiceLink.ReadStatus(DateTime.UtcNow) : null;
+        _serviceCap = svc?.ClockCapMhz;
+        // A stopped service's alerts go too.
+        if (OperatingSystem.IsLinux()) ShowServiceAlerts([.. ServiceLink.OnlyFromService(svc?.Alerts ?? [], windowReadsFans: _fan is not null && s.FanRpms is not null)]);
 
         Temperature = s.CoreTempC is double t ? $"{t:F1} °C" : "-";
         MemoryTemperature = s.MemoryTempC is double mt ? $"{mt:F1} °C" : "-";
@@ -396,7 +409,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         // From the card, not the settings: also shows offsets another tool (or an earlier run) left set.
         // NVML can't read the cap back: the one this window set (as administrator), or the Linux service's, never just the
         // setting (unelevated or not in control, nothing is set, and the tile said it was).
-        CoreOffset = string.Join(" · ", new[] { OffsetText(false), (_control.CoreClockCap ?? _serviceCap) is int cap ? $"capped at {cap} MHz" + (_control.CapSourceNow is { } capWhy ? $" ({capWhy})" : "") : "" }
+        CoreOffset = string.Join(" · ", new[] { coreOffsetText, (_control.CoreClockCap ?? _serviceCap) is int cap ? $"capped at {cap} MHz" + (_control.CapSourceNow is { } capWhy ? $" ({capWhy})" : "") : "" }
                                          .Where(t => t.Length > 0));
         MemoryOffset = OffsetText(true);
         ClockLimit = s.ClockLimitReasons is ulong r && ClockLimits.Describe(r) is { Length: > 0 } why ? $"held back by {why}" : "";
@@ -404,8 +417,8 @@ public sealed partial class MainViewModel : Observable, IDisposable
         Power = s.PowerWatts is double w ? $"{w:F0} W" : "-";
         // Says when it's the activity's own limit, not yours (Auto, per activity).
         PowerLimit = s.PowerLimitWatts is double l
-            ? $"of {l:F0} W limit" + (GpuControl.EffectivePowerLimit(_settings, _fan?.SmartProfile) != _settings.PowerLimitPercent
-                ? (FanActivity == ActivityKind.Unknown ? " · activity limit" : $" · {FanActivity}") : "")
+            ? $"of {l:F0} W limit" + (GpuControl.EffectivePowerLimit(_settings, st?.Profile) != _settings.PowerLimitPercent
+                ? ((st?.Activity ?? ActivityKind.Unknown) == ActivityKind.Unknown ? " · activity limit" : $" · {st!.Activity}") : "")
             : "";
         PowerPercent = s.PowerWatts is double pw && s.PowerLimitWatts is double pl && pl > 0 ? Math.Clamp(pw / pl * 100, 0, 100) : 0;
         _efficiency.Add(s.CoreClockMhz, s.PowerWatts, s.GpuUtilization, TimeSpan.FromMilliseconds(Environment.TickCount64));
@@ -419,7 +432,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         Fans = s.FanPercents.Count == 0 ? "-"
              : FanTemps.Stopped(s) ? "0% (stopped)"
              : string.Join(" / ", s.FanPercents.Select((f, i) => $"{_monitor.FanTarget(_gpu, i) ?? (int)f}%"));
-        CurrentFanPercent = s.FanPercents.Count > 0 ? s.FanPercents.Average(f => (double)f) : null;
+        _fanPercent = s.FanPercents.Count > 0 ? s.FanPercents.Average(f => (double)f) : null;
         if (s.VramTotalBytes is ulong total && s.VramUsedBytes is ulong used)
         {
             Vram = $"{used / 1073741824.0:F1} / {total / 1073741824.0:F0} GB";
@@ -427,34 +440,28 @@ public sealed partial class MainViewModel : Observable, IDisposable
         }
         else (Vram, VramPercent) = ("-", 0);
         // The connector sensor stopped answering: its tiles say so, not the last frame's numbers (review, 2026-11-03).
-        if (_sampler is not null && _alerts.Active.Any(a => a.Key == "sensor")) 
+        if (_sampler is not null && _alerts.Active.Any(a => a.Source == AlertSource.Sensor)) 
         {
             (ConnectorAmps, ConnectorWatts, Imbalance, Spread) = ("-", "-", "-", "-");
             foreach (var pin in Pins) pin.Clear();
         }
-        UpdateFans(s);
+        UpdateFans(s, st, svc);
     }
 
-    private void UpdateFans(GpuSnapshot s)
+    private void UpdateFans(GpuSnapshot s, FanStatus? status, ServiceStatus? svc)
     {
-        if (_fan is null)
+        // No fans: the tray's refresh still (it came after an early return once, review 2026-11-03).
+        if (_fan is null || status is not { } st)
         {
-            _control.Tick(s); // no fans: still the connector cut
-            // And the Linux service's alerts and cap, and the tray's refresh: they came after this return (review, 2026-11-03).
-            var svcNoFans = OperatingSystem.IsLinux() && !Elevation.IsAdmin ? ServiceLink.ReadStatus(DateTime.UtcNow) : null;
-            _serviceCap = svcNoFans?.ClockCapMhz;
-            if (OperatingSystem.IsLinux()) ShowServiceAlerts([.. ServiceLink.OnlyFromService(svcNoFans?.Alerts ?? [], windowReadsFans: false)]);
             FanChanged?.Invoke();
             return;
         }
-        var st = _control.Tick(s)!; // fans exist: checked above
-        // Auto's chart is on its input: a status without one (a refused write) put the raw core there (review, 2026-11-10).
-        FanTempC = st.SourceTempC ?? (st.Mode == FanMode.Smart ? null : s.CoreTempC);
+        (FanChart, FanNow) = FanChartState.From(st, _settings.Fans, _control.InControl, s.CoreTempC, _fanPercent);
         // Unelevated, Auto is simply the driver's curve; mention the safety net quietly instead of
         // nagging with the restart button (that's for Fixed and Curve, which can't work at all).
-        bool autoUnelevated = st.Mode == FanMode.Driver && !Elevation.IsAdmin;
+        bool autoUnelevated = st.Mode == FanMode.Driver && !TrustedPaths.IsElevated;
         FanStatus = autoUnelevated && _fan.Options.AutoAssist ? $"Automatic (driver). The safety net works with {AdminWord}." : st.Text;
-        FanModel = ModelText(s);
+        FanModel = ModelText(s, st);
         var inputs = new List<string> { "core" };
         if (s.HotspotC is not null) inputs.Add("hotspot + 4 sensors");
         if (s.MemoryChipsC is { Count: > 0 } chips) inputs.Add($"{chips.Count} memory chips");
@@ -467,7 +474,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
                : OperatingSystem.IsWindows() ? "Auto sees (install PawnIO for more): " : "Auto sees (load retweak-hotspot for more): ")
               + string.Join(", ", inputs);
         // The restart button is a UAC prompt: Windows only (on Linux the status says it needs root).
-        FanNeedsAdmin = st.NeedsAdmin && !autoUnelevated && !Elevation.IsAdmin && OperatingSystem.IsWindows();
+        FanNeedsAdmin = st.NeedsAdmin && !autoUnelevated && !TrustedPaths.IsElevated && OperatingSystem.IsWindows();
         FanStatusBrush = st.Severity > AlertSeverity.None ? Palette.For(st.Severity) : st.Mode == FanMode.Driver ? Palette.Muted : Palette.Ok;
         if (_control.EmergencyActive)
         {
@@ -478,9 +485,6 @@ public sealed partial class MainViewModel : Observable, IDisposable
             FanStatusBrush = Palette.Critical;
         }
         // Linux, as you: the service (root) controls the fans, so show what it's doing instead of this window's "needs root".
-        var svc = OperatingSystem.IsLinux() && !Elevation.IsAdmin ? ServiceLink.ReadStatus(DateTime.UtcNow) : null;
-        _serviceCap = svc?.ClockCapMhz;
-        if (OperatingSystem.IsLinux()) ShowServiceAlerts([.. ServiceLink.OnlyFromService(svc?.Alerts ?? [], windowReadsFans: s.FanRpms is not null)]); // a stopped service's alerts go too
         if (svc is not null)
         {
             FanStatus = $"The ReTweak service controls the fans: {svc.Text}" + (svc.PowerCut ? " Power is cut." : "")
@@ -495,11 +499,11 @@ public sealed partial class MainViewModel : Observable, IDisposable
     /// <summary>What the learned thermal model says the fans need, at this load, for the target and 5 °C above it; empty when off or not trusted yet.</summary>
     public string FanModel { get => _fanModel; private set => Set(ref _fanModel, value); }
 
-    private string ModelText(GpuSnapshot s)
+    private string ModelText(GpuSnapshot s, ReTweak.Core.FanStatus st)
     {
         var o = _fan!.Options;
         // Auto's own target, on the scale it steers: worked out again here, it missed the core target used without a hotspot.
-        if (o.Mode != FanMode.Smart || !o.SmartLearnedModel || !_fan.Thermal.Trusted || _fan.SmartTargetC is not double target
+        if (o.Mode != FanMode.Smart || !o.SmartLearnedModel || !_fan.Thermal.Trusted || st.SmartTargetC is not double target
             || s.LoadFraction is not double load || !double.IsFinite(load)) return "";
         string Fan(double t) => _fan.Thermal.FanFor(load, t) switch
         {
@@ -516,37 +520,13 @@ public sealed partial class MainViewModel : Observable, IDisposable
     }
 
     public FanOptions FanOptions => _settings.Fans;
-    /// <summary>What Auto thinks you're doing right now, and the profile it's holding for it.</summary>
-    public ActivityKind FanActivity => _fan?.Status.Activity ?? ActivityKind.Unknown;
-    /// <summary>The controller's 0 RPM zone and state this tick; null when this copy doesn't drive the fans.</summary>
-    public (double StopC, double BackOnC)? FanZeroRpmZone => _control.InControl ? _fan?.Status.ZeroRpmZone : null;
-    /// <summary>This copy drives the fans: its controller's zone is the truth, and none means 0 RPM can't engage now.</summary>
-    public bool FanInControl => _control.InControl && _fan is not null;
-    /// <summary>Zone and state from one status read, so one repaint can't mix two ticks.</summary>
-    public ((double StopC, double BackOnC)? Zone, bool Stopped) FanZeroRpm =>
-        _control.InControl && _fan?.Status is { } st ? (st.ZeroRpmZone, st.ZeroRpmStopped) : (null, false);
-    public bool FanFailsafeActive => _fan?.FailsafeActive ?? false;
-    /// <summary>Auto's target and ceiling on the chart's axis, while this copy drives the fans.</summary>
-    public double? FanChartTargetC => _control.InControl ? _fan?.ChartTargetC : null;
-    public double? FanChartCeilingC => _control.InControl ? _fan?.ChartCeilingC : null;
-    /// <summary>Whose curve and profile Auto runs on (Desktop for a light listed game), for the chart's caption.</summary>
-    public ActivityKind FanCurveActivity => _fan?.CurveActivity ?? ActivityKind.Unknown;
-    public bool FanZeroRpmStopped => _control.InControl && (_fan?.Status.ZeroRpmStopped ?? false);
-    /// <summary>Auto's learned curve for the activity now (Curve style), on <see cref="LearnedCurve.Spread"/> of the top point; null otherwise.</summary>
-    /// At 0 RPM, after a refused write, or in a copy that isn't driving the fans, the status has none: the curve this copy
-    /// holds for the activity then, so the chart doesn't fall back to Target style's (review, 2026-11-09).
-    public IReadOnlyList<double>? AutoCurve => FanOptions is { Mode: FanMode.Smart, SmartStyle: SmartStyle.Curve } && _fan is { } f
-        ? f.Status.Curve ?? (_control.InControl ? f.CurveCopy(f.CurveActivity) : null) : null; // another copy's curve isn't in effect
-    /// <summary>From the controller, not worked out again here: a light listed game runs on the Desktop profile.</summary>
-    public ActivityProfile FanProfile => _fan?.SmartProfile ?? new ActivityProfile(FanOptions.SmartTargetHotspotC, FanOptions.SmartPriority, 3);
     /// <summary>Which sensors Auto can use: more with PawnIO (hotspot, its sensors, memory chips).</summary>
     private string _fanInputs = "";
     public string FanInputs { get => _fanInputs; private set => Set(ref _fanInputs, value); }
     private string _fanHelp = "";
     public string FanHelp { get => _fanHelp; private set => Set(ref _fanHelp, value); }
-    public int? FanAppliedPercent => _fan?.Status.Percent;
     /// <summary>Average reported fan speed (%), for the chart while the driver is in charge.</summary>
-    public double? CurrentFanPercent { get; private set; }
+    private double? _fanPercent;
 
     private void OnFrame(ConnectorFrame f)
     {
@@ -582,10 +562,9 @@ public sealed partial class MainViewModel : Observable, IDisposable
 
     private void OnAlert(Alert a) => OnAlert(a, notify: true);
 
+    /// <summary>Shows an alert (logged already: this window's by the session, the service's by ShowServiceAlerts).</summary>
     private void OnAlert(Alert a, bool notify)
     {
-        Diag.Write(a.Severity >= AlertSeverity.Warning ? DiagLevel.Warn : DiagLevel.Info, DiagCategory.Alert, "alert",
-                   new { a.Key, severity = a.Severity.ToString(), a.Title, a.Detail, a.Since });
         var vm = new AlertViewModel(a.Key, a.Title, a.Detail, Palette.For(a.Severity));
         var existing = Alerts.FirstOrDefault(x => x.Key == a.Key);
         if (existing is not null) Alerts[Alerts.IndexOf(existing)] = vm;
@@ -610,15 +589,22 @@ public sealed partial class MainViewModel : Observable, IDisposable
         _serviceActive = active; // before OnAlert: the status it refreshes reads this, and said "All clear" under a critical card
         foreach (var a in active)
             if (!_serviceAlerts.TryGetValue("service:" + a.Key, out var was) || was != a.Severity) // worse or better: the card's colour follows
+            {
+                var shown = a with { Key = "service:" + a.Key };
+                GpuSession.LogRaised(shown);
                 // Notified only when new or worse: a Critical easing to Warning toasted again, every 30 s on a flapping sensor (review).
-                OnAlert(a with { Key = "service:" + a.Key }, notify: !_serviceAlerts.ContainsKey("service:" + a.Key) || a.Severity > was);
-        foreach (var key in _serviceAlerts.Keys.Except(now.Keys)) OnCleared(key);
+                OnAlert(shown, notify: !_serviceAlerts.ContainsKey("service:" + a.Key) || a.Severity > was);
+            }
+        foreach (var key in _serviceAlerts.Keys.Except(now.Keys))
+        {
+            GpuSession.LogCleared(key);
+            OnCleared(key);
+        }
         _serviceAlerts = now;
     }
 
     private void OnCleared(string key)
     {
-        Diag.Info(DiagCategory.Alert, "alert cleared", new { key });
         var existing = Alerts.FirstOrDefault(x => x.Key == key);
         if (existing is not null) Alerts.Remove(existing);
         RefreshStatus();
@@ -649,8 +635,18 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public void Dispose()
     {
         _timer.Stop();
-        _control.Dispose(); // power limit back after a cut, learned airflow saved, fans back to the driver
-        _sampler?.Dispose();
+        _session.Dispose(); // power limit back after a cut, learned airflow saved, fans back to the driver; the sampler stopped
         _monitor.Dispose();
     }
+}
+
+/// <summary>
+/// What <see cref="MainViewModel.Change"/> did: the settings now in force and, when something went wrong, why. Not in force
+/// (<see cref="Refused"/>): the change broke a rule and nothing changed. In force but <see cref="NotSaved"/>: settings.json
+/// can't be read or the save failed, so it holds until a restart.
+/// </summary>
+public sealed record SettingsChange(AppSettings Settings, string? Error, bool InForce)
+{
+    public string? NotSaved => InForce ? Error : null;
+    public string? Refused => InForce ? null : Error;
 }

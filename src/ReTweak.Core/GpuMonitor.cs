@@ -296,23 +296,22 @@ public sealed class GpuMonitor : IDisposable
 
     /// <summary>
     /// Sets the power limit to <paramref name="percent"/> of the card's default (clamped to what the driver
-    /// allows); 100 restores the default. Needs administrator rights. Null on success, else why it failed.
+    /// allows); 100 restores the default. Needs administrator rights.
     /// </summary>
-    public string? SetPowerLimitPercent(int gpuIndex, int percent, out double watts)
+    public CardWrite SetPowerLimitPercent(int gpuIndex, int percent, out double watts)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var d = _devices[gpuIndex];
         watts = 0;
-        if (d.Limits is not { } l) return "this card doesn't report its power limits";
+        if (d.Limits is not { } l) return CardWrite.NotSupported("this card doesn't report its power limits");
         // Never above the default, whatever asks: the settings refuse more, and this is the one place a limit is written.
         // Max/Min, not Clamp: odd driver figures (a default under its minimum) made Clamp throw, and a throw here lost an
         // emergency cut. The driver's minimum wins, so 0 % is always the lowest it takes (review, 2026-11-03).
-        watts = Math.Max(l.MinW, Math.Min(Math.Min(l.MaxW, l.DefaultW), l.DefaultW * Math.Min(percent, 100) / 100.0));
+        watts = Math.Max(l.MinW, Math.Min(Math.Min(l.MaxW, l.DefaultW), l.DefaultW * Math.Min(percent, AppSettings.PowerLimitMaxPercent) / 100.0));
         using var timer = Diag.Time("nvml.set_power_limit");
         int rc = Nvml.DeviceSetPowerManagementLimit(d.Nvml, (uint)Math.Round(watts * 1000));
-        if (rc == Nvml.Success) return null;
-        timer.Fail(Nvml.ErrorString(rc));
-        return Nvml.ErrorString(rc);
+        if (rc != Nvml.Success) timer.Fail(Nvml.ErrorString(rc));
+        return CardWrite.FromNvml(rc);
     }
 
     /// <summary>
@@ -360,17 +359,16 @@ public sealed class GpuMonitor : IDisposable
             ? $"{Part("core", core)} · {Part("memory", memory)}" : null;
     }
 
-    /// <summary>Sets the core (or memory) clock offset at P0 (MHz). Needs administrator rights. Null on success, else why it failed.</summary>
-    public string? SetClockOffset(int gpuIndex, bool memory, int mhz)
+    /// <summary>Sets the core (or memory) clock offset at P0 (MHz). Needs administrator rights.</summary>
+    public CardWrite SetClockOffset(int gpuIndex, bool memory, int mhz)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var info = Nvml.ClockOffset.For(memory ? Nvml.ClockType.Memory : Nvml.ClockType.Graphics);
         info.OffsetMhz = mhz;
         using var timer = Diag.Time("nvml.set_clock_offset");
         int rc = Nvml.DeviceSetClockOffsets(_devices[gpuIndex].Nvml, ref info);
-        if (rc == Nvml.Success) return null;
-        timer.Fail(Nvml.ErrorString(rc));
-        return Nvml.ErrorString(rc);
+        if (rc != Nvml.Success) timer.Fail(Nvml.ErrorString(rc));
+        return CardWrite.FromNvml(rc);
     }
 
     /// <summary>
@@ -401,17 +399,16 @@ public sealed class GpuMonitor : IDisposable
 
     /// <summary>
     /// Caps the core clock at <paramref name="maxMhz"/> (the card's range floor to the cap), or removes the cap with null.
-    /// Needs administrator rights. Null on success, else why it failed.
+    /// Needs administrator rights.
     /// </summary>
-    public string? SetCoreClockCap(int gpuIndex, int minMhz, int? maxMhz)
+    public CardWrite SetCoreClockCap(int gpuIndex, int minMhz, int? maxMhz)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         using var timer = Diag.Time("nvml.set_locked_clocks");
         nint h = _devices[gpuIndex].Nvml;
         int rc = maxMhz is int max ? Nvml.DeviceSetGpuLockedClocks(h, (uint)minMhz, (uint)max) : Nvml.DeviceResetGpuLockedClocks(h);
-        if (rc == Nvml.Success) return null;
-        timer.Fail(Nvml.ErrorString(rc));
-        return Nvml.ErrorString(rc);
+        if (rc != Nvml.Success) timer.Fail(Nvml.ErrorString(rc));
+        return CardWrite.FromNvml(rc);
     }
 
     /// <summary>Lowest and highest manual fan speed the driver accepts (%), or null if unknown.</summary>
@@ -423,43 +420,52 @@ public sealed class GpuMonitor : IDisposable
     public int? FanTarget(int gpuIndex, int fan) =>
         Nvml.DeviceGetTargetFanSpeed(_devices[gpuIndex].Nvml, (uint)fan, out uint pct) == Nvml.Success ? (int)pct : null;
 
-    /// <summary>Holds every fan at <paramref name="percent"/>. Returns null on success, else why it failed.</summary>
-    public string? SetFanSpeed(int gpuIndex, int percent)
+    /// <summary>
+    /// Holds every fan at <paramref name="percent"/>. A failure leaves the fans already set at it: the caller hands them all
+    /// back (<see cref="FanController"/> calls <see cref="RestoreAutoFans"/>).
+    /// </summary>
+    public CardWrite SetFanSpeed(int gpuIndex, int percent)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var d = _devices[gpuIndex];
-        if (d.FanCount == 0) return "this card reports no fans";
+        if (d.FanCount == 0) return CardWrite.NotSupported("this card reports no fans");
         for (uint f = 0; f < d.FanCount; f++)
         {
             using var timer = Diag.Time("nvml.set_fan_speed");
             if (Nvml.DeviceSetFanSpeed(d.Nvml, f, (uint)percent) is var rc && rc != Nvml.Success)
             {
                 timer.Fail(Nvml.ErrorString(rc));
-                // The fans already set go back to the driver: an error with fan 1 held at the new speed and fan 2 not left
-                // the caller thinking nothing was held (review, 2026-11-09).
-                for (uint done = 0; done < f; done++) Nvml.DeviceSetDefaultFanSpeed(d.Nvml, done);
-                return Nvml.ErrorString(rc);
+                return CardWrite.FromNvml(rc);
             }
         }
-        return null;
+        return CardWrite.Ok;
     }
 
-    /// <summary>Returns every fan to the driver's automatic curve. Null on success, else why it failed.</summary>
-    public string? RestoreAutoFans(int gpuIndex)
+    /// <summary>Returns every fan to the driver's automatic curve.</summary>
+    public CardWrite RestoreAutoFans(int gpuIndex)
     {
-        if (_disposed) return "monitor closed";
+        if (_disposed) return CardWrite.Failed("monitor closed");
         var d = _devices[gpuIndex];
-        string? error = null;
-        for (uint f = 0; f < d.FanCount; f++) // try every fan even if one fails
+        return RestoreFans(d.Nvml, d.FanCount);
+    }
+
+    /// <summary>
+    /// Every fan of one card back to the driver's curve, each tried even when one refuses: the first refusal, or Ok. Also the
+    /// watchdog's (<see cref="FanWatchdog"/>), which has no monitor.
+    /// </summary>
+    internal static CardWrite RestoreFans(nint nvml, uint fanCount)
+    {
+        var result = CardWrite.Ok;
+        for (uint f = 0; f < fanCount; f++) // try every fan even if one fails
         {
             using var timer = Diag.Time("nvml.restore_fan");
-            if (Nvml.DeviceSetDefaultFanSpeed(d.Nvml, f) is var rc && rc != Nvml.Success)
+            if (Nvml.DeviceSetDefaultFanSpeed(nvml, f) is var rc && rc != Nvml.Success)
             {
                 timer.Fail(Nvml.ErrorString(rc));
-                error ??= Nvml.ErrorString(rc);
+                if (result.IsOk) result = CardWrite.FromNvml(rc);
             }
         }
-        return error;
+        return result;
     }
 
     private readonly Dictionary<nint, ulong> _programsSeen = []; // per GPU: the newest program sample read so far (µs)
@@ -520,4 +526,25 @@ public sealed class GpuMonitor : IDisposable
         foreach (var d in _devices) d.Hotspot?.Dispose();
         Nvml.Shutdown();
     }
+}
+
+public enum CardWriteResult { Ok, NoPermission, NotSupported, Failed }
+
+/// <summary>What a write to the card did. <see cref="Text"/> is for display; <see cref="Result"/> decides what happens next.</summary>
+public readonly record struct CardWrite(CardWriteResult Result, string? Text)
+{
+    public static readonly CardWrite Ok = new(CardWriteResult.Ok, null);
+    public bool IsOk => Result == CardWriteResult.Ok;
+    public static CardWrite Denied(string text) => new(CardWriteResult.NoPermission, text);
+    public static CardWrite NotSupported(string text) => new(CardWriteResult.NotSupported, text);
+    public static CardWrite Failed(string text) => new(CardWriteResult.Failed, text);
+
+    /// <summary>An NVML return code as a result; the text is NVML's own sentence for it.</summary>
+    internal static CardWrite FromNvml(int rc) => rc switch
+    {
+        Nvml.Success => Ok,
+        Nvml.NoPermission => Denied(Nvml.ErrorString(rc)),
+        Nvml.NotSupported => NotSupported(Nvml.ErrorString(rc)),
+        _ => Failed(Nvml.ErrorString(rc)),
+    };
 }

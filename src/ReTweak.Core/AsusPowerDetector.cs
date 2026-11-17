@@ -28,6 +28,9 @@ internal sealed class AsusPowerDetector
     public static readonly string[] BoardSensorNames =
         ["VRM 1", "Core", "Memory 1", "Memory 2", "VRM 2", "Sensor 6", "Sensor 7", "Sensor 8"];
     public const int MemorySensor1 = 2, MemorySensor2 = 3;
+    /// <summary>The VRM sensors' places in <see cref="BoardSensorNames"/>: by place, not by label, so a renamed label can't
+    /// silently drop the VRM vote and limit (review, 2026-11-17).</summary>
+    public static readonly int[] VrmSensors = [0, 4];
 
     /// <summary>Reads buffer.Length bytes from a register of the chip; false if the bus said no.</summary>
     private delegate bool RegisterRead(byte register, Span<byte> buffer);
@@ -87,8 +90,8 @@ internal sealed class AsusPowerDetector
         lock (_bus)
             if (!_read(RegPins, buf)) return null;
 
-        var pins = new PinReading[6];
-        for (int i = 0; i < 6; i++)
+        var pins = new PinReading[ConnectorReading.PinCount];
+        for (int i = 0; i < ConnectorReading.PinCount; i++)
         {
             int off = (5 - i) * 4; // pin 1 is the last group, as in GPU Tweak III
             int voltsRaw = buf[off] << 8 | buf[off + 1];
@@ -102,7 +105,7 @@ internal sealed class AsusPowerDetector
 
     /// <summary>
     /// The 8 board temperatures from register 0x60, or null if the read failed. A sensor
-    /// outside -40..150 °C is reported as null (absent or glitched).
+    /// outside <see cref="Plausible.Celsius"/> is reported as null (absent or glitched).
     /// </summary>
     public IReadOnlyList<BoardTemp>? ReadBoardTemps()
     {
@@ -114,7 +117,7 @@ internal sealed class AsusPowerDetector
         for (int i = 0; i < 8; i++)
         {
             double c = (short)(buf[2 * i] << 8 | buf[2 * i + 1]) / 10.0;
-            temps[i] = new BoardTemp(BoardSensorNames[i], c is > -40 and < 150 ? c : null);
+            temps[i] = new BoardTemp(BoardSensorNames[i], Plausible.Celsius(c) ? c : null);
         }
         return temps;
     }

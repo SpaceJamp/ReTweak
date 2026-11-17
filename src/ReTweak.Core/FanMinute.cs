@@ -118,3 +118,34 @@ public sealed class FanMinute
         return summary;
     }
 }
+
+/// <summary>
+/// Energy the card used since ReTweak started, from its own counter. A driver restart starts the counter again: what was
+/// used before it is kept (a reset 2 h into 3 h showed 1 h, review 2026-11-02).
+/// </summary>
+public sealed class SessionEnergy
+{
+    private ulong? _first; // the card's energy counter at this session's first reading (mJ)
+    private ulong _last;
+    private ulong _before; // used before the driver last restarted its counter (mJ)
+    private long _startedAt;
+
+    /// <summary>One reading of the counter (mJ; null without one) at <paramref name="nowMs"/> (monotonic, ms).</summary>
+    public void Add(ulong? millijoules, long nowMs)
+    {
+        if (millijoules is not ulong mj) return;
+        if (_first is null) (_first, _startedAt) = (mj, nowMs);
+        else if (mj < _last)
+        {
+            _before += _last - _first.Value;
+            _first = mj;
+        }
+        _last = mj;
+    }
+
+    /// <summary>Energy used since the first reading (Wh); null when the card has no counter.</summary>
+    public double? Wh => _first is ulong first ? (_before + _last - first) / 3.6e6 : null;
+
+    /// <summary>Minutes since the first reading.</summary>
+    public double Minutes(long nowMs) => (nowMs - _startedAt) / 60000.0;
+}
