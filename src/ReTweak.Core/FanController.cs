@@ -23,7 +23,7 @@ public sealed partial class FanController : IDisposable
     /// <summary>The safety net creeps the speed up by this much per second while it's still too hot.</summary>
     private const double AssistCreepPerSecond = 2;
 
-    private readonly Func<int, FanWrite> _set;
+    private readonly Func<int, CardWrite> _set;
     private readonly Func<string?> _restore;
     private bool _restorePending; // the driver refused to take the fans back: they may still be at ReTweak's speed
     private TimeSpan _restoreRefusedAt;
@@ -140,11 +140,11 @@ public sealed partial class FanController : IDisposable
 
     /// <param name="learned">What Auto learned about this card last time (<see cref="AirflowStore.Load"/>), or null for nothing.</param>
     public FanController(GpuMonitor monitor, int gpuIndex, LearnedState? learned = null)
-        : this(p => monitor.SetFanSpeed(gpuIndex, p), () => monitor.RestoreAutoFans(gpuIndex),
+        : this(p => monitor.SetFanSpeed(gpuIndex, p), () => monitor.RestoreAutoFans(gpuIndex).Text,
                () => monitor.FanTarget(gpuIndex, 0), monitor.FanSpeedRange(gpuIndex) ?? (0, 100), learned: learned) { }
 
     /// <summary>For simulations: plug in your own fan writes and, optionally, a clock.</summary>
-    public FanController(Func<int, FanWrite> set, Func<string?> restore, Func<int?> readTarget, (int Min, int Max) range,
+    public FanController(Func<int, CardWrite> set, Func<string?> restore, Func<int?> readTarget, (int Min, int Max) range,
                          Func<TimeSpan>? clock = null, LearnedState? learned = null)
     {
         _set = set;
@@ -256,6 +256,7 @@ public sealed partial class FanController : IDisposable
         _lastTick = now;
         _ticks++;
         if (o.Mode != FanMode.Smart) SmartTargetC = null;
+        SmartInputC = null;
         (ChartTargetC, ChartCeilingC) = (null, null); // only a tick that reaches Auto's steering draws them (blocked, no reading: none)
         // Before any early return: PowerEmergency ends a cut only when this goes false, and a stale "true" left
         // there by an early return kept a cut on for good after a switch to Driver mode (audit, 2026-10-22).
@@ -285,6 +286,7 @@ public sealed partial class FanController : IDisposable
         }
 
         InputScale? input = o.Mode == FanMode.Smart ? SmartSource(o, temps) : null;
+        SmartInputC = input?.Reading;
         var (source, sourceName) = input is { } scale ? (scale.Reading, scale.Name) : SourceTemp(o, temps);
         if (input is { } changed && changed.Kind != _smartInput)
         {
@@ -374,11 +376,11 @@ public sealed partial class FanController : IDisposable
         _overrides = _recentOverrides.Count(o => o);
         if (write == _applied && !overridden) return null;
 
-        if (_set(write) is { Result: not FanWriteResult.Ok } failed)
+        if (_set(write) is { Result: not CardWriteResult.Ok } failed)
         {
             string error = failed.Text ?? "fan write failed";
             _blocked = error;
-            _blockedByPermission = failed.Result == FanWriteResult.NoPermission;
+            _blockedByPermission = failed.Result == CardWriteResult.NoPermission;
             _blockedAt = _clock();
             ResetHeld();
             SmartWriteFailed();

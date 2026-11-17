@@ -81,6 +81,8 @@ public sealed partial class FanController
     private long _modelLastTick;     // the tick _modelLastC is from
     /// <summary>The target Auto steers towards right now, on its steering input's scale (before easing); null outside Auto.</summary>
     public double? SmartTargetC { get; private set; }
+    /// <summary>Auto's input this tick (hotspot, average or core, as it picked it); null on a tick that didn't read one, or outside Auto.</summary>
+    public double? SmartInputC { get; private set; }
     /// <summary>Auto's target and hotspot ceiling on the chart's x axis (its input; Curve style's offset without a
     /// hotspot), from its last tick; null outside Auto or without the readings.</summary>
     public double? ChartTargetC { get; private set; }

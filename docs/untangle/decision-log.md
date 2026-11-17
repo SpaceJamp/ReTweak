@@ -138,3 +138,54 @@ Left for later:
   setter side).
 - Curve style still runs the PI every tick in the background (needed for the bumpless limit start); the power hold
   is not a HeldHigh (it decays, not eases); "8 °C" in docs/comments, status helpers, live chart properties: F4 / Phase 7.
+
+### Phase 2 (2026-11-16): card control, F6, F7, F5 setter side
+Done. Both projects build; --simulate runs 270 scenarios, all pass (268 before: 2 static-helper checks became knob tests, and 2
+regression checks were added; each new one was run against the old code and failed there).
+- F5 (setter side): `CardWrite` (Ok / NoPermission / NotSupported / Failed + display text, from the NVML code) replaces
+  `FanWrite` and the `string?` errors of SetPowerLimitPercent, SetClockOffset, SetCoreClockCap, SetFanSpeed and
+  RestoreAutoFans. Logs keep the text in their `error` field. FanWatchdog.RestoreAllFans uses the monitor's restore
+  (`GpuMonitor.RestoreFans`, every fan tried even when one refuses) instead of its own NVML loop.
+- F6 (CardKnobs.cs): `ICard` (`MonitorCard` for a real card, a fake in the simulation), and one object per value:
+  `PowerLimitKnob` (applied, the power-held marker and its start adoption, the cut with its 5 s retry, the sleep re-write,
+  the give-back at exit; the one power-limit write path: Apply, Tick, the cut, sleep and Dispose all go through it),
+  `ClockCapKnob` (applied/clamped/source, the cap marker read once at start and then kept in memory), `ClockOffsetKnob`
+  (core, memory; start adoption only with our cap marker). `ClockKnobs` holds the three in the one safe order, the retry
+  timer (10 s / 5 min) and the one rule `CoreOffsetFor(settings, capOn)`.
+- F7: `GpuSession` (Core) owns the AlertEngine, ConnectorSampler and GpuControl for one GPU, wires `Connector`, and ticks
+  Sample → BoardWatts → ProcessGpu → control Tick. The app's PollGpu, the CLI's --run and --alerts call it (--alerts with
+  `control: false`). One alert log: `GpuSession.LogRaised/LogCleared` ("alert" Warn/Info, "alert cleared"), also used for
+  the app's mirrored service alerts; the CLI keeps its console lines. `ReleaseOnExit` gives --run the app's
+  ProcessExit + UnhandledException hand-back. The app reads the Linux service status once per tick, before the tiles.
+- GpuControl split: `LearnedKeeper` (AirflowStore.cs: load + "no learned curves" note, 10-minute save, exit save, reset),
+  `DriverErrorWatch` (Xid / event-log polling, cursor, notify rule), `FanMinuteLog` (curve decisions, curve minute, minute,
+  model minute, PCIe warning, ModelAccuracy), `SessionEnergy` (FanMinute.cs, one formula). GpuControl keeps the knobs, the
+  cuts and the order of a tick. The model minute takes Auto's input per tick from the controller (`SmartInputC`, beside
+  `SmartTargetC`) instead of re-deriving it from the minute's summary.
+- GpuControl has a second constructor for the simulation (card, claim, fans, folder, wall clock, ticks, event log).
+
+Bugs fixed / behaviour changes (all fall out of the change):
+- A GPU without fans now gets the sleep re-apply, the cap/offset retries, the driver-error checks, the per-tick power
+  limit hold and the session energy; it returned before them (control.md 5). Its power guard runs as before (in control only).
+- The tick's retry compared a positive core offset with the setting even without the undervolt's cap (the drifted copy):
+  a +200 left on the card while the cap was refused was never retried down to 0. It now uses the same rule as Apply.
+- The cap marker is read once at start and then follows the writes in memory: a marker file that couldn't be written no
+  longer makes a cap ReTweak set look absent after sleep.
+- Alert log lines: --run wrote "alert raised" at Error/Warn without `Since`; it now writes the app's "alert" at Warn/Info.
+  --alerts now logs alerts too (it logged none).
+- --run hands the fans and power back on an unhandled exception (it had only ProcessExit).
+- The app's clock-cap tile showed the Linux service's cap a tick late; the CoreClockCap / session energy tiles now show
+  this tick's (the control tick runs before the tiles, not after).
+- Model minute `steeringAvgC`/its max: the average of Auto's own per-tick input, not of the minute's core/hotspot/average
+  columns; the same value when the input didn't change kind within the minute.
+
+Left for later:
+- GpuSession isn't tested without hardware: it needs a GpuMonitor (NVML); its parts (knobs, GpuControl on a fake card)
+  are. A monitor interface belongs with the sensor interfaces (F12, Phase 6).
+- Marker files are still named by the device-list position (control.md 1); the claim (ControlClaim, control.md 4), the
+  activity-override helper (control.md 3) and `Connector` as a settable property stay: not in this phase's list.
+- AlertEngine's key-prefix protocol (IsConnectorDanger) is Phase 3; the app's other service-status uses and the shutdown
+  owner are Phase 5.
+- Review of phase 2 found one regression, fixed: the periodic learned save had lost its InControl guard (an unelevated
+  window would have saved its stale copy over the controller's files every 10 minutes). Also unlisted but equivalent:
+  --run now polls in the app's order (Sample, BoardWatts, ProcessGpu, Tick) and disposes control before the sampler.

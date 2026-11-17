@@ -341,9 +341,9 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
             Console.WriteLine("Another ReTweak is controlling the fans: left to it.");
             return 1;
         }
-        var err = monitor.RestoreAutoFans(gpu.Index);
-        Console.WriteLine(err is null ? "Fans are back on the driver's automatic curve." : $"Couldn't restore automatic fans: {err}");
-        return err is null ? 0 : 1;
+        var restore = monitor.RestoreAutoFans(gpu.Index);
+        Console.WriteLine(restore.IsOk ? "Fans are back on the driver's automatic curve." : $"Couldn't restore automatic fans: {restore.Text}");
+        return restore.IsOk ? 0 : 1;
     }
 
     // --run: the saved settings, power limit included. --fan <mode>: a quick test with defaults (power left alone).
@@ -389,35 +389,24 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
 
     if (Duration(args) is not { } duration) return 1;
 
-    using var control = new GpuControl(monitor, gpu.Index); // the same loop as the app: fans, power limit, emergency cut
+    // The same loop as the app: fans, power limit, emergency cut, and the app's alerts, headless: temperatures and die
+    // spread every tick, the connector pins when the card has the sensor.
+    using var session = new GpuSession(monitor, gpu.Index, settings.Alerts);
+    var control = session.Control!; // a controlling session
     if (GpuControl.CanWrite && !control.InControl)
     {
         Console.WriteLine("Another ReTweak (the app, the service or another --run / --fan) is controlling the fans and power. Stop it first.");
         return 1;
     }
     control.Notice += (title, text) => Console.WriteLine($"*** {title}: {text}");
-    control.Apply(settings);
-
-    // The app's alerts, headless: temperatures and die spread every tick, the connector pins when the card has the sensor.
-    var alerts = new AlertEngine(settings.Alerts);
-    alerts.Raised += a =>
-    {
-        Console.WriteLine($"{DateTime.Now:HH:mm:ss}  ALERT {a.Severity}: {a.Title} - {a.Detail}");
-        Diag.Write(a.Severity == AlertSeverity.Critical ? DiagLevel.Error : DiagLevel.Warn, DiagCategory.Alert, "alert raised",
-                   new { a.Key, severity = a.Severity.ToString(), a.Title, a.Detail });
-    };
-    alerts.Cleared += key =>
-    {
-        Console.WriteLine($"{DateTime.Now:HH:mm:ss}  alert cleared: {key}");
-        Diag.Info(DiagCategory.Alert, "alert cleared", new { key });
-    };
-    using var connector = monitor.HasConnectorSensor(gpu.Index) ? new ConnectorSampler(monitor, gpu.Index, alerts) : null;
-    connector?.Start();
-    if (connector is not null) control.Connector = alerts; // ConnectorPowerCut acts on these
+    session.Apply(settings);
+    session.AlertRaised += a => Console.WriteLine($"{DateTime.Now:HH:mm:ss}  ALERT {a.Severity}: {a.Title} - {a.Detail}");
+    session.AlertCleared += key => Console.WriteLine($"{DateTime.Now:HH:mm:ss}  alert cleared: {key}");
+    session.Start();
     var done = new ManualResetEventSlim();
     Console.CancelKeyPress += (_, e) => { e.Cancel = true; done.Set(); };
     AppDomain.CurrentDomain.ProcessExit -= ShutdownLog;
-    AppDomain.CurrentDomain.ProcessExit += (_, _) => control.Dispose(); // console closed: still hand the fans back
+    session.ReleaseOnExit(); // console closed, or a throw in the loop: still hand the fans back
     AppDomain.CurrentDomain.ProcessExit += ShutdownLog;
 
     Console.WriteLine($"Controlling {gpu.Name} fans ({options.Mode}, failsafe {options.FailsafeTempC:F0} °C" +
@@ -444,20 +433,17 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
             {
                 usingFollowed = true;
                 settings = fresh;
-                control.Apply(settings);
-                alerts.Options = settings.Alerts;
+                session.Apply(settings);
                 Console.WriteLine($"{DateTime.Now:HH:mm:ss}  settings changed in the window: applied ({settings.Fans.Mode}, power limit {settings.PowerLimitPercent} %)");
                 Diag.Info(DiagCategory.Settings, "settings followed from the window", new { file = follow, problems = why });
             }
         }
-        var s = monitor.Sample(gpu.Index, includeConnector: false);
-        if (connector is not null) connector.BoardWatts = s.PowerWatts; // idle or not, for a frozen-connector check
-        var st = control.Tick(s)!; // a GPU with fans: picked above
-        alerts.ProcessGpu(s);
+        var (s, fanStatus) = session.Tick();
+        var st = fanStatus!; // a GPU with fans: picked above
         if (saved && OperatingSystem.IsLinux() && GpuControl.CanWrite && control.InControl)
             ServiceLink.WriteStatus(new(DateTime.UtcNow, BuildInfo.Display, st.Mode, st.Text,
                 control.EmergencyActive || control.ConnectorCutActive ? AlertSeverity.Critical : st.Severity,
-                settings.PowerLimitPercent, control.EmergencyActive || control.ConnectorCutActive, usingFollowed ? follow : null, alerts.Active, control.CoreClockCap));
+                settings.PowerLimitPercent, control.EmergencyActive || control.ConnectorCutActive, usingFollowed ? follow : null, session.Alerts.Active, control.CoreClockCap));
         // To a terminal, every second; to a log (the systemd journal), only when the status changes.
         if (!Console.IsOutputRedirected || st.Text != lastText)
             Console.WriteLine($"{DateTime.Now:HH:mm:ss}  core {s.CoreTempC:F1} °C  fans {string.Join("/", s.FanPercents.Select(f => $"{f}%"))}  {st.Text}");
@@ -481,8 +467,10 @@ static void RunAlerts(GpuMonitor monitor, string[] args)
     if (Duration(args) is not { } duration) { Environment.ExitCode = 1; return; }
     var log = logIdx >= 0 ? new CsvLogger(args[logIdx + 1]) : null;
 
-    using var sampler = new ConnectorSampler(monitor, gpu.Index, log: log);
-    sampler.Alerts.Raised += a =>
+    // Watching only: the connector's alerts at their defaults, nothing written to the card.
+    using var session = new GpuSession(monitor, gpu.Index, alerts: null, control: false, connectorLog: log);
+    var sampler = session.Sampler!; // a GPU with the sensor: picked above
+    session.AlertRaised += a =>
     {
         Console.ForegroundColor = a.Severity == AlertSeverity.Critical ? ConsoleColor.Red : ConsoleColor.Yellow;
         Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff}  {a.Severity}: {a.Title} - {a.Detail}");
@@ -491,7 +479,7 @@ static void RunAlerts(GpuMonitor monitor, string[] args)
         if (a.Severity == AlertSeverity.Critical) Task.Run(() => { if (OperatingSystem.IsWindows()) Console.Beep(1200, 300); });
     };
     sampler.Error += ex => Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff}  sampler error (still running): {ex.Message}");
-    sampler.Alerts.Cleared += k => Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff}  cleared: {k}");
+    session.AlertCleared += k => Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff}  cleared: {k}");
 
     var lastPrint = DateTime.MinValue;
     sampler.FrameReceived += f =>
@@ -522,7 +510,7 @@ static void RunAlerts(GpuMonitor monitor, string[] args)
 
     Console.WriteLine($"Monitoring {gpu.Name} connector. Ctrl+C to stop." + (log is null ? "" : " Logging to CSV.") +
                       (duration == Timeout.InfiniteTimeSpan ? "" : $" Stopping after {duration.TotalSeconds:F0} s."));
-    sampler.Start();
+    session.Start();
     var done = new ManualResetEventSlim();
     Console.CancelKeyPress += (_, e) => { e.Cancel = true; done.Set(); };
 
@@ -530,9 +518,7 @@ static void RunAlerts(GpuMonitor monitor, string[] args)
     var started = System.Diagnostics.Stopwatch.StartNew();
     while (!done.Wait(1000) && (duration == Timeout.InfiniteTimeSpan || started.Elapsed < duration))
     {
-        var s = monitor.Sample(gpu.Index, includeConnector: false);
-        sampler.BoardWatts = s.PowerWatts; // idle or not, for a frozen-connector check
-        sampler.Alerts.ProcessGpu(s); // core / memory temperature alerts
+        var (s, _) = session.Tick(); // core / memory temperature alerts too
         gpuLog?.WriteLine(string.Join(",", DateTime.Now.ToString("O"), s.PowerWatts?.ToString("F1", inv), s.PowerLimitWatts?.ToString("F0", inv),
                                       s.CoreTempC?.ToString("F2", inv), s.CoreClockMhz, s.MemoryClockMhz, s.GpuUtilization,
                                       s.MemoryTempC?.ToString("F0", inv), s.HotspotC?.ToString("F2", inv),

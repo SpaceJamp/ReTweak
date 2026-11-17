@@ -757,7 +757,7 @@ static class Simulate
         bool Starts(SmartInput? learnedOn, Action<FanController> then)
         {
             var at = TimeSpan.Zero;
-            using var fc = new FanController(_ => FanWrite.Ok, () => null, () => null, (30, 100), () => at,
+            using var fc = new FanController(_ => CardWrite.Ok, () => null, () => null, (30, 100), () => at,
                 new LearnedState(null, null, null, new Dictionary<ActivityKind, double[]> { [ActivityKind.Gaming] = learnedPts }, learnedOn)); // as GpuControl: load, then settings
             then(fc);
             return fc.CurveCopy(ActivityKind.Gaming).SequenceEqual(learnedPts);
@@ -838,14 +838,7 @@ static class Simulate
               topSum?.TopC == 80 && topReport is [{ TopC: 80 }] && topText.ToString().Contains("80°"), topText.ToString().Trim());
         // Audit, 2026-11-11.
         var auditGame = new ActivitySample(95, 50, 0, 0, 0.65, true, "Frostpunk");
-        Check("Start: an offset left on the card counts as applied, so a 0 set meanwhile is written before the cap comes off",
-              GpuControl.LeftOnCard(200, ours: true) == 200 && GpuControl.LeftOnCard(0, true) is null && GpuControl.LeftOnCard(null, true) is null
-              && GpuControl.LeftOnCard(200, ours: false) is null, // another tool's offset (no cap marker of ours) is left alone
-              $"ours +200 -> {GpuControl.LeftOnCard(200, true)}, 0 -> {GpuControl.LeftOnCard(0, true)?.ToString() ?? "none"}, another tool's -> {GpuControl.LeftOnCard(200, false)?.ToString() ?? "none"}");
-        Check("Power cut: written when it starts, and again every 5 s while on after the driver refused it",
-              GpuControl.WriteCut(true, true, false, false) && GpuControl.WriteCut(false, true, true, true) && !GpuControl.WriteCut(false, true, true, false)
-              && !GpuControl.WriteCut(false, true, false, true) && !GpuControl.WriteCut(false, false, true, true),
-              "start, refused-and-on when due; not before the retry is due, done-and-on or off");
+        KnobCheck();
         var nanFans = new FakeFans();
         using (var fc = nanFans.Make(gamingOpts, range: (30, 100)))
         {
@@ -943,7 +936,7 @@ static class Simulate
         {
             var lobby = new FanTemps(44, 50, null, 50.5, 0.1, Activity: new ActivitySample(10, 5, 0, 0, 0.1, false, "RobloxPlayerBeta"));
             for (int t = 0; t < 10; t++) { refusedFans.Now += TimeSpan.FromSeconds(1); fc.Tick(lobby); }
-            refusedFans.Refuse = FanWrite.Failed("driver reset");
+            refusedFans.Refuse = CardWrite.Failed("driver reset");
             for (int t = 0; t < 10; t++) { refusedFans.Now += TimeSpan.FromSeconds(1); fc.Tick(lobby with { CoreC = 58, HotspotC = 64, HotspotMaxC = 64.5 }); } // warmer: a new speed to write
             Check("Chart: after a refused write the curve to show is still the lobby's (Desktop's), not Unknown's",
                   fc.Status.Curve is null && fc.CurveActivity == ActivityKind.Desktop, $"status curve {(fc.Status.Curve is null ? "none" : "set")}, curve activity {fc.CurveActivity}");
@@ -1031,7 +1024,7 @@ static class Simulate
         Check("Curve: takes over from wherever the driver had the fans, then ramps at 5 %/s",
               takeover.FanPercent.Select((f, i) => Math.Abs(f - (55 + 5 * (i + 1)))).Max() <= 1 && takeover.Statuses[^1].Text.Contains("curve"),
               $"driver at 55% -> {string.Join(", ", takeover.FanPercent)} %; \"{takeover.Statuses[^1].Text}\"");
-        var curveDenied = new FakeFans { Refuse = FanWrite.Denied("needs administrator rights") };
+        var curveDenied = new FakeFans { Refuse = CardWrite.Denied("needs administrator rights") };
         using (var fc = curveDenied.Make(gamingOpts, range: (30, 100)))
         {
             FanStatus last = fc.Status;
@@ -1039,7 +1032,7 @@ static class Simulate
             Check("Curve: a permission error isn't retried, and the status asks for administrator rights",
                   curveDenied.Writes == 1 && last.NeedsAdmin, $"{curveDenied.Writes} write attempt(s) in 90 s; needs admin {last.NeedsAdmin}: \"{last.Text}\"");
         }
-        var curveFlaky = new FakeFans { Refuse = FanWrite.Failed("GPU is lost") };
+        var curveFlaky = new FakeFans { Refuse = CardWrite.Failed("GPU is lost") };
         using (var fc = curveFlaky.Make(gamingOpts, range: (30, 100)))
         {
             curveFlaky.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(55, 62, null, 62.5, 0.65, Activity: Game(0)));
@@ -1050,7 +1043,7 @@ static class Simulate
             Check("Curve: a hotspot failsafe right after a failed write still goes to full speed", waiting && curveFlaky.Speed == 100,
                   $"waiting before {waiting}; {curveFlaky.Speed?.ToString() ?? "driver"}%: {hot.Text}");
         }
-        var coreFlaky = new FakeFans { Refuse = FanWrite.Failed("GPU is lost") };
+        var coreFlaky = new FakeFans { Refuse = CardWrite.Failed("GPU is lost") };
         using (var fc = coreFlaky.Make(gamingOpts, range: (30, 100)))
         {
             coreFlaky.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(55, 62, null, 62.5, 0.65, Activity: Game(0)));
@@ -1115,11 +1108,11 @@ static class Simulate
         public int? Speed;            // null = driver's automatic curve
         public int DriverSpeed = 35;  // what the driver's own curve is running at
         public int Writes, Restores;
-        public FanWrite? Refuse;
+        public CardWrite? Refuse;
         public int? ForeignTarget;    // another program's speed, if one is fighting
         public TimeSpan Now;
         public FanController Make(FanOptions o, (int, int)? range = null, LearnedState? learned = null) => new(
-            p => { Writes++; if (Refuse is { } refused) return refused; Speed = p; return FanWrite.Ok; },
+            p => { Writes++; if (Refuse is { } refused) return refused; Speed = p; return CardWrite.Ok; },
             () => { Restores++; Speed = null; return null; },
             () => ForeignTarget ?? Speed ?? DriverSpeed, range ?? (0, 100), () => Now, learned) { Options = o };
 
@@ -1129,6 +1122,142 @@ static class Simulate
             Now += TimeSpan.FromSeconds(1);
             return fc.Tick(new FanTemps(core, hotspot, memory));
         }
+    }
+
+    /// <summary>A card for the knob tests: what was written to it (refused writes too), and what its driver refuses.</summary>
+    private sealed class FakeCard(int index) : ICard
+    {
+        public int Index => index;
+        public string Name => "Simulated card";
+        public bool OneOfSeveral => false;
+        public PowerLimits? PowerLimits { get; } = new(250, 400, 360);
+        public int? RatedBoost { get; init; }
+        public int? CoreOffset = 0, MemoryOffset = 0; // on the card (MHz)
+        public int? Cap;                              // on the card (MHz), null for none
+        public bool RefusePower, RefuseCap, RefuseOffset;
+        public readonly List<string> Writes = [];
+        public readonly Queue<ulong> Xids = new();
+        public int Count(string what) => Writes.Count(w => w.StartsWith(what));
+        public CardWrite SetPowerLimitPercent(int percent, out double watts)
+        {
+            watts = Math.Max(250, 360 * Math.Min(percent, 100) / 100.0);
+            Writes.Add($"power {percent}");
+            return RefusePower ? CardWrite.Failed("refused") : CardWrite.Ok;
+        }
+        public (int Offset, int Min, int Max)? ClockOffset(bool memory) => (memory ? MemoryOffset : CoreOffset) is int o ? (o, -1000, 1000) : null;
+        public CardWrite SetClockOffset(bool memory, int mhz)
+        {
+            Writes.Add($"{(memory ? "memory" : "core")} {mhz}");
+            if (RefuseOffset) return CardWrite.Failed("refused");
+            if (memory) MemoryOffset = mhz; else CoreOffset = mhz;
+            return CardWrite.Ok;
+        }
+        public (int Min, int Max)? CoreClockRange() => (180, 3090);
+        public CardWrite SetCoreClockCap(int minMhz, int? maxMhz)
+        {
+            Writes.Add(maxMhz is int m ? $"cap {m}" : "cap off");
+            if (RefuseCap) return CardWrite.Failed("refused");
+            Cap = maxMhz;
+            return CardWrite.Ok;
+        }
+        public ulong? NextXid() => Xids.Count > 0 ? Xids.Dequeue() : null;
+    }
+
+    /// <summary>The control claim, as the ReTweak in control holds it.</summary>
+    private sealed class HeldClaim : IDisposable { public void Dispose() { } }
+
+    /// <summary>The values ReTweak holds on the card, on a fake card: what an earlier run left, the cut's retries, a fanless card's upkeep.</summary>
+    private static void KnobCheck()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), $"retweak-sim-knobs-{Environment.ProcessId}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            long ms = 0;
+            string CapMarker(int index) => Path.Combine(folder, $"clock-cap-held-{index}.txt");
+            var noCap = new AppSettings { CapAtRatedBoost = false };
+            // Our cap's marker there: the +200 the undervolt left is ours. 0 on the card, or no reading: nothing to adopt.
+            var ours = new FakeCard(1) { CoreOffset = 200 };
+            var zero = new FakeCard(2) { CoreOffset = 0 };
+            var unread = new FakeCard(3) { CoreOffset = null };
+            var theirs = new FakeCard(4) { CoreOffset = 200 }; // another tool's offset: no cap marker of ours
+            foreach (var card in new[] { ours, zero, unread }) File.WriteAllText(CapMarker(card.Index), "1");
+            foreach (var card in new[] { ours, zero, unread, theirs })
+                using (var control = new GpuControl(card, new HeldClaim(), null, folder, ticks: () => ms)) control.Apply(noCap);
+            Check("Start: an offset left on the card counts as applied, so a 0 set meanwhile is written before the cap comes off",
+                  ours.Writes.SequenceEqual(["core 0", "cap off"]) && zero.Writes.SequenceEqual(["cap off"]) && unread.Writes.SequenceEqual(["cap off"])
+                  && theirs.Writes.Count == 0 && !File.Exists(CapMarker(ours.Index)),
+                  $"ours +200: {string.Join(", ", ours.Writes)}; 0: {string.Join(", ", zero.Writes)}; no reading: {string.Join(", ", unread.Writes)}; " +
+                  $"another tool's: {(theirs.Writes.Count == 0 ? "left alone" : string.Join(", ", theirs.Writes))}");
+
+            // The cut: written when it starts, again every 5 s while on after the driver refused it; not when done, or off.
+            var cutCard = new FakeCard(5) { RefusePower = true };
+            var power = new PowerLimitKnob(cutCard, Path.Combine(folder, "power-held-5.txt"), inControl: true, () => ms);
+            bool startRefused = power.Cut(starts: true, active: true) is { IsOk: false } && power.CutFailed && !power.CutOnCard;
+            ms += 1000;
+            bool notYetDue = power.Cut(false, true) is null;
+            ms += 4000;
+            bool offWhenDue = power.Cut(false, active: false) is null;
+            cutCard.RefusePower = false;
+            bool retried = power.Cut(false, true) is { IsOk: true } && power.CutOnCard && power.CutWatts == 250;
+            ms += 5000;
+            bool doneStays = power.Cut(false, true) is null;
+            bool notOurs = new PowerLimitKnob(new FakeCard(6), Path.Combine(folder, "power-held-6.txt"), inControl: false, () => ms).Cut(true, true) is null;
+            Check("Power cut: written when it starts, and again every 5 s while on after the driver refused it",
+                  startRefused && notYetDue && offWhenDue && retried && doneStays && notOurs && cutCard.Count("power 0") == 2,
+                  $"start refused {startRefused}; not before 5 s {notYetDue}; off {offWhenDue}; retried at 5 s {retried}; done stays {doneStays}; " +
+                  $"not in control {notOurs}; {cutCard.Count("power 0")} writes");
+
+            // One rule for a positive core offset: only under the undervolt's cap. With the cap refused, a +200 an earlier run
+            // left (our marker) is retried down to 0, not left uncapped because the setting asks for +200 (the retry's copy of
+            // the rule skipped the cap).
+            var uv = new AppSettings { UndervoltEnabled = true, CoreClockOffsetMhz = 200, CapAtRatedBoost = false };
+            var left = new FakeCard(7) { CoreOffset = 200, RefuseCap = true, RefuseOffset = true };
+            File.WriteAllText(CapMarker(left.Index), "1");
+            using (var control = new GpuControl(left, new HeldClaim(), null, folder, ticks: () => ms, eventLog: _ => []))
+            {
+                control.Apply(uv);
+                int afterStart = left.Count("core ");
+                var snap = new GpuSnapshot(DateTime.Now, new GpuInfo(7, "Simulated card", 0, 0, 0, 0), 50, null, null, null, null, 100, 360, [], null, null, null);
+                ms += 1000;
+                control.Tick(snap);
+                int afterRetry = left.Count("core ");
+                left.RefuseOffset = false;
+                ms += 300_000;
+                control.Tick(snap);
+                Check("Clocks: a positive core offset left without the undervolt's cap is retried down to 0",
+                      afterStart == 1 && afterRetry == 2 && left.CoreOffset == 0 && left.Cap is null,
+                      $"core writes: {afterStart} at start, {afterRetry} after the first retry; on the card now {left.CoreOffset:+0;-0;0} MHz, cap {left.Cap?.ToString() ?? "none"}");
+            }
+
+            // A card without fans still gets the card's upkeep: the cap retried, written again after sleep, driver errors read.
+            DateTime wall = new(2026, 11, 16, 12, 0, 0, DateTimeKind.Utc);
+            int logReads = 0;
+            var bare = new FakeCard(8) { RatedBoost = 2760, CoreOffset = -90, RefuseCap = true };
+            string? notice = null;
+            using (var control = new GpuControl(bare, new HeldClaim(), null, folder, () => wall, () => ms,
+                       since => { logReads++; return [new(wall, "nvlddmkm", "Xid 79")]; }))
+            {
+                control.Notice += (title, _) => notice ??= title;
+                control.Apply(new AppSettings { CapAtRatedBoost = true });
+                var snap = new GpuSnapshot(DateTime.Now, new GpuInfo(8, "Simulated card", 0, 0, 0, 0), 50, null, null, null, null, 100, 360, [], null, null, null);
+                if (OperatingSystem.IsLinux()) bare.Xids.Enqueue(79);
+                bool fanless = control.Fan is null && control.Tick(snap) is null;
+                for (int t = 0; t < 70; t++) { wall += TimeSpan.FromSeconds(1); ms += 1000; control.Tick(snap); }
+                int capRetries = bare.Count("cap ");
+                bare.RefuseCap = false;
+                wall += TimeSpan.FromMinutes(2); // asleep: the wall clock runs on, the ticks don't
+                ms += 1000;
+                control.Tick(snap);
+                bool reapplied = bare.Count("cap ") == capRetries + 1 && bare.Cap == 2760 && control.CoreClockCap == 2760;
+                bool errorsRead = notice == "ReTweak: NVIDIA driver error" && (OperatingSystem.IsLinux() || logReads >= 2);
+                Check("No fans: the cap is retried, written again after sleep, and driver errors are read (they stopped at the missing fans)",
+                      fanless && capRetries == 2 && reapplied && errorsRead,
+                      $"cap writes before sleep {capRetries} (1 at start + 1 retry), after sleep {(reapplied ? "written again" : "not written")}; " +
+                      $"driver error notice {notice ?? "none"}, event log read {logReads}x");
+            }
+        }
+        finally { Directory.Delete(folder, recursive: true); }
     }
 
     private static void Check(string name, bool pass, string detail)
@@ -1184,7 +1313,7 @@ static class Simulate
             Check("Temperature reading back", fake.Speed == 48, $"curve resumed at {fake.Speed}%");
         }
 
-        fake = new FakeFans { Refuse = FanWrite.Denied("needs administrator rights") };
+        fake = new FakeFans { Refuse = CardWrite.Denied("needs administrator rights") };
         using (var fc = fake.Make(curve))
         {
             var st = fake.Tick(fc, 60);
@@ -1328,7 +1457,7 @@ static class Simulate
             var st = fake.Tick(fc, 70, memory: 101);
             Check("Auto: memory failsafe (100 °C) jumps to full speed", fake.Speed == 100, st.Text);
         }
-        fake = new FakeFans { Refuse = FanWrite.Denied("needs administrator rights") };
+        fake = new FakeFans { Refuse = CardWrite.Denied("needs administrator rights") };
         using (var fc = fake.Make(auto))
         {
             var st = fake.Tick(fc, 70, hotspot: 97);
@@ -1413,7 +1542,7 @@ static class Simulate
                                      Func<int, SmartStyle>? style = null)
     {
         const double ambient = 30, heatCapacity = 150, powerLimit = 400;
-        var fake = new FakeFans { DriverSpeed = driverSpeed, Refuse = refuse ? FanWrite.Denied("needs administrator rights") : null };
+        var fake = new FakeFans { DriverSpeed = driverSpeed, Refuse = refuse ? CardWrite.Denied("needs administrator rights") : null };
         var rng = new Random(42);
         var run = new PlantRun([], [], [], []);
         double hot = startC;
@@ -1541,8 +1670,8 @@ static class Simulate
         int notices = 0;
         TimeSpan? last = null;
         for (int sec = 0; sec < 900; sec++)
-            if (GpuControl.NotifyDriverError(false, -90, 0, TimeSpan.FromSeconds(sec), last)) { notices++; last = TimeSpan.FromSeconds(sec); }
-        bool noOffsets = GpuControl.NotifyDriverError(false, 0, 0, TimeSpan.Zero, null), fromBefore = GpuControl.NotifyDriverError(true, -90, 0, TimeSpan.Zero, null);
+            if (DriverErrorWatch.NotifyDriverError(false, -90, 0, TimeSpan.FromSeconds(sec), last)) { notices++; last = TimeSpan.FromSeconds(sec); }
+        bool noOffsets = DriverErrorWatch.NotifyDriverError(false, 0, 0, TimeSpan.Zero, null), fromBefore = DriverErrorWatch.NotifyDriverError(true, -90, 0, TimeSpan.Zero, null);
         Check("Driver errors: one notification per 10 minutes in a flood, none without offsets or from before the start",
               notices == 2 && !noOffsets && !fromBefore, $"{notices} in 15 min of Xids; without offsets {noOffsets}; from before {fromBefore}");
 
@@ -2080,7 +2209,7 @@ static class Simulate
               $"{learnedMid.Estimate(0.8):F1}% at 80% power, {learnedMid.Estimate(1.1):F1}% at 110%");
 
         // One failed write (a driver reset) used to stop fan control for the rest of the session.
-        var flaky = new FakeFans { Refuse = FanWrite.Failed("GPU is lost") };
+        var flaky = new FakeFans { Refuse = CardWrite.Failed("GPU is lost") };
         using (var fc = flaky.Make(new FanOptions { Mode = FanMode.Fixed, FixedPercent = 60 }))
         {
             var st1 = flaky.Tick(fc, 50);
@@ -2092,7 +2221,7 @@ static class Simulate
                   $"after the failure: {(stillOff ? "driver" : "manual")} at 10 s, {flaky.Speed?.ToString() ?? "driver"}% at 36 s");
         }
         // ...and a failsafe doesn't wait out those 30 s: it retries at once (audit, 2026-11-01).
-        var flakyHot = new FakeFans { Refuse = FanWrite.Failed("GPU is lost") };
+        var flakyHot = new FakeFans { Refuse = CardWrite.Failed("GPU is lost") };
         using (var fc = flakyHot.Make(new FanOptions { Mode = FanMode.Fixed, FixedPercent = 60 }))
         {
             flakyHot.Tick(fc, 50);
@@ -2173,7 +2302,7 @@ static class Simulate
         // to the nearest allowed, and a bare number isn't taken as days.
         int restores = 0, restoreRefusals = 1;
         var restoreClock = TimeSpan.Zero;
-        using (var stuck = new FanController(_ => FanWrite.Ok, () => { restores++; return restoreRefusals-- > 0 ? "GPU is lost" : null; }, () => 30, (0, 100), () => restoreClock)
+        using (var stuck = new FanController(_ => CardWrite.Ok, () => { restores++; return restoreRefusals-- > 0 ? "GPU is lost" : null; }, () => 30, (0, 100), () => restoreClock)
                { Options = new FanOptions { Mode = FanMode.Fixed, FixedPercent = 60, RampUpPerSecond = 0, RampDownPerSecond = 0 } })
         {
             stuck.Tick(new FanTemps(50, null, null));
@@ -2201,7 +2330,7 @@ static class Simulate
         Check("Settings: names ignore case, a limit too low goes to 50 %, a bare number isn't a time", lowerCase == 85 && tooLow == 50 && bareTime,
               $"lowercase key: {lowerCase} %; 40 % in the file: {tooLow} %; --set Alerts.StaleAfter 5 refused: {bareTime}");
 
-        var denied = new FakeFans { Refuse = FanWrite.Denied("needs administrator rights") };
+        var denied = new FakeFans { Refuse = CardWrite.Denied("needs administrator rights") };
         using (var fc = denied.Make(new FanOptions { Mode = FanMode.Fixed, FixedPercent = 60 }))
         {
             for (int t = 0; t < 40; t++) denied.Tick(fc, 50);

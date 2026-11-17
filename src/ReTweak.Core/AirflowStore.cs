@@ -116,3 +116,50 @@ public static class AirflowStore
         }
     }
 }
+
+/// <summary>
+/// What Auto learned about one card, kept on disk for the ReTweak driving its fans: loaded at start, saved every
+/// <see cref="SaveEvery"/> and at exit, and forgotten on request. <paramref name="folder"/>: the simulation's own.
+/// </summary>
+public sealed class LearnedKeeper(string gpu, FanController fan, Func<long> ticks, string? folder = null)
+{
+    public static readonly TimeSpan SaveEvery = TimeSpan.FromMinutes(10);
+    private long _nextSave = ticks() + (long)SaveEvery.TotalMilliseconds;
+
+    /// <summary>What Auto learned about this card last time.</summary>
+    public static LearnedState Load(string gpu, string? folder = null)
+    {
+        var learned = AirflowStore.Load(gpu, folder);
+        // Once at Info: none for this GPU (a first start, a new card, a file that couldn't be read) starts every activity
+        // from the default curve (review, 2026-11-09).
+        if (learned.Curves is null) Diag.Info(DiagCategory.Fan, "no learned fan curves loaded; every activity starts from the default curve", new { gpu });
+        return learned;
+    }
+
+    /// <summary>
+    /// Saved every 10 minutes as well as at exit: a reboot or shutdown ends ReTweak without that, and the thermal model
+    /// lost two sessions' learning so (6,159 readings back to 507, 2026-10-29).
+    /// </summary>
+    public void Tick()
+    {
+        if (ticks() < _nextSave) return;
+        _nextSave = ticks() + (long)SaveEvery.TotalMilliseconds;
+        Save(DiagLevel.Debug);
+    }
+
+    /// <summary>
+    /// The airflow table, thermal model, its correction and the curves, to airflow.json, thermal.json, airflow-residual.json
+    /// and fan-curves.json. Copies under the controller's lock: the exit save can run on another thread while a tick is
+    /// mid-lesson. Why a part wasn't saved, or null.
+    /// </summary>
+    public string? Save(DiagLevel level = DiagLevel.Info) => AirflowStore.Save(gpu, fan.LearnedCopy(), level, folder);
+
+    /// <summary>Forgets it here and in the files. Why the files weren't written, or null.</summary>
+    public string? Reset()
+    {
+        fan.ResetLearning();
+        string? error = Save();
+        Diag.Info(DiagCategory.Fan, "learning reset", new { gpu, error });
+        return error;
+    }
+}

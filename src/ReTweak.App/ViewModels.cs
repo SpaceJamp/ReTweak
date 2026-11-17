@@ -68,11 +68,12 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public const double HistorySeconds = 60;
 
     private readonly GpuMonitor _monitor;
-    private readonly ConnectorSampler? _sampler;
-    // Fan control, the power limit and the emergency cut live in Core (shared with the CLI and Linux).
-    private readonly GpuControl _control;
+    // The poll tick, fan control, the power limit and the emergency cut live in Core (shared with the CLI and Linux).
+    private readonly GpuSession _session;
+    private ConnectorSampler? _sampler => _session.Sampler;
+    private GpuControl _control => _session.Control!; // a controlling session: always there
     private FanController? _fan => _control.Fan;
-    private readonly AlertEngine _alerts; // shared: connector frames (sampler thread) + GPU temps (UI thread)
+    private AlertEngine _alerts => _session.Alerts; // shared: connector frames (sampler thread) + GPU temps (UI thread)
     private readonly DispatcherTimer _timer;
     private readonly int _gpu;
 
@@ -266,24 +267,15 @@ public sealed partial class MainViewModel : Observable, IDisposable
               "FanControl. ReTweak only loads PawnIO's signed NVIDIA module, which can only read those registers. " +
               "PawnIO is optional: everything else in ReTweak works without it. It needs ReTweak to run as administrator.";
 
-        _alerts = new AlertEngine(settings.Alerts);
+        _session = new GpuSession(monitor, _gpu, settings.Alerts);
         // Raised on the sampler thread or the UI thread; always marshal so handlers run on the UI thread.
-        _alerts.Raised += a => Dispatcher.UIThread.Post(() => OnAlert(a));
-        _alerts.Cleared += k => Dispatcher.UIThread.Post(() => OnCleared(k));
+        _session.AlertRaised += a => Dispatcher.UIThread.Post(() => OnAlert(a));
+        _session.AlertCleared += k => Dispatcher.UIThread.Post(() => OnCleared(k));
+        if (_sampler is not null) _sampler.FrameReceived += f => Dispatcher.UIThread.Post(() => OnFrame(f));
 
-        if (monitor.HasConnectorSensor(_gpu))
-        {
-            _sampler = new ConnectorSampler(monitor, _gpu, _alerts);
-            _sampler.FrameReceived += f => Dispatcher.UIThread.Post(() => OnFrame(f));
-        }
-
-        _control = new GpuControl(monitor, _gpu) { Connector = _sampler is null ? null : _alerts };
         _control.Notice += Notifications.ShowInfo;
         _control.EmergencyChanged += RefreshStatus;
-        // A manual speed, or a power cut, would outlive ReTweak: undo both however the process ends. Also without fans: the
-        // connector cut runs there too (review, 2026-11-03).
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => _control.Dispose();
-        AppDomain.CurrentDomain.UnhandledException += (_, _) => _control.Dispose();
+        _session.ReleaseOnExit();
         if (_fan is not null) FanSpeedRange = $" · driver allows {_fan.Range.Min}-{_fan.Range.Max} %";
 
         Apply(settings);
@@ -292,7 +284,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         PollGpu(); // before the timer: a throw here left it polling a disposed monitor behind the error window (review)
         _timer.Start();
         // Last: started before the control and Apply, a throw there left its thread reading a disposed monitor (review).
-        _sampler?.Start();
+        _session.Start();
     }
 
     /// <summary>The card's power range for the Settings dialog, or null if it doesn't report one.</summary>
@@ -314,8 +306,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         Diag.Info(DiagCategory.Settings, "settings applied", settings);
         _settings = settings;
         Notifications.Enabled = settings.Toasts;
-        _alerts.Options = settings.Alerts;
-        _control.Apply(settings);
+        _session.Apply(settings);
         if (_fan is not null)
         {
             Set(ref _fanModeIndex, Math.Max(0, Array.IndexOf(FanModeOrder, settings.Fans.Mode)), nameof(FanModeIndex));
@@ -363,9 +354,13 @@ public sealed partial class MainViewModel : Observable, IDisposable
 
     private void PollGpu()
     {
-        var s = _monitor.Sample(_gpu, includeConnector: false);
-        if (_sampler is not null) _sampler.BoardWatts = s.PowerWatts; // idle or not, for a frozen-connector check
-        _alerts.ProcessGpu(s);
+        var (s, st) = _session.Tick();
+        // Linux, as you: the service (root) controls the fans. Its status is read once a tick, before the tiles: its clock cap
+        // showed a tick late, read after them.
+        var svc = OperatingSystem.IsLinux() && !Elevation.IsAdmin ? ServiceLink.ReadStatus(DateTime.UtcNow) : null;
+        _serviceCap = svc?.ClockCapMhz;
+        // A stopped service's alerts go too.
+        if (OperatingSystem.IsLinux()) ShowServiceAlerts([.. ServiceLink.OnlyFromService(svc?.Alerts ?? [], windowReadsFans: _fan is not null && s.FanRpms is not null)]);
 
         Temperature = s.CoreTempC is double t ? $"{t:F1} °C" : "-";
         MemoryTemperature = s.MemoryTempC is double mt ? $"{mt:F1} °C" : "-";
@@ -432,22 +427,17 @@ public sealed partial class MainViewModel : Observable, IDisposable
             (ConnectorAmps, ConnectorWatts, Imbalance, Spread) = ("-", "-", "-", "-");
             foreach (var pin in Pins) pin.Clear();
         }
-        UpdateFans(s);
+        UpdateFans(s, st, svc);
     }
 
-    private void UpdateFans(GpuSnapshot s)
+    private void UpdateFans(GpuSnapshot s, FanStatus? status, ServiceStatus? svc)
     {
-        if (_fan is null)
+        // No fans: the tray's refresh still (it came after an early return once, review 2026-11-03).
+        if (_fan is null || status is not { } st)
         {
-            _control.Tick(s); // no fans: still the connector cut
-            // And the Linux service's alerts and cap, and the tray's refresh: they came after this return (review, 2026-11-03).
-            var svcNoFans = OperatingSystem.IsLinux() && !Elevation.IsAdmin ? ServiceLink.ReadStatus(DateTime.UtcNow) : null;
-            _serviceCap = svcNoFans?.ClockCapMhz;
-            if (OperatingSystem.IsLinux()) ShowServiceAlerts([.. ServiceLink.OnlyFromService(svcNoFans?.Alerts ?? [], windowReadsFans: false)]);
             FanChanged?.Invoke();
             return;
         }
-        var st = _control.Tick(s)!; // fans exist: checked above
         // Auto's chart is on its input: a status without one (a refused write) put the raw core there (review, 2026-11-10).
         FanTempC = st.SourceTempC ?? (st.Mode == FanMode.Smart ? null : s.CoreTempC);
         // Unelevated, Auto is simply the driver's curve; mention the safety net quietly instead of
@@ -478,9 +468,6 @@ public sealed partial class MainViewModel : Observable, IDisposable
             FanStatusBrush = Palette.Critical;
         }
         // Linux, as you: the service (root) controls the fans, so show what it's doing instead of this window's "needs root".
-        var svc = OperatingSystem.IsLinux() && !Elevation.IsAdmin ? ServiceLink.ReadStatus(DateTime.UtcNow) : null;
-        _serviceCap = svc?.ClockCapMhz;
-        if (OperatingSystem.IsLinux()) ShowServiceAlerts([.. ServiceLink.OnlyFromService(svc?.Alerts ?? [], windowReadsFans: s.FanRpms is not null)]); // a stopped service's alerts go too
         if (svc is not null)
         {
             FanStatus = $"The ReTweak service controls the fans: {svc.Text}" + (svc.PowerCut ? " Power is cut." : "")
@@ -582,10 +569,9 @@ public sealed partial class MainViewModel : Observable, IDisposable
 
     private void OnAlert(Alert a) => OnAlert(a, notify: true);
 
+    /// <summary>Shows an alert (logged already: this window's by the session, the service's by ShowServiceAlerts).</summary>
     private void OnAlert(Alert a, bool notify)
     {
-        Diag.Write(a.Severity >= AlertSeverity.Warning ? DiagLevel.Warn : DiagLevel.Info, DiagCategory.Alert, "alert",
-                   new { a.Key, severity = a.Severity.ToString(), a.Title, a.Detail, a.Since });
         var vm = new AlertViewModel(a.Key, a.Title, a.Detail, Palette.For(a.Severity));
         var existing = Alerts.FirstOrDefault(x => x.Key == a.Key);
         if (existing is not null) Alerts[Alerts.IndexOf(existing)] = vm;
@@ -610,15 +596,22 @@ public sealed partial class MainViewModel : Observable, IDisposable
         _serviceActive = active; // before OnAlert: the status it refreshes reads this, and said "All clear" under a critical card
         foreach (var a in active)
             if (!_serviceAlerts.TryGetValue("service:" + a.Key, out var was) || was != a.Severity) // worse or better: the card's colour follows
+            {
+                var shown = a with { Key = "service:" + a.Key };
+                GpuSession.LogRaised(shown);
                 // Notified only when new or worse: a Critical easing to Warning toasted again, every 30 s on a flapping sensor (review).
-                OnAlert(a with { Key = "service:" + a.Key }, notify: !_serviceAlerts.ContainsKey("service:" + a.Key) || a.Severity > was);
-        foreach (var key in _serviceAlerts.Keys.Except(now.Keys)) OnCleared(key);
+                OnAlert(shown, notify: !_serviceAlerts.ContainsKey("service:" + a.Key) || a.Severity > was);
+            }
+        foreach (var key in _serviceAlerts.Keys.Except(now.Keys))
+        {
+            GpuSession.LogCleared(key);
+            OnCleared(key);
+        }
         _serviceAlerts = now;
     }
 
     private void OnCleared(string key)
     {
-        Diag.Info(DiagCategory.Alert, "alert cleared", new { key });
         var existing = Alerts.FirstOrDefault(x => x.Key == key);
         if (existing is not null) Alerts.Remove(existing);
         RefreshStatus();
@@ -649,8 +642,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public void Dispose()
     {
         _timer.Stop();
-        _control.Dispose(); // power limit back after a cut, learned airflow saved, fans back to the driver
-        _sampler?.Dispose();
+        _session.Dispose(); // power limit back after a cut, learned airflow saved, fans back to the driver; the sampler stopped
         _monitor.Dispose();
     }
 }
