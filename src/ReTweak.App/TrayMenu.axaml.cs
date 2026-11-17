@@ -37,9 +37,6 @@ public partial class TrayMenu : Window
         InitializeComponent();
         if (vm is null) return;
         PowerCut.IsChecked = vm.Settings.ConnectorPowerCut;
-        // As in Settings: the cut is a power limit, so a card that reports none can't have it. Shown, not hidden, so a cut
-        // left on is seen (and can be turned off); just not turned on (review of the fix, 2026-11-03).
-        if (vm.PowerLimitInfo is null && !vm.Settings.ConnectorPowerCut) PowerCut.IsEnabled = false;
         PowerCut.IsCheckedChanged += (_, _) => vm.SetConnectorPowerCut(PowerCut.IsChecked == true);
         Deactivated += (_, _) => Close();
         KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Escape) Close(); };

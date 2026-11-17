@@ -68,7 +68,7 @@ internal sealed class SettingsWindow : Window
         }, "Diagnostic log");
         var diagNote = Caption((Diagnostics.Problem is { } problem ? problem + " " : "") +
                                (Diagnostics.ForcedByArg ? "Started with --debug: logging everything for this run. " : "") +
-                               (Diag.CurrentFile is { } f0 ? $"Writing {f0}" : $"Files go to {Diagnostics.Folder} (10 MB each, the newest 100 MB kept)."));
+                               (Diag.CurrentFile is { } f0 ? $"Writing {f0}" : $"Files go to {Diag.DefaultFolder} (10 MB each, the newest 100 MB kept)."));
         var saveDiag = new Button { Content = "Save diagnostics to Desktop" };
         var openDiag = new HyperlinkButton { Content = "Open log folder", IsVisible = windows };
         saveDiag.Click += async (_, _) =>
@@ -89,8 +89,8 @@ internal sealed class SettingsWindow : Window
         {
             try
             {
-                Directory.CreateDirectory(Diagnostics.Folder);
-                if (windows) TrustedPaths.OpenInExplorer(Diagnostics.Folder); // full path to explorer.exe, no ShellExecute
+                Directory.CreateDirectory(Diag.DefaultFolder);
+                if (windows) TrustedPaths.OpenInExplorer(Diag.DefaultFolder); // full path to explorer.exe, no ShellExecute
             }
             catch (Exception ex) { diagNote.Text = $"Couldn't open the folder: {ex.Message}"; }
         };

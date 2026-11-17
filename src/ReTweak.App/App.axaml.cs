@@ -50,7 +50,7 @@ public partial class App : Application
 
         // --minimized: started at logon; stay in the tray until the user opens the window. On Linux the window shows
         // anyway when the desktop has no tray (MainWindow.AddLinuxTrayAsync).
-        bool minimized = cmdArgs.Contains("--minimized", StringComparer.OrdinalIgnoreCase) && (OperatingSystem.IsWindows() || OperatingSystem.IsLinux());
+        bool minimized = cmdArgs.Contains("--minimized", StringComparer.OrdinalIgnoreCase);
         var loaded = AppSettings.Load();
         var settings = loaded.Settings;
         Diagnostics.Apply(settings.DiagnosticsLevel); // before anything else, so startup problems are logged

@@ -149,14 +149,13 @@ public sealed partial class MainWindow : Window
             if (!IsVisible) Show();
             return;
         }
-        string[] names = ["Auto", "Driver", "Fixed", "Curve"]; // in FanModeOrder's order, as on the dashboard
-        var modes = names.Select((name, i) =>
+        var modes = MainViewModel.FanModeLabels.Select((name, i) =>
         {
             var item = new NativeMenuItem($"Fans: {name}") { ToggleType = MenuItemToggleType.Radio };
             item.Click += (_, _) => ViewModel.FanModeIndex = i;
             return item;
         }).ToArray();
-        var cut = new NativeMenuItem("Cut power on connector trouble") { ToggleType = MenuItemToggleType.CheckBox };
+        var cut = new NativeMenuItem(MainViewModel.CutLabel) { ToggleType = MenuItemToggleType.CheckBox };
         cut.Click += (_, _) => ViewModel.SetConnectorPowerCut(!ViewModel.Settings.ConnectorPowerCut);
         var open = new NativeMenuItem("Open ReTweak");
         open.Click += (_, _) => ShowFromTray();
@@ -176,10 +175,10 @@ public sealed partial class MainWindow : Window
                 if (modes[i].IsChecked != (ViewModel.FanModeIndex == i)) modes[i].IsChecked = ViewModel.FanModeIndex == i;
             if (cut.IsChecked != ViewModel.Settings.ConnectorPowerCut) cut.IsChecked = ViewModel.Settings.ConnectorPowerCut;
             if (_linuxTray.ToolTipText != ViewModel.TrayText) _linuxTray.ToolTipText = ViewModel.TrayText;
+            // As Windows' menu, and kept current: set once, they went stale when the service started or stopped (review).
+            foreach (var m in modes) if (m.IsEnabled != ViewModel.FanControlsEnabled) m.IsEnabled = ViewModel.FanControlsEnabled;
+            if (cut.IsEnabled != ViewModel.CanToggleCut) cut.IsEnabled = ViewModel.CanToggleCut;
         }
-        // As Windows' menu: not while another copy (the service) drives the fans, no cut without power limits (review).
-        foreach (var m in modes) m.IsEnabled = ViewModel.FanControlsEnabled;
-        cut.IsEnabled = ViewModel.FanControlsEnabled && (ViewModel.PowerLimitInfo is not null || ViewModel.Settings.ConnectorPowerCut); // on: still switchable off
         Refresh();
         ViewModel.FanChanged += Refresh;
         Closed += (_, _) => _linuxTray.Dispose();
@@ -389,8 +388,6 @@ public sealed partial class MainWindow : Window
         _fanNowDot = null;
         _fanRealRing = null;
         var curve = _dragCurve ?? o.Curve;
-        double X(double c) => FanX(c);
-        double Y(double pct) => FanY(pct);
 
         double left = PlotLeft, top = PlotTop, right = PlotLeft + w, bottom = PlotTop + h;
         TextBlock Label(string text, double size = 11, IBrush? brush = null)
@@ -403,19 +400,19 @@ public sealed partial class MainWindow : Window
         // Fan speed axis (y): gridline and label every 25 %.
         for (int pct = 0; pct <= 100; pct += 25)
         {
-            canvas.Children.Add(Rule(left, Y(pct), right, Y(pct), Palette.GridLine, pct == 0 ? 1.5 : 0.5));
+            canvas.Children.Add(Rule(left, FanY(pct), right, FanY(pct), Palette.GridLine, pct == 0 ? 1.5 : 0.5));
             var t = Label($"{pct}%");
-            Place(t, left - 6 - t.DesiredSize.Width, Y(pct) - t.DesiredSize.Height / 2);
+            Place(t, left - 6 - t.DesiredSize.Width, FanY(pct) - t.DesiredSize.Height / 2);
             canvas.Children.Add(t);
         }
         // Temperature axis (x): gridline every 10 °C, label every 20 °C (every 10 °C when there's room).
         double labelStep = w >= 420 ? 10 : 20;
         for (double c = FanChartMinC; c <= FanChartMaxC; c += 10)
         {
-            canvas.Children.Add(Rule(X(c), top, X(c), bottom, Palette.GridLine, c == FanChartMinC ? 1.5 : 0.5));
+            canvas.Children.Add(Rule(FanX(c), top, FanX(c), bottom, Palette.GridLine, c == FanChartMinC ? 1.5 : 0.5));
             if ((c - FanChartMinC) % labelStep != 0) continue;
             var t = Label($"{c:F0}");
-            Place(t, X(c) - t.DesiredSize.Width / 2, bottom + 3);
+            Place(t, FanX(c) - t.DesiredSize.Width / 2, bottom + 3);
             canvas.Children.Add(t);
         }
         // Axis titles.
@@ -430,11 +427,11 @@ public sealed partial class MainWindow : Window
 
         // Only Curve and Fixed plot against that input; Auto's axis is its own, with the ceiling as its red line.
         if (chart.FailsafeC is double fs)
-            canvas.Children.Add(Rule(X(fs), top, X(fs), bottom, Palette.Critical, 1, 4, 4));
+            canvas.Children.Add(Rule(FanX(fs), top, FanX(fs), bottom, Palette.Critical, 1, 4, 4));
 
         if (chart.ZeroRpmEdgeC is double edge)
         {
-            var zone = new Rectangle { Width = Math.Max(0, X(edge) - left), Height = h, Fill = Palette.Muted, Opacity = 0.15 };
+            var zone = new Rectangle { Width = Math.Max(0, FanX(edge) - left), Height = h, Fill = Palette.Muted, Opacity = 0.15 };
             Place(zone, left, top);
             canvas.Children.Add(zone);
             var t = Label(chart.ZeroRpmLabel, 12);
@@ -447,17 +444,17 @@ public sealed partial class MainWindow : Window
         if (o.Mode == FanMode.Smart)
         {
             if (chart.CeilingC is { } ceilAt)
-                canvas.Children.Add(Rule(X(ceilAt.Value), top, X(ceilAt.Value), bottom, Palette.Critical, 1.5, 4, 4));
+                canvas.Children.Add(Rule(FanX(ceilAt.Value), top, FanX(ceilAt.Value), bottom, Palette.Critical, 1.5, 4, 4));
             if (chart.LearnedCurve is { } learned)
             {
                 // Curve style: the activity's learned curve (not draggable: it moves itself), flat outside its points.
                 var temps = learned.TempsC; // its own points' temperatures, as the controller holds them
-                var line = new List<Point> { new(X(FanChartMinC), Y(learned.Percents[0])) };
-                line.AddRange(temps.Select((c, i) => new Point(X(c), Y(learned.Percents[i]))));
-                line.Add(new Point(X(FanChartMaxC), Y(learned.Percents[^1])));
+                var line = new List<Point> { new(FanX(FanChartMinC), FanY(learned.Percents[0])) };
+                line.AddRange(temps.Select((c, i) => new Point(FanX(c), FanY(learned.Percents[i]))));
+                line.Add(new Point(FanX(FanChartMaxC), FanY(learned.Percents[^1])));
                 canvas.Children.Add(new Polyline { Points = line, Stroke = Palette.Info, StrokeThickness = 2, StrokeJoin = PenLineJoin.Round });
-                for (int i = 0; i < temps.Count; i++) canvas.Children.Add(Dot(X(temps[i]), Y(learned.Percents[i]), 6, Palette.Info));
-                if (chart.TargetC is { } la) canvas.Children.Add(Rule(X(la.Value), top, X(la.Value), bottom, Palette.Info, 1, 4, 3));
+                for (int i = 0; i < temps.Count; i++) canvas.Children.Add(Dot(FanX(temps[i]), FanY(learned.Percents[i]), 6, Palette.Info));
+                if (chart.TargetC is { } la) canvas.Children.Add(Rule(FanX(la.Value), top, FanX(la.Value), bottom, Palette.Info, 1, 4, 3));
                 // The dot on the curve where Auto is heading; a ring where the fans are while the hold and ramps catch up.
                 _fanNowDot = Dot(0, 0, 10, Palette.Muted);
                 canvas.Children.Add(_fanNowDot);
@@ -474,12 +471,12 @@ public sealed partial class MainWindow : Window
                 double at = target.Value;
                 var band = new Rectangle
                 {
-                    Width = Math.Max(1, X(at + chart.DeadbandC) - X(at - chart.DeadbandC)), Height = h,
+                    Width = Math.Max(1, FanX(at + chart.DeadbandC) - FanX(at - chart.DeadbandC)), Height = h,
                     Fill = Palette.Info, Opacity = 0.12,
                 };
-                Place(band, X(at - chart.DeadbandC), top);
+                Place(band, FanX(at - chart.DeadbandC), top);
                 canvas.Children.Add(band);
-                canvas.Children.Add(Rule(X(at), top, X(at), bottom, Palette.Info, 2, 4, 3));
+                canvas.Children.Add(Rule(FanX(at), top, FanX(at), bottom, Palette.Info, 2, 4, 3));
             }
         }
         else if (o.Mode != FanMode.Driver)
@@ -487,7 +484,7 @@ public sealed partial class MainWindow : Window
             var preview = o with { Curve = curve };
             var points = new List<Point>();
             for (double c = FanChartMinC; c <= FanChartMaxC; c += 0.5)
-                points.Add(new Point(X(c), Y(FanChartState.PreviewPercent(preview, chart.FailsafeC, c))));
+                points.Add(new Point(FanX(c), FanY(FanChartState.PreviewPercent(preview, chart.FailsafeC, c))));
             canvas.Children.Add(new Polyline { Points = points, Stroke = Palette.Info, StrokeThickness = 2, StrokeJoin = PenLineJoin.Round });
         }
 
@@ -495,11 +492,11 @@ public sealed partial class MainWindow : Window
             for (int i = 0; i < curve.Count; i++)
             {
                 bool dragging = i == _dragIndex;
-                canvas.Children.Add(Dot(X(curve[i].TempC), Y(curve[i].Percent), dragging ? 12 : 9, Palette.Info));
+                canvas.Children.Add(Dot(FanX(curve[i].TempC), FanY(curve[i].Percent), dragging ? 12 : 9, Palette.Info));
                 if (dragging)
                 {
                     var tag = Label($"{curve[i].TempC:F0} °C · {curve[i].Percent}%", 12);
-                    Place(tag, Math.Clamp(X(curve[i].TempC) + 8, left, Math.Max(left, right - 90)), Math.Clamp(Y(curve[i].Percent) - 22, top, bottom));
+                    Place(tag, Math.Clamp(FanX(curve[i].TempC) + 8, left, Math.Max(left, right - 90)), Math.Clamp(FanY(curve[i].Percent) - 22, top, bottom));
                     canvas.Children.Add(tag);
                 }
             }

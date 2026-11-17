@@ -19,7 +19,7 @@ public abstract class Observable : INotifyPropertyChanged
     }
 }
 
-public sealed partial class PinViewModel(int pin) : Observable
+public sealed class PinViewModel(int pin) : Observable
 {
     public const double BarTrackHeight = 160;
 
@@ -47,7 +47,7 @@ public sealed partial class PinViewModel(int pin) : Observable
     }
 }
 
-public sealed partial class BoardTempViewModel(string name) : Observable
+public sealed class BoardTempViewModel(string name) : Observable
 {
     private string _value = "-";
     public string Name { get; } = name;
@@ -56,7 +56,7 @@ public sealed partial class BoardTempViewModel(string name) : Observable
 
 public sealed record AlertViewModel(string Key, string Title, string Detail, IBrush Brush);
 
-public sealed partial class MainViewModel : Observable, IDisposable
+public sealed class MainViewModel : Observable, IDisposable
 {
     /// <summary>
     /// The connector charts' span. Kept by age, not count: the chip publishes a frame every ~600 ms
@@ -120,7 +120,6 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public string MemoryTempSource { get => _memSource; private set => Set(ref _memSource, value); }
     /// <summary>ASUS board sensors (register 0x60); empty on cards without the ASUS chip.</summary>
     public ObservableCollection<BoardTempViewModel> BoardTemps { get; } = [];
-    public bool HasBoardTemps => HasConnector;
     public string CoreClock { get => _core; private set => Set(ref _core, value); }
     public string MemoryClock { get => _mem; private set => Set(ref _mem, value); }
     private string _coreOffset = "", _memoryOffset = "";
@@ -173,6 +172,13 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public string FanSpeedRange { get => _fanSpeedRange; private set => Set(ref _fanSpeedRange, value); }
     /// <summary>Order of the mode buttons and Settings list: Auto (smart) first, then Driver, Fixed, Curve.</summary>
     public static readonly FanMode[] FanModeOrder = [FanMode.Smart, FanMode.Driver, FanMode.Fixed, FanMode.Curve];
+    /// <summary>The mode buttons' and the trays' labels, in <see cref="FanModeOrder"/>; Settings words them longer.</summary>
+    public static IReadOnlyList<string> FanModeLabels { get; } = ["Auto", "Driver", "Fixed", "Curve"];
+    /// <summary>The trays' connector-cut switch.</summary>
+    public const string CutLabel = "Cut power on connector trouble";
+    /// <summary>The cut can be switched here: this copy controls the card, and the card has power limits; one left on stays
+    /// switchable off (review of the fix, 2026-11-03). Both trays use it.</summary>
+    public bool CanToggleCut => FanControlsEnabled && (PowerLimitInfo is not null || _settings.ConnectorPowerCut);
 
     /// <summary>"ReTweak running as administrator" (Windows) or "root or the ReTweak service" (Linux).</summary>
     private static string AdminWord => OperatingSystem.IsWindows() ? "ReTweak running as administrator" : "root or the ReTweak service";
@@ -336,7 +342,11 @@ public sealed partial class MainViewModel : Observable, IDisposable
         }
         if (_sampler is null) return;
         bool logging = _sampler.LogPath is not null;
-        if (settings.LogConnector && (!logging || !_sampler.LogPath!.StartsWith(settings.LogFolder, StringComparison.OrdinalIgnoreCase)))
+        static bool SameFolder(string? a, string b) =>
+            a is not null && string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)),
+                                           Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)), StringComparison.OrdinalIgnoreCase);
+        // The folder itself, not a prefix: logging to C:\Logs2 counted as already logging to C:\Logs (review, 2026-11-17).
+        if (settings.LogConnector && (!logging || !SameFolder(Path.GetDirectoryName(_sampler.LogPath!), settings.LogFolder)))
         {
             try { _sampler.SetLog(CsvLogger.Daily(settings.LogFolder)); }
             catch (Exception ex) when (Diag.IsOn(DiagLevel.Warn) && LogRefused(ex)) { }

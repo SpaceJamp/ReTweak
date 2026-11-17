@@ -323,3 +323,16 @@ Left for later:
   worded for error messages).
 - Left: the "this PC's own" caption stays hand-written (the field it omits, ServicePromptShown, is invisible to users);
   combo items still follow enum order (UI-only, not reachable by --simulate).
+
+### Phase 5b (2026-11-17, inline)
+- Quick actions: one list of fan-mode labels (`MainViewModel.FanModeLabels`, in `FanModeOrder`) and one cut label feed the
+  dashboard, the Windows tray menu and the Linux tray; one `CanToggleCut` rule for both trays (the Windows menu's binding
+  plus code override is gone). Bug fixed: the Linux tray's enable states were set once and went stale when the service
+  started or stopped; they're now refreshed with the menu.
+- Bug fixed: "already logging to this folder" compared by prefix, so C:\Logs2 counted as C:\Logs; it compares folders.
+- Surplus removed: `HasBoardTemps`, `partial` on view-model classes, the always-true OS check for --minimized,
+  identical caption/label styles merged, `Diagnostics.Folder` alias, DrawFanCurve's X/Y wrappers.
+- Already done by phase 2: the Linux service status is read once per tick.
+- Left deliberately (UI-only, can't be run or tested here, and each would rework working behaviour on two desktops):
+  the IDesktopShell rewrite (tray/notifications/close-to-tray per OS), the MainViewModel split, the single shutdown owner,
+  the tray menu's open/close animation flags, the disclaimer's `done` flag. Revisit with a way to run the UI.

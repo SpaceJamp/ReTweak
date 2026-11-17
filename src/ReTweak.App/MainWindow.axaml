@@ -137,17 +137,13 @@
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="24">
                     <StackPanel Spacing="10" MinWidth="320" MaxWidth="340">
                         <TextBlock Text="Fan control" Classes="strong" />
-                        <ListBox SelectedIndex="{Binding FanModeIndex, Mode=TwoWay}" IsEnabled="{Binding FanControlsEnabled}"
+                        <ListBox ItemsSource="{x:Static local:MainViewModel.FanModeLabels}" SelectedIndex="{Binding FanModeIndex, Mode=TwoWay}" IsEnabled="{Binding FanControlsEnabled}"
                                  AutomationProperties.Name="Fan control" Classes="segmented">
                             <ListBox.ItemsPanel>
                                 <ItemsPanelTemplate>
                                     <StackPanel Orientation="Horizontal" />
                                 </ItemsPanelTemplate>
                             </ListBox.ItemsPanel>
-                            <ListBoxItem Content="Auto" />
-                            <ListBoxItem Content="Driver" />
-                            <ListBoxItem Content="Fixed" />
-                            <ListBoxItem Content="Curve" />
                         </ListBox>
                         <!-- A Grid, not a horizontal StackPanel: the text wraps at the column's width, keeping "46 °C" together. -->
                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
@@ -183,7 +179,7 @@
             </Border>
 
             <!-- ASUS board temperature sensors -->
-            <Border Classes="card" IsVisible="{Binding HasBoardTemps}">
+            <Border Classes="card" IsVisible="{Binding HasConnector}">
                 <StackPanel Spacing="10">
                     <TextBlock Text="Board temperatures · ASUS sensors" Classes="strong" />
                     <ItemsControl ItemsSource="{Binding BoardTemps}">

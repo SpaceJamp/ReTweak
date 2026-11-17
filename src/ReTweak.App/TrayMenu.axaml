@@ -53,22 +53,23 @@
 
             <StackPanel Spacing="6" IsVisible="{Binding HasFanControl}">
                 <TextBlock Text="Fan control" Classes="label" />
-                <ListBox SelectedIndex="{Binding FanModeIndex, Mode=TwoWay}" IsEnabled="{Binding FanControlsEnabled}"
+                <ListBox ItemsSource="{x:Static local:MainViewModel.FanModeLabels}" SelectedIndex="{Binding FanModeIndex, Mode=TwoWay}" IsEnabled="{Binding FanControlsEnabled}"
                          AutomationProperties.Name="Fan control" Classes="segmented">
                     <ListBox.ItemsPanel>
                         <ItemsPanelTemplate>
                             <StackPanel Orientation="Horizontal" />
                         </ItemsPanelTemplate>
                     </ListBox.ItemsPanel>
-                    <ListBoxItem Content="Auto" Padding="12,5" />
-                    <ListBoxItem Content="Driver" Padding="12,5" />
-                    <ListBoxItem Content="Fixed" Padding="12,5" />
-                    <ListBoxItem Content="Curve" Padding="12,5" />
+                    <ListBox.Styles>
+                        <Style Selector="ListBoxItem">
+                            <Setter Property="Padding" Value="12,5" />
+                        </Style>
+                    </ListBox.Styles>
                 </ListBox>
             </StackPanel>
 
-            <ToggleSwitch x:Name="PowerCut" Content="Cut power on connector trouble" IsVisible="{Binding HasConnector}"
-                          IsEnabled="{Binding FanControlsEnabled}" />
+            <ToggleSwitch x:Name="PowerCut" Content="{x:Static local:MainViewModel.CutLabel}" IsVisible="{Binding HasConnector}"
+                          IsEnabled="{Binding CanToggleCut}" />
 
             <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
                 <Button Content="Open ReTweak" Click="Open_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
