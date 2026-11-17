@@ -107,7 +107,9 @@ public sealed class PowerLimitKnob(ICard card, string markerFile, bool inControl
     public void AfterSleep(bool cut)
     {
         if (!cut) Applied = null;
-        else if (inControl) card.SetPowerLimitPercent(0, out _); // 0 % clamps to the driver's minimum
+        // As a cut that starts: a refusal is recorded and retried. Written straight, a refused write after waking left the
+        // card at full power for the rest of the cut (review, 2026-11-17).
+        else Cut(starts: true, active: true);
     }
 
     /// <summary>

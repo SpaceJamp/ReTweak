@@ -7,8 +7,6 @@ namespace ReTweak.Core;
 /// </summary>
 public sealed class LearnedCurve
 {
-    /// <summary>The default points (top 72 °C); a curve with another top has its own <see cref="Temps"/>.</summary>
-    public static IReadOnlyList<double> TempsC { get; } = Spread(72);
     /// <summary>10 points evenly from 45 °C to <paramref name="topC"/> (72 gives 45, 48 ... 72).</summary>
     public static double[] Spread(double topC) => [.. Enumerable.Range(0, 10).Select(i => Math.Round(45 + i * (topC - 45) / 9, 3))];
     /// <summary>Rising steadily, no flat run at the bottom and no jump at the top (the user's pick, 2026-11-09).</summary>
@@ -50,9 +48,9 @@ public sealed class LearnedCurve
 
     /// <summary>Fan % on these 10 points at <paramref name="tempC"/>: linear between them, flat beyond the ends. The dashboard
     /// uses it on the status's copy of the curve, so its dot sits where the controller's curve is.</summary>
-    public static double PercentAt(IReadOnlyList<double> points, double tempC, IReadOnlyList<double>? temps = null)
+    public static double PercentAt(IReadOnlyList<double> points, double tempC, IReadOnlyList<double> temps)
     {
-        var t = temps ?? TempsC;
+        var t = temps; // the curve's own: a 72 °C fallback gave the wrong fan % for any other top
         if (tempC <= t[0]) return points[0];
         if (tempC >= t[^1]) return points[^1];
         int i = 0;

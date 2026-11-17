@@ -100,5 +100,5 @@ public sealed record GpuSnapshot(
     public int? MemoryChipMaxC => MemoryChipsC is { Count: > 0 } c ? c.Max() : null;
 
     /// <summary>Hottest VRM board sensor (ASUS), or null.</summary>
-    public double? VrmMaxC => BoardTemps?.Where(b => b.Name.StartsWith("VRM")).Select(b => b.Celsius).Max();
+    public double? VrmMaxC => BoardTemps is { } b ? AsusPowerDetector.VrmSensors.Where(i => i < b.Count).Select(i => b[i].Celsius).Max() : null;
 }

@@ -244,7 +244,6 @@ public sealed class AlertEngine
 
         var reached = s.CritScore >= critTarget ? AlertSeverity.Critical
                     : s.WarnScore >= warnTarget ? AlertSeverity.Warning
-                    : sev == AlertSeverity.Info ? AlertSeverity.Info
                     : AlertSeverity.None;
 
         if (reached > s.Active)

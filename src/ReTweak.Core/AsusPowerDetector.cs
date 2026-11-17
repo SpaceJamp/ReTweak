@@ -28,6 +28,9 @@ internal sealed class AsusPowerDetector
     public static readonly string[] BoardSensorNames =
         ["VRM 1", "Core", "Memory 1", "Memory 2", "VRM 2", "Sensor 6", "Sensor 7", "Sensor 8"];
     public const int MemorySensor1 = 2, MemorySensor2 = 3;
+    /// <summary>The VRM sensors' places in <see cref="BoardSensorNames"/>: by place, not by label, so a renamed label can't
+    /// silently drop the VRM vote and limit (review, 2026-11-17).</summary>
+    public static readonly int[] VrmSensors = [0, 4];
 
     /// <summary>Reads buffer.Length bytes from a register of the chip; false if the bus said no.</summary>
     private delegate bool RegisterRead(byte register, Span<byte> buffer);

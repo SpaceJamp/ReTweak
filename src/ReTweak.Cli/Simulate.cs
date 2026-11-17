@@ -801,6 +801,12 @@ static class Simulate
         CurveReport.Print(topReport, topText);
         Check("Curve top: curve minutes carry the top, and --curve-report labels the points on it",
               topSum?.TopC == 80 && topReport is [{ TopC: 80 }], topText.ToString().Trim());
+        // The VRM reading comes from the sensors' places, not their labels: a renamed label dropped the VRM limit silently.
+        var boards = Enumerable.Range(0, 8).Select(i => new BoardTemp($"Sensor {i}", i switch { 0 => 70.0, 4 => 81.0, _ => 40.0 })).ToList();
+        var vrmSnap = new GpuSnapshot(DateTime.Now, new GpuInfo(0, "Simulated card", 0, 0, 0, 0), 50, null, null, null, null, 100, 360, [], null, null, null,
+                                      BoardTemps: boards);
+        Check("VRM: the hottest VRM sensor is read by its place on the board, whatever the labels say", vrmSnap.VrmMaxC == 81,
+              $"VRM {vrmSnap.VrmMaxC?.ToString() ?? "none"} with every label renamed");
         // Audit, 2026-11-11.
         var auditGame = new ActivitySample(95, 50, 0, 0, 0.65, true, "Frostpunk");
         KnobCheck();
@@ -1170,6 +1176,18 @@ static class Simulate
             ms += 5000;
             bool doneStays = power.Cut(false, true) is null;
             bool notOurs = new PowerLimitKnob(new FakeCard(6), Path.Combine(folder, "power-held-6.txt"), inControl: false, () => ms).Cut(true, true) is null;
+            // Waking during a cut: the cut is written again, and a refusal then is retried like any other.
+            var sleptCard = new FakeCard(8);
+            var slept = new PowerLimitKnob(sleptCard, Path.Combine(folder, "power-held-8.txt"), inControl: true, () => ms);
+            slept.Cut(starts: true, active: true);
+            sleptCard.RefusePower = true;
+            slept.AfterSleep(cut: true);
+            bool wakeRefusedSeen = slept.CutFailed;
+            sleptCard.RefusePower = false;
+            ms += 5000;
+            bool wakeRetried = slept.Cut(false, true) is { IsOk: true } && slept.CutOnCard;
+            Check("Power cut: one refused when the card wakes from sleep is retried",
+                  wakeRefusedSeen && wakeRetried, $"refusal seen {wakeRefusedSeen}, retried at 5 s {wakeRetried}");
             Check("Power cut: written when it starts, and again every 5 s while on after the driver refused it",
                   startRefused && notYetDue && offWhenDue && retried && doneStays && notOurs && cutCard.Count("power 0") == 2,
                   $"start refused {startRefused}; not before 5 s {notYetDue}; off {offWhenDue}; retried at 5 s {retried}; done stays {doneStays}; " +
