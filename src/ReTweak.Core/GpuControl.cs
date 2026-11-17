@@ -133,7 +133,7 @@ public sealed class GpuControl : IDisposable
         _energy.Add(s.EnergyMillijoules, _ticks());
         if (_driverErrors.Check(s, _clocks.Core.Applied, _clocks.Memory.Applied, _settings.PowerLimitPercent) is var (title, text))
             Notice?.Invoke(title, text);
-        if (st is not null) _minuteLog!.Add(TimeSpan.FromMilliseconds(_ticks()), s, st, _settings.Fans.SmartCurveTopC);
+        if (st is not null) _minuteLog!.Add(TimeSpan.FromMilliseconds(_ticks()), s, st);
         return st;
     }
 

@@ -29,13 +29,14 @@ public sealed class FanMinuteLog
     }
 
     /// <summary>One fan tick (<paramref name="now"/> monotonic); logs when a minute is full. Info and up only.</summary>
-    public void Add(TimeSpan now, GpuSnapshot s, FanStatus st, double curveTopC)
+    public void Add(TimeSpan now, GpuSnapshot s, FanStatus st)
     {
         // Info and up: one summary line a minute, enough to check a tuning without the per-tick Debug log.
         if (!Diag.IsOn(DiagLevel.Info)) return;
         var o = _fan.Options;
         double? target = o.Mode != FanMode.Smart ? null : _fan.SmartTargetC; // the one actually used, on its input's scale (light-game rule included)
-        if (_fan.CurveTick is { } ct && _curveMinute.Add(now, ct, st.Percent, _fan.CurveCopy(ct.Activity), curveTopC) is { } curveSummary)
+        // The status's curve: the points and temperatures the tick used, not rebuilt from the settings (review, 2026-11-17).
+        if (_fan.CurveTick is { } ct && st.Curve is { } curve && _curveMinute.Add(now, ct, st.Percent, curve.Percents, curve.TempsC[^1]) is { } curveSummary)
             Diag.Info(DiagCategory.Fan, "curve minute", curveSummary);
         if (_fan.SmartInputC is double input) _steering.Add(input);
         if (_minute.Add(now, s, st, _fan.FailsafeActive, target) is not { } summary) return;

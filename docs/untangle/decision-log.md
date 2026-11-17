@@ -386,3 +386,18 @@ Left for later:
   keeps its Merge-on-save path; both now follow the same in-force rule), moving the model text into Core, the copied
   fan-status brush, XAML constants (160 px, 60 s labels), Usage vs Args.Known check, Simulate's old per-group PASS/FAIL
   printers (they also count; only the style differs).
+- Core final check, fixed: a cut written again after waking ignored a refusal (pre-existing; the card could stay at full
+  power for the rest of the cut) and now goes through the cut's retry, with a check that fails on the old code; the VRM
+  reading picks sensors by place, not label (check added, fails on the old code); the 72 °C fallback for a curve's
+  temperatures is gone (callers pass the curve's own); the minute log reads the curve from the status; an unreachable
+  Info branch and a hard-coded 100 % power ceiling removed.
+- Not done from it, judged not worth the risk now: removing FanController's live properties that duplicate the status
+  (FailsafeActive, ZeroRpm*, SmartTargetC, SmartProfile: GpuControl and tests read them, and the tick-exception path has to
+  decide which wins), the restore delegate returning CardWrite, a ClaimIfElevated helper for the CLI, Diag.Flush to
+  replace the bundle's 300 ms wait.
+
+## Result (2026-11-17)
+- Branch refactor/untangle, 9 phases plus two rounds of checks. --simulate: 280 scenarios, all passing (2 skipped on this
+  machine: the Linux symlink case and the Linux hotspot reader). `--settings` and `--curve-report` on this PC's real files
+  give output identical to c80bd7d.
+- Not run: the app's UI, anything on Linux, anything writing to the card. Deliberately left items are listed per phase.
