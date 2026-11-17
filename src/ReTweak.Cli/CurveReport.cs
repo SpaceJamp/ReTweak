@@ -21,7 +21,8 @@ public static class CurveReport
         public Dictionary<string, int> Blocked = [];
     }
 
-    private const int MaxLineChars = 1024 * 1024;
+    /// <summary>A longer line isn't one of ours (and isn't held to find out).</summary>
+    public const int MaxLineChars = 1024 * 1024;
 
     public static IReadOnlyList<ActivityReport> Read(IEnumerable<string> jsonlLines)
     {
@@ -52,13 +53,13 @@ public static class CurveReport
                     a.TopC = m.TopC;
                     foreach (var (reason, n) in m.Blocked) a.Blocked[reason] = a.Blocked.GetValueOrDefault(reason) + n;
                 }
-                else if (msg is "curve learned" or "curve kept")
+                else if (msg == CurveKept.Message && d.Deserialize<CurveKept>() is { } kept) For(kept.Activity ?? "?").Kept++;
+                else if (msg == CurveLearned.Message && d.Deserialize<CurveLearned>() is { } learned)
                 {
-                    var a = For(d.GetProperty("activity").GetString() ?? "?");
-                    if (msg == "curve kept") a.Kept++;
-                    else if (d.GetProperty("step").GetDouble() < 0) a.Down++;
+                    var a = For(learned.Activity ?? "?");
+                    if (learned.Step < 0) a.Down++;
                     else a.Up++;
-                    if (msg == "curve learned" && d.TryGetProperty("after", out var after)) a.Curve = after.Deserialize<double[]>() ?? a.Curve;
+                    a.Curve = learned.After ?? a.Curve;
                 }
             }
             catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException) { } // not ours, or cut short

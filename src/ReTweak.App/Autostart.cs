@@ -21,7 +21,7 @@ public static class Autostart
 {
     private const string Arguments = "--minimized";
     // Created on first use: LogonTask is Windows-only, and Linux never gets here.
-    private static LogonTask LogonTask => field ??= new("ReTweak");
+    private static LogonTask LogonTask => field ??= new(LogonTask.AppTaskName);
 
     private static string Exe => Environment.ProcessPath!;
     /// <summary>This exe is under Program Files, where only administrators can change it.</summary>
@@ -90,7 +90,7 @@ public static class Autostart
     /// </summary>
     public static void MigrateIfElevated()
     {
-        if (!Elevation.IsAdmin || !OperatingSystem.IsWindows()) return;
+        if (!TrustedPaths.IsElevated || !OperatingSystem.IsWindows()) return;
         try
         {
             // Only toward a protected copy, never away from one, so running a dev build doesn't undo an install.

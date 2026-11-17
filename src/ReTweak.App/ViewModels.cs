@@ -289,12 +289,12 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public string? PowerLimitInfo => _monitor.PowerLimits(_gpu) is { } l
         ? $"default {l.DefaultW:F0} W; ReTweak sets {Math.Max(AppSettings.PowerLimitMinPercent, l.MinW / l.DefaultW * 100):F0}-{AppSettings.PowerLimitMaxPercent} % " +
           $"(the driver allows up to {l.MaxW / l.DefaultW * 100:F0} %)" +
-          (Elevation.IsAdmin ? "" : $". Needs {AdminWord}.")
+          (TrustedPaths.IsElevated ? "" : $". Needs {AdminWord}.")
         : null;
 
     /// <summary>The clock-offset ranges this card's driver allows, or null if it can't set offsets.</summary>
     public string? ClockOffsetInfo => _monitor.ClockOffsetSummary(_gpu) is { } now
-        ? $"Now {now}." + (Elevation.IsAdmin ? "" : $" Needs {AdminWord}.")
+        ? $"Now {now}." + (TrustedPaths.IsElevated ? "" : $" Needs {AdminWord}.")
         : null;
 
     /// <summary>Applies settings live: thresholds from the next frame, logging on/off, toasts.</summary>
@@ -355,7 +355,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         var (s, st) = _session.Tick();
         // Linux, as you: the service (root) controls the fans. Its status is read once a tick, before the tiles: its clock cap
         // showed a tick late, read after them.
-        var svc = OperatingSystem.IsLinux() && !Elevation.IsAdmin ? ServiceLink.ReadStatus(DateTime.UtcNow) : null;
+        var svc = OperatingSystem.IsLinux() && !TrustedPaths.IsElevated ? ServiceLink.ReadStatus(DateTime.UtcNow) : null;
         _serviceCap = svc?.ClockCapMhz;
         // A stopped service's alerts go too.
         if (OperatingSystem.IsLinux()) ShowServiceAlerts([.. ServiceLink.OnlyFromService(svc?.Alerts ?? [], windowReadsFans: _fan is not null && s.FanRpms is not null)]);
@@ -440,7 +440,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         FanTempC = st.SourceTempC ?? (st.Mode == FanMode.Smart ? null : s.CoreTempC);
         // Unelevated, Auto is simply the driver's curve; mention the safety net quietly instead of
         // nagging with the restart button (that's for Fixed and Curve, which can't work at all).
-        bool autoUnelevated = st.Mode == FanMode.Driver && !Elevation.IsAdmin;
+        bool autoUnelevated = st.Mode == FanMode.Driver && !TrustedPaths.IsElevated;
         FanStatus = autoUnelevated && _fan.Options.AutoAssist ? $"Automatic (driver). The safety net works with {AdminWord}." : st.Text;
         FanModel = ModelText(s);
         var inputs = new List<string> { "core" };
@@ -455,7 +455,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
                : OperatingSystem.IsWindows() ? "Auto sees (install PawnIO for more): " : "Auto sees (load retweak-hotspot for more): ")
               + string.Join(", ", inputs);
         // The restart button is a UAC prompt: Windows only (on Linux the status says it needs root).
-        FanNeedsAdmin = st.NeedsAdmin && !autoUnelevated && !Elevation.IsAdmin && OperatingSystem.IsWindows();
+        FanNeedsAdmin = st.NeedsAdmin && !autoUnelevated && !TrustedPaths.IsElevated && OperatingSystem.IsWindows();
         FanStatusBrush = st.Severity > AlertSeverity.None ? Palette.For(st.Severity) : st.Mode == FanMode.Driver ? Palette.Muted : Palette.Ok;
         if (_control.EmergencyActive)
         {

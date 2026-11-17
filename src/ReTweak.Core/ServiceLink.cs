@@ -70,6 +70,13 @@ public static class ServiceLink
         }
         catch (Exception ex) { refused = ex.Message; return null; }
     }
+
+    /// <summary>
+    /// The settings file in use: on Linux the window's when the service follows it (<see cref="FollowedSettings"/>), else
+    /// this user's (root's under sudo). The CLI's commands read and write this one; --run reads it through a
+    /// <see cref="SettingsFollower"/> instead, whose read is timed.
+    /// </summary>
+    public static string SettingsFileInUse() => (OperatingSystem.IsLinux() ? FollowedSettings(out _) : null) ?? AppSettings.FilePath;
 }
 
 /// <summary>
@@ -84,7 +91,7 @@ public sealed class SettingsFollower
     public enum Outcome { Unchanged, Applied, Kept, Stopped }
 
     private readonly string? _ownerFile;
-    private readonly Func<string, AppSettings?> _load;
+    private readonly Func<string, LoadResult?> _load;
     private readonly TimeSpan _timeout;
     private DateTime? _stamp;
 
@@ -94,9 +101,9 @@ public sealed class SettingsFollower
     public string? Refused { get; }
 
     /// <param name="ownerFile">root's service-owner by default; a test passes its own.</param>
-    /// <param name="load">Reads a settings file, null when it won't read cleanly; a test passes a slow one.</param>
+    /// <param name="load">Reads a settings file, null when it's missing; a test passes a slow one. An unreadable one isn't used.</param>
     /// <param name="timeout">How long a read may take: a FIFO in place of the file blocks it until someone writes.</param>
-    public SettingsFollower(string? ownerFile = null, Func<string, AppSettings?>? load = null, TimeSpan? timeout = null)
+    public SettingsFollower(string? ownerFile = null, Func<string, LoadResult?>? load = null, TimeSpan? timeout = null)
     {
         _ownerFile = ownerFile;
         _load = load ?? LoadClean;
@@ -113,7 +120,7 @@ public sealed class SettingsFollower
     public AppSettings? Initial()
     {
         if (FollowedPath is null) return null;
-        (var settings, _, InitialProblems) = Read(FollowedPath); // read on another thread: LoadProblems doesn't reach the caller
+        (var settings, _, InitialProblems) = Read(FollowedPath);
         if (settings is null) _stamp = null; // try again at the next check, not only after the next save
         return settings;
     }
@@ -158,23 +165,20 @@ public sealed class SettingsFollower
         if (_blocked.Count(b => b.Path == path) >= MaxBlocked) return (null, true, null);
         // Its own thread, not the pool's: on a 2-core machine two or three stuck reads used up the pool, and the next read
         // waited on thread injection past the timeout, so a fixed file was never applied (seen on CI, 2026-11-04).
-        var read = Task.Factory.StartNew(() => (Settings: _load(path), Problems: AppSettings.LoadProblems), TaskCreationOptions.LongRunning);
+        var read = Task.Factory.StartNew(() => _load(path), TaskCreationOptions.LongRunning);
         if (!read.Wait(_timeout))
         {
             _blocked.Add((read, path));
             return (null, true, null);
         }
-        var problems = read.Result.Problems.Count > 0 ? string.Join("; ", read.Result.Problems) : null;
-        return (read.Result.Settings, false, problems);
+        var loaded = read.Result;
+        var problems = loaded is { Problems.Count: > 0 } ? string.Join("; ", loaded.Problems) : null;
+        // Unreadable: Load's defaults (power 100 %, offsets 0, cap off) aren't the window's settings.
+        return (loaded is { Unreadable: false } ? loaded.Settings : null, false, problems);
     }
 
-    private static AppSettings? LoadClean(string path)
-    {
-        // Missing: Load would give defaults (power 100 %, offsets 0, cap off), not "won't read" (review, 2026-11-01).
-        if (!File.Exists(path)) return null;
-        var settings = AppSettings.Load(path);
-        return AppSettings.LoadProblems.Any(p => p.StartsWith("settings.json unreadable", StringComparison.Ordinal)) ? null : settings;
-    }
+    // Missing: Load would give defaults (power 100 %, offsets 0, cap off), not "won't read" (review, 2026-11-01).
+    private static LoadResult? LoadClean(string path) => File.Exists(path) ? AppSettings.Load(path) : null;
 
     private static DateTime? Stamp(string? path) => path is not null && File.Exists(path) ? File.GetLastWriteTimeUtc(path) : null;
 }

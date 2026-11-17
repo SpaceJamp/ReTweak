@@ -4,16 +4,19 @@ using ReTweak.Core;
 /// <summary>Measures connector read latency, failure rate, quantisation step and noise.</summary>
 static class Bench
 {
-    public static void Run(GpuMonitor monitor, int samples = 300)
+    private const int Samples = 300;
+
+    /// <summary>Returns the exit code: 1 without a sensor or with too few valid reads.</summary>
+    public static int Run(GpuMonitor monitor)
     {
         var gpu = monitor.Gpus.FirstOrDefault(g => monitor.HasConnectorSensor(g.Index));
-        if (gpu is null) { Console.WriteLine("No connector sensor found."); Environment.ExitCode = 1; return; }
+        if (gpu is null) { Console.WriteLine("No connector sensor found."); return 1; }
 
         var readings = new List<ConnectorReading>();
         var times = new List<double>();
         int failures = 0;
         var sw = new Stopwatch();
-        for (int i = 0; i < samples; i++)
+        for (int i = 0; i < Samples; i++)
         {
             sw.Restart();
             var r = monitor.ReadConnector(gpu.Index);
@@ -22,9 +25,9 @@ static class Bench
             else readings.Add(r);
         }
 
-        if (readings.Count < 2) { Console.WriteLine($"Only {readings.Count} valid reads out of {samples}; can't compute stats."); return; }
+        if (readings.Count < 2) { Console.WriteLine($"Only {readings.Count} valid reads out of {Samples}; can't compute stats."); return 1; }
         times.Sort();
-        Console.WriteLine($"{samples} back-to-back reads on {gpu.Name}");
+        Console.WriteLine($"{Samples} back-to-back reads on {gpu.Name}");
         Console.WriteLine($"  latency ms: median {times[times.Count / 2]:F2}  p95 {times[(int)(times.Count * 0.95)]:F2}  max {times[^1]:F2}");
         Console.WriteLine($"  failed/invalid reads: {failures}");
 
@@ -43,6 +46,7 @@ static class Bench
             Console.WriteLine($"  pin {pin + 1}: V mean {v.Average():F4} sd {Sd(v) * 1000:F1} mV step {Step(v) * 1000:F1} mV | " +
                               $"A mean {a.Average():F3} sd {Sd(a) * 1000:F1} mA step {Step(a) * 1000:F1} mA");
         }
+        return 0;
     }
 
     private static double Sd(List<double> x)

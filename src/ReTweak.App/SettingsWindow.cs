@@ -42,10 +42,10 @@ internal sealed class SettingsWindow : Window
         var autostartNote = Caption(startState switch
         {
             AutostartState.Stale => "Registered for a ReTweak in another folder. Save to point it at this one" +
-                                    (Elevation.IsAdmin || !windows ? "." : "; Windows asks for permission once."),
+                                    (TrustedPaths.IsElevated || !windows ? "." : "; Windows asks for permission once."),
             _ when !windows => "An entry in ~/.config/autostart. The fans and power are the service's job; this is the window and its tray.",
             _ => "Uses a Task Scheduler logon task with highest privileges, so ReTweak starts elevated without a prompt" +
-                 (Elevation.IsAdmin ? "." : ". Turning it on or off asks for administrator permission once."),
+                 (TrustedPaths.IsElevated ? "." : ". Turning it on or off asks for administrator permission once."),
         });
         var tray = new ToggleSwitch { Content = "Keep monitoring in the tray when the window is closed" + (windows ? "" : " (KDE, or GNOME with the AppIndicator extension)"),
                                       IsChecked = current.CloseToTray };

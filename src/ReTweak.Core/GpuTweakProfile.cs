@@ -29,14 +29,7 @@ public static class GpuTweakProfile
         {
             // A settings file from anywhere: no DTDs, no external entities, and small (GT III's are a few kB). Read up to the
             // cap, not by its length: a device or pipe reports 0 and never ends (review, 2026-11-03).
-            string text;
-            using (var reader = new StreamReader(path))
-            {
-                var buf = new char[MaxChars + 1];
-                int n = reader.ReadBlock(buf, 0, buf.Length);
-                if (n > MaxChars) throw new IOException("over 1 MB");
-                text = new string(buf, 0, n);
-            }
+            string text = TrustedPaths.ReadUserFile(path, MaxChars);
             // GT III writes <?xml version="1"?>, which the XML reader refuses ("1.0" only): the declaration is dropped.
             text = System.Text.RegularExpressions.Regex.Replace(text, "^[\\s\\uFEFF]*<\\?xml[^>]*\\?>", "");
             var xs = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = MaxChars };
@@ -99,7 +92,8 @@ public static class GpuTweakProfile
                 || !int.TryParse((string?)fan.Attribute($"FanDuty{i}"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int d))
                 throw new InvalidDataException($"{fanName}: point {i + 1} isn't a temperature and a speed");
             // Named as GT III shows it: refused under the combined curve's numbering, the point named one GT III never wrote.
-            if (t is < 20 or > 110) throw new InvalidDataException($"{fanName}: point {i + 1} is at {t:0} °C; ReTweak's curve takes 20-110 °C");
+            if (t is < FanOptions.CurvePointMinC or > FanOptions.CurvePointMaxC)
+                throw new InvalidDataException($"{fanName}: point {i + 1} is at {t:0} °C; ReTweak's curve takes {FanOptions.CurvePointMinC:0}-{FanOptions.CurvePointMaxC:0} °C");
             if (d is < 0 or > 100) throw new InvalidDataException($"{fanName}: point {i + 1} is {d} %; a speed is 0-100 %");
             points.Add(new(t, d));
         }

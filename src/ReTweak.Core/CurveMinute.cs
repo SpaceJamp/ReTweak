@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace ReTweak.Core;
 
 /// <summary>
@@ -8,6 +10,26 @@ public sealed record CurveMinuteSummary(
     string Activity, double TargetC, double[] Curve, double? InputAvgC, double? InputMaxC, double? FanAvg, int FanChanges, double FanTravel,
     int HeldTicks, int LimitTicks, string? Limit, int WindowSeconds, IReadOnlyDictionary<string, int> Blocked, int Ticks = 60,
     double TopC = 72); // the curve's top point: its 10 points spread from 45 °C to it (older logs: 72)
+
+/// <summary>
+/// The Info log's "curve learned" line: a full tuning window that moved the curve. Written by <see cref="FanMinuteLog"/>,
+/// read by <c>ReTweak.Cli --curve-report</c>; the field names are the log's (lower case), so older logs still read.
+/// </summary>
+public sealed record CurveLearned(
+    [property: JsonPropertyName("activity")] string Activity, [property: JsonPropertyName("step")] double Step,
+    [property: JsonPropertyName("avgC")] double AvgC, [property: JsonPropertyName("targetC")] double TargetC,
+    [property: JsonPropertyName("before")] double[]? Before, [property: JsonPropertyName("after")] double[]? After)
+{
+    public const string Message = "curve learned";
+}
+
+/// <summary>The Info log's "curve kept" line: a full tuning window that left the curve as it was (see <see cref="CurveLearned"/>).</summary>
+public sealed record CurveKept(
+    [property: JsonPropertyName("activity")] string Activity, [property: JsonPropertyName("avgC")] double AvgC,
+    [property: JsonPropertyName("targetC")] double TargetC)
+{
+    public const string Message = "curve kept";
+}
 
 public sealed class CurveMinute
 {

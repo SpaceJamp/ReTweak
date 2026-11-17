@@ -5,13 +5,19 @@ using System.Text.Json.Serialization;
 
 namespace ReTweak.Core;
 
+/// <summary>
+/// What <see cref="AppSettings.Load"/> read. Problems: what it had to repair or replace with defaults, for the diagnostic log (it
+/// runs before logging starts). Unreadable: the file couldn't be read at all, so Settings are the defaults, not yours
+/// (don't save over it). KeptBadCopy: the file as it was is beside it as settings.json.bad.
+/// </summary>
+/// A value, not a static: the Linux service reads on a background thread, and a slow read still running wrote over the
+/// problems of the next one, so a broken file read as clean (review, 2026-11-01).
+public sealed record LoadResult(AppSettings Settings, IReadOnlyList<string> Problems, bool Unreadable = false, bool KeptBadCopy = false);
+
 /// <summary>User settings, stored as JSON in %LocalAppData%\ReTweak\settings.json (~/.local/share/ReTweak on Linux).</summary>
 public sealed record AppSettings
 {
-    // Create: without it .NET returns "" when ~/.local/share doesn't exist yet (a fresh Linux account), and settings and
-    // logs landed in "ReTweak" under whatever folder ReTweak was started from (seen in Arch WSL, 2026-10-27).
-    public static string Folder { get; } =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "ReTweak");
+    public static string Folder => AppFolders.Data;
     public static string FilePath =>Path.Combine(Folder, "settings.json");
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
 
@@ -22,7 +28,9 @@ public sealed record AppSettings
     public bool Toasts { get; init; } = true;
     public bool LogConnector { get; init; }
     /// <summary>Diagnostic log level (Off by default); files go to %LocalAppData%\ReTweak\diagnostics.</summary>
+    [Setting(SettingPolicy.ThisPc)]
     public DiagLevel DiagnosticsLevel { get; init; } = DiagLevel.Off;
+    [Setting(SettingPolicy.ThisPc)]
     public string LogFolder { get; init; } = Path.Combine(Folder, "logs");
     /// <summary>
     /// Power limit in % of the card's default (100 = leave it at the default). Less power means less heat for the
@@ -73,9 +81,11 @@ public sealed record AppSettings
     /// The version of the window's disclaimer (warranty, liability) that was accepted, 0 for none. Until the current one
     /// is accepted ReTweak does nothing; changing its terms raises the version, so they're asked again.
     /// </summary>
+    [Setting(SettingPolicy.Answered | SettingPolicy.ThisPc)]
     public int DisclaimerVersion { get; init; }
 
     /// <summary>Linux: the window has asked once whether to turn on the systemd service (it asks only while it's installed but off).</summary>
+    [Setting(SettingPolicy.Answered | SettingPolicy.ThisPc)]
     public bool ServicePromptShown { get; init; }
 
     /// <summary>
@@ -89,6 +99,30 @@ public sealed record AppSettings
     public const int CoreOffsetMinMhz = -1000, CoreOffsetMaxMhz = 1000, MemoryOffsetMinMhz = -2000, MemoryOffsetMaxMhz = 0;
 
     /// <summary>
+    /// The top-level numeric rules (<see cref="SettingRule{T}"/>), on the constants above. The power limit is brought into
+    /// range on load; an offset or the cap out of range resets the offsets and turns the undervolt off. The core offset's
+    /// range is with the undervolt on: off, its top is 0 (<see cref="ClockOffsetProblem"/>), and the cap counts only then.
+    /// </summary>
+    public static IReadOnlyList<SettingRule<AppSettings>> Rules { get; } =
+    [
+        new(nameof(PowerLimitPercent), "Power limit", PowerLimitMinPercent, PowerLimitMaxPercent, "%", s => s.PowerLimitPercent,
+            (s, v) => s with { PowerLimitPercent = (int)v! }, Whole: true, OnLoad: OutOfRange.Clamp,
+            Message: "Power limit must be {range}: ReTweak doesn't raise it above the card's default."),
+        new(nameof(CoreClockOffsetMhz), "Core clock offset", CoreOffsetMinMhz, CoreOffsetMaxMhz, "MHz", s => s.CoreClockOffsetMhz,
+            (s, v) => s with { CoreClockOffsetMhz = (int)v! }, Whole: true),
+        new(nameof(MemoryClockOffsetMhz), "Memory clock offset", MemoryOffsetMinMhz, MemoryOffsetMaxMhz, "MHz", s => s.MemoryClockOffsetMhz,
+            (s, v) => s with { MemoryClockOffsetMhz = (int)v! }, Whole: true),
+        new(nameof(CoreClockCapMhz), "Undervolt clock cap", CoreClockCapMinMhz, CoreClockCapMaxMhz, "MHz", s => s.CoreClockCapMhz,
+            (s, v) => s with { CoreClockCapMhz = (int)v! }, Whole: true),
+    ];
+
+    private static SettingRule<AppSettings> Rule(string name) => Rules.Single(r => r.Name == name);
+
+    // The sections (Fans, Alerts): every property whose type checks itself, so a new one is checked without being listed here.
+    private static readonly PropertyInfo[] SectionProperties =
+        typeof(AppSettings).GetProperties().Where(p => typeof(ISettingsSection).IsAssignableFrom(p.PropertyType)).ToArray();
+
+    /// <summary>
     /// The first thing wrong with these settings, in the Settings dialog's words, or null: the one check behind the dialog
     /// and --set, so they can't disagree. (Loading repairs instead: Checked resets just the section that's wrong.)
     /// </summary>
@@ -96,31 +130,25 @@ public sealed record AppSettings
     {
         try
         {
-            return PowerLimitPercent is < PowerLimitMinPercent or > PowerLimitMaxPercent
-                ? $"Power limit must be {PowerLimitMinPercent}-{PowerLimitMaxPercent} %: ReTweak doesn't raise it above the card's default."
-                : ClockOffsetProblem() ?? Fans?.Validate() ?? (Alerts is null ? null : Validate(Alerts));
+            return Rule(nameof(PowerLimitPercent)).Problem(this) ?? ClockOffsetProblem()
+                   ?? SectionProperties.Select(p => (p.GetValue(this) as ISettingsSection)?.Validate()).FirstOrDefault(p => p is not null);
         }
         catch (Exception ex) { return ex.Message; } // a section in a shape Validate didn't expect
     }
 
     /// <summary>Why the clock offsets are out of range, in the dialog's words, or null.</summary>
-    public string? ClockOffsetProblem() =>
-        CoreClockOffsetMhz < CoreOffsetMinMhz || CoreClockOffsetMhz > (UndervoltEnabled ? CoreOffsetMaxMhz : 0)
-            ? UndervoltEnabled ? $"Core clock offset must be {CoreOffsetMinMhz} to +{CoreOffsetMaxMhz} MHz."
-              : $"Core clock offset must be {CoreOffsetMinMhz} to 0 MHz: ReTweak doesn't overclock (a positive offset needs the undervolt on)."
-        : MemoryClockOffsetMhz is < MemoryOffsetMinMhz or > MemoryOffsetMaxMhz
-            ? $"Memory clock offset must be {MemoryOffsetMinMhz} to 0 MHz: ReTweak doesn't overclock."
-        : UndervoltEnabled && CoreClockCapMhz is < CoreClockCapMinMhz or > CoreClockCapMaxMhz
-            ? $"Undervolt clock cap must be {CoreClockCapMinMhz} to {CoreClockCapMaxMhz} MHz."
-        : null;
-
-    /// <summary>What <see cref="Load"/> had to replace with defaults, for the diagnostic log (it runs before logging starts).</summary>
-    /// Per thread: the Linux service reads on a background thread, and a slow read still running wrote over the problems
-    /// of the next one, so a broken file read as clean (review, 2026-11-01).
-    public static IReadOnlyList<string> LoadProblems { get => _loadProblems ?? []; private set => _loadProblems = value; }
-    [ThreadStatic] private static IReadOnlyList<string>? _loadProblems;
-
-    private const int MaxFrames = 10_000;
+    public string? ClockOffsetProblem()
+    {
+        var (core, memory, cap) = (Rule(nameof(CoreClockOffsetMhz)), Rule(nameof(MemoryClockOffsetMhz)), Rule(nameof(CoreClockCapMhz)));
+        return CoreClockOffsetMhz < core.Min || CoreClockOffsetMhz > (UndervoltEnabled ? core.Max : 0)
+                ? UndervoltEnabled ? $"Core clock offset must be {core.Min} to +{core.Max} MHz."
+                  : $"Core clock offset must be {core.Min} to 0 MHz: ReTweak doesn't overclock (a positive offset needs the undervolt on)."
+            : !memory.InRange(MemoryClockOffsetMhz)
+                ? $"Memory clock offset must be {memory.Min} to {memory.Max} MHz: ReTweak doesn't overclock."
+            : UndervoltEnabled && !cap.InRange(CoreClockCapMhz)
+                ? $"Undervolt clock cap must be {cap.Min} to {cap.Max} MHz."
+            : null;
+    }
 
     /// <summary>
     /// The file as it was, beside it as .bad: written once per different content (every start rewrote it, so a second bad
@@ -133,7 +161,7 @@ public sealed record AppSettings
             string bad = path + ".bad";
             if (File.Exists(bad))
             {
-                string before = ReadChecked(bad); // a planted link there must not be copied to .bad.1 by an elevated ReTweak
+                string before = TrustedPaths.ReadUserFile(bad, MaxFileBytes); // a planted link there must not be copied to .bad.1 by an elevated ReTweak
                 if (before == text) return;
                 TrustedPaths.WriteFileSafely(bad + ".1", before);
             }
@@ -149,54 +177,41 @@ public sealed record AppSettings
     /// </summary>
     public static bool KeepsBadCopy => !TrustedPaths.IsElevated || OperatingSystem.IsWindows();
 
-    private static string ReadChecked(string path)
-    {
-        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        // On the open file, not the name: root reads the window's, which its user controls (a 2 GB one, every 5 s).
-        if (file.Length > MaxFileBytes) throw new IOException($"over {MaxFileBytes / 1024} kB");
-        if (TrustedPaths.IsElevated && !TrustedPaths.OpenedAsNamed(file.SafeFileHandle, path))
-            throw new IOException($"{path} is a link; not reading it as administrator.");
-        using var reader = new StreamReader(file);
-        return reader.ReadToEnd();
-    }
-
     /// <param name="path">Another settings file (the Linux service following the window's); this user's by default.</param>
-    public static AppSettings Load(string? path = null)
+    public static LoadResult Load(string? path = null)
     {
         path ??= FilePath;
-        LoadProblems = [];
         // Elevated (or root), never through a junction or symlink in your folder: it could point at a file you can't read.
         if (TrustedPaths.IsElevated && !TrustedPaths.IsPlainPath(path))
-        {
-            LoadProblems = [$"settings.json unreadable, using defaults: {path} is (or is inside) a junction or symlink"];
-            return new();
-        }
+            return new(new(), [$"settings.json unreadable, using defaults: {path} is (or is inside) a junction or symlink"], Unreadable: true);
         string? text = null;
         try
         {
-            if (!File.Exists(path)) return new();
-            text = ReadChecked(path);
-            var loaded = Checked(JsonSerializer.Deserialize<AppSettings>(text, Json) ?? new());
+            if (!File.Exists(path)) return new(new(), []);
+            text = TrustedPaths.ReadUserFile(path, MaxFileBytes);
+            var (loaded, problems) = Checked(JsonSerializer.Deserialize<AppSettings>(text, Json) ?? new());
             // A section reset for one bad value (the fan curve, the alerts, the offsets) is written over the file at the next
             // save: the file as it was is kept beside it, as an unreadable one is (review, 2026-11-03).
-            if (LoadProblems.Count > 0 && KeepsBadCopy) KeepBad(path, text);
-            return loaded;
+            bool keep = problems.Count > 0 && KeepsBadCopy;
+            if (keep) KeepBad(path, text);
+            return new(loaded, problems, KeptBadCopy: keep);
         }
         catch (Exception ex)
         {
-            LoadProblems = [$"settings.json unreadable, using defaults: {ex.Message}"]; // rather than refuse to monitor
             // Kept, so the first save of the defaults doesn't erase a file with one typo in it (audit, 2026-11-01).
-            if (text is not null && KeepsBadCopy) KeepBad(path, text);
+            bool keep = text is not null && KeepsBadCopy;
+            if (keep) KeepBad(path, text!);
+            return new(new(), [$"settings.json unreadable, using defaults: {ex.Message}"], Unreadable: true, KeptBadCopy: keep); // rather than refuse to monitor
         }
-        return new();
     }
 
     /// <summary>
     /// The same checks the Settings dialog applies, on what was read from disk. settings.json can be edited
     /// (or damaged) outside ReTweak, and the elevated app drives the fans from it: a failsafe at 1000 °C or
-    /// an empty curve must not be trusted. A section that fails falls back to its defaults.
+    /// an empty curve must not be trusted. A section that fails falls back to its defaults; a value whose rule says
+    /// <see cref="OutOfRange.Clamp"/> or <see cref="OutOfRange.Drop"/> is repaired alone. Returns what was repaired.
     /// </summary>
-    internal static AppSettings Checked(AppSettings s)
+    internal static (AppSettings Settings, IReadOnlyList<string> Problems) Checked(AppSettings s)
     {
         var problems = new List<string>();
         var fans = s.Fans;
@@ -211,42 +226,18 @@ public sealed record AppSettings
                                       .Where(a => a.Value is not null).ToDictionary(a => a.Key, a => a.Value!),
             };
         }
-        // An activity power limit or cap out of range drops just that value (yours applies), not the whole fan section.
-        if (fans?.Activities is { } acts && acts.Any(a => a.Value.PowerLimitPercent is < PowerLimitMinPercent or > PowerLimitMaxPercent))
-        {
-            problems.Add("an activity power limit outside " + $"{PowerLimitMinPercent}-{PowerLimitMaxPercent} % was dropped");
-            fans = fans with { Activities = acts.ToDictionary(a => a.Key, a => a.Value.PowerLimitPercent is < PowerLimitMinPercent or > PowerLimitMaxPercent
-                                                                     ? a.Value with { PowerLimitPercent = null } : a.Value) };
-        }
-        if (fans?.Activities is { } acts2 && acts2.Any(a => a.Value.CoreClockCapMhz is < CoreClockCapMinMhz or > CoreClockCapMaxMhz))
-        {
-            problems.Add("an activity undervolt cap outside " + $"{CoreClockCapMinMhz}-{CoreClockCapMaxMhz} MHz was dropped");
-            fans = fans with { Activities = acts2.ToDictionary(a => a.Key, a => a.Value.CoreClockCapMhz is < CoreClockCapMinMhz or > CoreClockCapMaxMhz
-                                                                      ? a.Value with { CoreClockCapMhz = null } : a.Value) };
-        }
-        // The 0 RPM gap is brought into range: out of it, Validate reset the whole fan section (curve, failsafes) over a value
-        // that does nothing with 0 RPM off (review, 2026-11-09).
-        if (fans is not null && fans.SmartIdleStopGapC is < 1 or > 15 or double.NaN)
-        {
-            problems.Add("Auto's 0 RPM gap was brought into 1-15 °C");
-            fans = fans with { SmartIdleStopGapC = double.IsNaN(fans.SmartIdleStopGapC) ? 5 : Math.Clamp(fans.SmartIdleStopGapC, 1, 15) };
-        }
-        // The curve's top point too, for the same reason (2026-11-12).
-        if (fans is not null && (fans.SmartCurveTopC is < 60 or > 90 || double.IsNaN(fans.SmartCurveTopC) || fans.SmartCurveTopPercent is < 20 or > 100))
-        {
-            problems.Add("Auto's curve top was brought into 60-90 °C and 20-100 %");
-            fans = fans with
+        foreach (var rule in FanOptions.ActivityRules.Where(r => r.OnLoad == OutOfRange.Drop))
+            if (fans?.Activities is { } acts && acts.Any(a => !rule.InRange(rule.Get(a.Value))))
             {
-                SmartCurveTopC = double.IsNaN(fans.SmartCurveTopC) ? new FanOptions().SmartCurveTopC : Math.Clamp(fans.SmartCurveTopC, 60, 90),
-                SmartCurveTopPercent = Math.Clamp(fans.SmartCurveTopPercent, 20, 100),
-            };
-        }
-        // The stop temperature too: one value out of 25-70 lost the mode, the curve and every target (review, 2026-11-10).
-        if (fans is not null && fans.SmartIdleStopBelowC is < 25 or > 70 or double.NaN)
-        {
-            problems.Add("Auto's 0 RPM temperature was brought into 25-70 °C");
-            fans = fans with { SmartIdleStopBelowC = double.IsNaN(fans.SmartIdleStopBelowC) ? new FanOptions().SmartIdleStopBelowC : Math.Clamp(fans.SmartIdleStopBelowC, 25, 70) };
-        }
+                problems.Add($"an activity {rule.Repair} outside {rule.Range} was dropped");
+                fans = fans with { Activities = acts.ToDictionary(a => a.Key, a => rule.InRange(rule.Get(a.Value)) ? a.Value : rule.Set(a.Value, null)) };
+            }
+        foreach (var group in FanOptions.Rules.Where(r => r.OnLoad == OutOfRange.Clamp).GroupBy(r => r.Repair))
+            if (fans is not null && group.Any(r => !r.InRange(r.Get(fans))))
+            {
+                problems.Add($"{group.Key} was brought into {string.Join(" and ", group.Select(r => r.Range))}");
+                foreach (var rule in group) fans = rule.Clamped(fans);
+            }
         string? fanProblem;
         try { fanProblem = fans is null || fans.Curve is null || fans.Activities is null ? "missing" : fans.Validate(); }
         catch (Exception ex) { fanProblem = ex.Message; }
@@ -260,7 +251,7 @@ public sealed record AppSettings
             fans = reset;
         }
         var alerts = s.Alerts;
-        string? alertProblem = alerts is null ? "missing" : Validate(alerts);
+        string? alertProblem = alerts is null ? "missing" : alerts.Validate();
         if (alertProblem is not null)
         {
             problems.Add($"alert thresholds reset to defaults: {alertProblem}");
@@ -268,23 +259,22 @@ public sealed record AppSettings
         }
         string logFolder = string.IsNullOrWhiteSpace(s.LogFolder) ? new AppSettings().LogFolder : s.LogFolder;
         int powerLimit = s.PowerLimitPercent;
-        if (powerLimit < PowerLimitMinPercent || powerLimit > PowerLimitMaxPercent)
+        if (Rule(nameof(PowerLimitPercent)) is var power && !power.InRange(powerLimit))
         {
             // The nearest allowed, not 100 %: a limit set low for the connector shouldn't come back as full power.
-            int allowed = Math.Clamp(powerLimit, PowerLimitMinPercent, PowerLimitMaxPercent);
+            int allowed = power.Clamped(s).PowerLimitPercent;
             problems.Add($"power limit {powerLimit}% reset to {allowed}%");
             powerLimit = allowed;
         }
         var (coreOffset, memoryOffset) = (s.CoreClockOffsetMhz, s.MemoryClockOffsetMhz);
+        bool undervolt = s.UndervoltEnabled;
         if (s.ClockOffsetProblem() is { } offsetProblem)
         {
             problems.Add($"clock offsets reset to 0 and undervolt off: {offsetProblem}");
-            (coreOffset, memoryOffset) = (0, 0);
+            (coreOffset, memoryOffset, undervolt) = (0, 0, false);
         }
-        bool undervolt = s.UndervoltEnabled && s.ClockOffsetProblem() is null;
-        LoadProblems = problems;
-        return s with { Fans = fans ?? new(), Alerts = alerts ?? new(), LogFolder = logFolder, PowerLimitPercent = powerLimit,
-                        CoreClockOffsetMhz = coreOffset, MemoryClockOffsetMhz = memoryOffset, UndervoltEnabled = undervolt };
+        return (s with { Fans = fans ?? new(), Alerts = alerts ?? new(), LogFolder = logFolder, PowerLimitPercent = powerLimit,
+                         CoreClockOffsetMhz = coreOffset, MemoryClockOffsetMhz = memoryOffset, UndervoltEnabled = undervolt }, problems);
     }
 
     /// <summary>
@@ -296,8 +286,8 @@ public sealed record AppSettings
     public AppSettings With(string path, string value)
     {
         // Answers only the window or --disclaimer gives, after showing the terms: --set accepted them unread (review).
-        if (path.Split('.')[0] is var top && (top.Equals(nameof(DisclaimerVersion), StringComparison.OrdinalIgnoreCase)
-                                              || top.Equals(nameof(ServicePromptShown), StringComparison.OrdinalIgnoreCase)))
+        if (path.Split('.')[0] is var top
+            && SettingAttribute.Has(typeof(AppSettings).GetProperty(top, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase), SettingPolicy.Answered))
             throw new ArgumentException($"{top} is set by answering, not with --set (ReTweak.Cli --disclaimer, or the window)");
         var root = JsonSerializer.SerializeToNode(this, Json)!.AsObject();
         JsonObject parent = root;
@@ -331,8 +321,8 @@ public sealed record AppSettings
         catch (JsonException) { throw new ArgumentException($"'{value}' isn't a valid value for {path}."); }
         // Refuse rather than let Checked quietly reset a whole section to defaults; say why in the dialog's words.
         if (changed.Problem() is { } problem) throw new ArgumentException(problem);
-        var result = Checked(changed); // still catches what the above can't word (a section set to null)
-        if (LoadProblems.Count > 0) throw new ArgumentException(string.Join("; ", LoadProblems));
+        var (result, problems) = Checked(changed); // still catches what the above can't word (a section set to null)
+        if (problems.Count > 0) throw new ArgumentException(string.Join("; ", problems));
         return result;
     }
 
@@ -390,8 +380,7 @@ public sealed record AppSettings
     {
         inForce = false;
         bool existed = File.Exists(path ?? FilePath); // before Load: a file created in between must not count as read
-        var disk = Load(path);
-        bool unreadable = LoadProblems.Any(p => p.StartsWith("settings.json unreadable", StringComparison.Ordinal));
+        var (disk, problems, unreadable, _) = Load(path);
         // A file deleted while running loads as defaults too: build on the settings in force, not on those.
         var basis = unreadable || !existed ? current : disk;
         var updated = change(basis);
@@ -399,8 +388,8 @@ public sealed record AppSettings
         inForce = true;
         if (unreadable)
         {
-            error = $"settings.json can't be read, so this change isn't saved: {string.Join("; ", LoadProblems)}";
-            Diag.Warn(DiagCategory.Settings, "settings not saved: the file can't be read", new { problems = LoadProblems });
+            error = $"settings.json can't be read, so this change isn't saved: {string.Join("; ", problems)}";
+            Diag.Warn(DiagCategory.Settings, "settings not saved: the file can't be read", new { problems });
             return updated;
         }
         error = null;
@@ -428,14 +417,12 @@ public sealed record AppSettings
     public static string? ExportSaved(string path, string? from = null)
     {
         var saved = Load(from);
-        return LoadProblems.FirstOrDefault(p => p.StartsWith("settings.json unreadable", StringComparison.Ordinal)) is { } unreadable
-            ? unreadable : saved.Export(path);
+        return saved.Unreadable ? saved.Problems[0] : saved.Settings.Export(path);
     }
 
     /// <summary>
     /// Settings from an exported file, or null with why: refused whole unless every section passes (Load would repair
-    /// one quietly). This PC's own are kept: the accepted disclaimer, the Linux service prompt, the log folder, the
-    /// diagnostics level and the game folders (paths of this PC; a Linux one fails a Windows check).
+    /// one quietly). This PC's own are kept (<see cref="SettingPolicy.ThisPc"/>, marked on each property).
     /// </summary>
     public static AppSettings? Import(string path, AppSettings current, out string? error)
     {
@@ -445,20 +432,28 @@ public sealed record AppSettings
             return null;
         }
         AppSettings read;
+        IReadOnlyList<string> problems;
         try
         {
-            read = Checked(JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), Json)
-                           ?? throw new JsonException("the file is empty"));
+            (read, problems) = Checked(JsonSerializer.Deserialize<AppSettings>(TrustedPaths.ReadUserFile(path, MaxFileBytes), Json)
+                                       ?? throw new JsonException("the file is empty"));
         }
         catch (Exception ex) { error = $"can't read it: {ex.Message}"; return null; }
-        if (LoadProblems.Count > 0) { error = string.Join("; ", LoadProblems); return null; }
-        var imported = read with
-        {
-            DisclaimerVersion = current.DisclaimerVersion, ServicePromptShown = current.ServicePromptShown, LogFolder = current.LogFolder,
-            DiagnosticsLevel = current.DiagnosticsLevel, Fans = read.Fans with { GameFolders = current.Fans.GameFolders },
-        };
+        if (problems.Count > 0) { error = string.Join("; ", problems); return null; }
+        var into = JsonSerializer.SerializeToNode(read, Json)!.AsObject();
+        KeepThisPc(typeof(AppSettings), into, JsonSerializer.SerializeToNode(current, Json)!.AsObject());
+        var imported = into.Deserialize<AppSettings>(Json)!;
         error = imported.Problem();
         return error is null ? imported : null;
+    }
+
+    /// <summary>The <see cref="SettingPolicy.ThisPc"/> properties of <paramref name="type"/> (and of its sections) from <paramref name="here"/> into <paramref name="into"/>.</summary>
+    private static void KeepThisPc(Type type, JsonObject into, JsonObject here)
+    {
+        foreach (var prop in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            if (SettingAttribute.Has(prop, SettingPolicy.ThisPc)) into[prop.Name] = here[prop.Name]?.DeepClone();
+            else if (typeof(ISettingsSection).IsAssignableFrom(prop.PropertyType) && into[prop.Name] is JsonObject i && here[prop.Name] is JsonObject h)
+                KeepThisPc(prop.PropertyType, i, h);
     }
 
     /// <summary>
@@ -484,28 +479,5 @@ public sealed record AppSettings
             if (value is JsonObject e && was is JsonObject o && latest[name] is JsonObject l) MergeInto(l, o, e);
             else latest[name] = value?.DeepClone();
         }
-    }
-
-    /// <summary>Validation for user-entered thresholds; null when valid.</summary>
-    public static string? Validate(AlertOptions o)
-    {
-        if (o.PinWarnAmps <= 0 || o.PinCriticalAmps <= o.PinWarnAmps) return "Pin current: warning must be above 0 and below critical.";
-        if (o.CriticalLowVolts <= 0 || o.WarnLowVolts <= o.CriticalLowVolts) return "Low voltage: warning must be above critical.";
-        if (o.WarnHighVolts <= o.WarnLowVolts) return "High-voltage warning must be above the low-voltage warning.";
-        if (o.WarnSpreadVolts <= 0 || o.CriticalSpreadVolts <= o.WarnSpreadVolts) return "Voltage spread: warning must be above 0 and below critical.";
-        if (o.WarnImbalance <= 1 || o.CriticalImbalance <= o.WarnImbalance) return "Imbalance: warning must be above x1.00 and below critical.";
-        foreach (var (name, w, c) in new[] { ("Core", o.WarnCoreTempC, o.CriticalCoreTempC), ("Memory", o.WarnMemoryTempC, o.CriticalMemoryTempC),
-                                         ("Hotspot", o.WarnHotspotTempC, o.CriticalHotspotTempC) })
-            if (w < 30 || c <= w || c > 125) return $"{name} temperature: warning must be at least 30 °C and below critical (max 125 °C).";
-        // Debounce: a target of 0 counts as reached on every reading, so every alert would fire as Critical at once.
-        // And at most MaxFrames: 2 x 1073741824 frames overflowed to a negative target, so every alert went Critical at once.
-        int[] frames = [o.CriticalFrames, o.WarningFrames, o.ClearFrames, o.ReadFailuresForAlert, o.TrendMinFrames, o.TrendRecentFrames, o.TrendFrames];
-        if (o.CriticalFrames < 1 || o.WarningFrames < 1 || o.ClearFrames < 1 || o.ReadFailuresForAlert < 1 || o.TrendMinFrames < 2
-            || o.TrendRecentFrames < 2 || o.TrendFrames < 1 || frames.Any(f => f > MaxFrames)
-            || o.StaleAfter <= TimeSpan.Zero || o.TrendWindow <= TimeSpan.Zero || o.TrendHorizon < TimeSpan.Zero)
-            return $"Alert timing: frame counts must be 1-{MaxFrames} (trend frames at least 2) and times above 0.";
-        if (o.WarnDieSpreadC < 10 || o.CriticalDieSpreadC <= o.WarnDieSpreadC || o.CriticalDieSpreadC > 100)
-            return "Die spread: warning must be at least 10 °C and below critical (max 100 °C).";
-        return null;
     }
 }

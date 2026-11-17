@@ -65,6 +65,7 @@ static class Simulate
         BugScan2Check();
         LearnedCurveCheck();
         AlertSplitCheck();
+        SettingRulesCheck();
 
         Console.WriteLine(_failures == 0 ? "\nAll scenarios passed." : $"\n{_failures} scenario(s) FAILED.");
         return _failures;
@@ -135,28 +136,6 @@ static class Simulate
             engine.Connector.NoNewData(TimeSpan.FromSeconds(t), lastTotalAmps: 20); // under load: StaleAfter applies
         if (!fired) _failures++;
         Console.WriteLine($"  {(fired ? "PASS" : "FAIL")}: stale-data alert {(fired ? "fired" : "never fired")}");
-    }
-
-    /// <summary>Feeds a logged CSV (from --alerts --log) through the current alert engine.</summary>
-    public static int Replay(string path)
-    {
-        var engine = new AlertEngine();
-        int raised = 0;
-        DateTime t = default;
-        engine.Raised += a => { raised++; Console.WriteLine($"  {t:HH:mm:ss.f}  {a.Severity,-8} {a.Title}: {a.Detail}"); };
-        engine.Cleared += k => Console.WriteLine($"  {t:HH:mm:ss.f}  cleared  {k}");
-
-        var lines = File.ReadAllLines(path).Skip(1).Where(l => l.Length > 0).ToList();
-        DateTime? first = null;
-        foreach (var line in lines)
-        {
-            // Pins with a bad read (the bad_pins column) are skipped as the live alert engine did; older logs have none.
-            (t, var r) = CsvLogger.Parse(line);
-            first ??= t;
-            engine.Connector.Process(new ConnectorFrame(t, t - first.Value, r, r));
-        }
-        Console.WriteLine($"Replayed {lines.Count} frames over {(t - first.GetValueOrDefault()).TotalMinutes:F1} min: {raised} alert(s).");
-        return raised;
     }
 
     /// <summary>GPU temperature alerts, sampled once a second like the app does.</summary>
@@ -412,11 +391,11 @@ static class Simulate
         try
         {
             File.WriteAllText(nullFile, "{ \"PowerLimitPercent\": 85, \"Fans\": { \"Activities\": { \"Gaming\": null } } }");
-            var loaded = AppSettings.Load(nullFile);
+            var (loaded, nullProblems, _, _) = AppSettings.Load(nullFile);
             bool kept = loaded.PowerLimitPercent == 85 && loaded.Fans.Activities.TryGetValue(ActivityKind.Gaming, out var g)
                         && g == FanOptions.DefaultActivities[ActivityKind.Gaming];
             Check("Settings: an activity set to null goes back to its defaults; the rest of the file stays",
-                  kept, $"power {loaded.PowerLimitPercent} %, problems: {string.Join("; ", AppSettings.LoadProblems)}");
+                  kept, $"power {loaded.PowerLimitPercent} %, problems: {string.Join("; ", nullProblems)}");
         }
         finally { File.Delete(nullFile); File.Delete(nullFile + ".bad"); }
 
@@ -738,7 +717,7 @@ static class Simulate
         try
         {
             File.WriteAllText(gapFile, "{ \"Fans\": { \"SmartIdleStopGapC\": 0, \"FailsafeTempC\": 80 } }");
-            var gapLoaded = AppSettings.Load(gapFile).Fans;
+            var gapLoaded = AppSettings.Load(gapFile).Settings.Fans;
             Check("0 RPM gap: an out-of-range gap in settings.json is clamped, not a reason to reset the whole fan section",
                   gapLoaded.SmartIdleStopGapC == 1 && gapLoaded.FailsafeTempC == 80, $"gap {gapLoaded.SmartIdleStopGapC}, core failsafe {gapLoaded.FailsafeTempC}");
         }
@@ -804,7 +783,7 @@ static class Simulate
         try
         {
             File.WriteAllText(topFile, "{ \"Fans\": { \"SmartCurveTopC\": 95, \"SmartCurveTopPercent\": 150, \"FailsafeTempC\": 80 } }");
-            var topLoaded = AppSettings.Load(topFile).Fans;
+            var topLoaded = AppSettings.Load(topFile).Settings.Fans;
             Check("Curve top: out of range in settings.json is clamped, not a reason to reset the fan section",
                   topLoaded is { SmartCurveTopC: 90, SmartCurveTopPercent: 100, FailsafeTempC: 80 }, $"top {topLoaded.SmartCurveTopC} °C {topLoaded.SmartCurveTopPercent} %, core failsafe {topLoaded.FailsafeTempC}");
         }
@@ -814,7 +793,7 @@ static class Simulate
         {
             // A hotspot failsafe of 71 °C (above every default target) was valid before the top point existed: still valid, not a reset of the fans (review).
             File.WriteAllText(lowFailFile, "{ \"Fans\": { \"FailsafeHotspotC\": 71, \"SmartTargetHotspotC\": 60, \"FailsafeTempC\": 80 } }");
-            var lowLoaded = AppSettings.Load(lowFailFile).Fans;
+            var lowLoaded = AppSettings.Load(lowFailFile).Settings.Fans;
             Check("Curve top: a hotspot failsafe under the top (71 °C here) is still valid and keeps the fan section",
                   lowLoaded is { FailsafeHotspotC: 71, FailsafeTempC: 80 }, $"hotspot failsafe {lowLoaded.FailsafeHotspotC}, core failsafe {lowLoaded.FailsafeTempC}");
         }
@@ -890,7 +869,7 @@ static class Simulate
         try
         {
             File.WriteAllText(stopFile, "{ \"Fans\": { \"SmartIdleStopBelowC\": 75, \"FailsafeTempC\": 80 } }");
-            var stopLoaded = AppSettings.Load(stopFile).Fans;
+            var stopLoaded = AppSettings.Load(stopFile).Settings.Fans;
             Check("0 RPM temperature: out of range in settings.json is clamped, not a reason to reset the whole fan section",
                   stopLoaded.SmartIdleStopBelowC == 70 && stopLoaded.FailsafeTempC == 80, $"stop {stopLoaded.SmartIdleStopBelowC}, core failsafe {stopLoaded.FailsafeTempC}");
         }
@@ -1071,9 +1050,14 @@ static class Simulate
             $"{{\"t\":\"2026-11-09T20:00:00.000-05:00\",\"lvl\":\"Info\",\"cat\":\"Fan\",\"thr\":1,\"msg\":\"{msg}\",\"data\":" +
             System.Text.Json.JsonSerializer.Serialize(data, data.GetType()) + "}";
         var lines = sums.Select(x => Line("curve minute", x)).ToList();
-        lines.Add(Line("curve learned", new { activity = "Gaming", step = -2.0, avgC = 64.0, targetC = 68.0, before = pts, after = pts }));
+        // The records FanMinuteLog writes, so a renamed field fails here; their names are the log's, lower case, as before.
+        string learnedLine = Line(CurveLearned.Message, new CurveLearned("Gaming", -2.0, 64.0, 68.0, pts, pts));
+        lines.Add(learnedLine);
         lines.Add("{ not json");
-        lines.Add(Line("curve kept", new { activity = "Gaming", avgC = 67.5, targetC = 68.0 }));
+        lines.Add(Line(CurveKept.Message, new CurveKept("Gaming", 67.5, 68.0)));
+        Check("Curve report: the curve learned / kept lines keep their field names",
+              learnedLine.Contains("\"data\":{\"activity\":\"Gaming\",\"step\":-2,\"avgC\":64,\"targetC\":68,\"before\":[") && learnedLine.Contains("\"after\":["),
+              learnedLine[learnedLine.IndexOf("\"data\"")..][..80]);
         lines.Add(Line("curve minute", sums[0] with { Activity = "Video", Ticks = 30 }));
         var report = CurveReport.Read(lines);
         var gr = report.SingleOrDefault(r => r.Activity == "Gaming");
@@ -1780,10 +1764,10 @@ static class Simulate
         string resetFile = Path.Combine(Path.GetTempPath(), $"retweak-settings-{Guid.NewGuid():N}.json");
         File.WriteAllText(resetFile, """{ "Fans": { "FutureFan": 7, "Curve": [] } }""");
         bool keptThroughReset;
-        try { keptThroughReset = AppSettings.Load(resetFile).Describe().Contains("\"FutureFan\": 7"); }
+        try { keptThroughReset = AppSettings.Load(resetFile).Settings.Describe().Contains("\"FutureFan\": 7"); }
         finally { File.Delete(resetFile); }
         AppSettings future;
-        try { future = AppSettings.Load(futureFile).With("PowerLimitPercent", "95"); }
+        try { future = AppSettings.Load(futureFile).Settings.With("PowerLimitPercent", "95"); }
         finally { File.Delete(futureFile); }
         string written = future.Describe();
         // The log's link check on the open handle (Windows): a plain file passes; a hard link to it (another name for the same
@@ -1912,7 +1896,7 @@ static class Simulate
         string plFile = Path.Combine(Path.GetTempPath(), $"retweak-pl-{Guid.NewGuid():N}.json");
         File.WriteAllText(plFile, """{ "Fans": { "Mode": 2, "Activities": { "Desktop": { "TargetHotspotC": 45, "Priority": 0, "LeadSeconds": 3, "PowerLimitPercent": 40 } } } }""");
         AppSettings plLoaded;
-        try { plLoaded = AppSettings.Load(plFile); } finally { File.Delete(plFile); }
+        try { plLoaded = AppSettings.Load(plFile).Settings; } finally { File.Delete(plFile); }
         bool onlyDropped = plLoaded.Fans.Mode == FanMode.Curve && plLoaded.Fans.Activities[ActivityKind.Desktop] is { TargetHotspotC: 45, PowerLimitPercent: null };
         Check("Power limit per activity: the activity's own in Auto, yours otherwise; out of range refused, or dropped alone from a file",
               onlyDropped &&
@@ -2277,7 +2261,7 @@ static class Simulate
             var fine = AppSettings.Update(s => s with { PowerLimitPercent = 90 }, windowOpened, out string? fineWhy, updFile);
             updOk = onBroken is { PowerLimitPercent: 85, ConnectorPowerCut: true } && brokenWhy is not null && fileLeft
                     && mergeWhy is not null && refusedMerge.Fans.FailsafeHotspotC == 95 && refusedMerge.Fans.SmartTargetHotspotC != 98
-                    && fineWhy is null && fine.PowerLimitPercent == 90 && AppSettings.Load(updFile).PowerLimitPercent == 90
+                    && fineWhy is null && fine.PowerLimitPercent == 90 && AppSettings.Load(updFile).Settings.PowerLimitPercent == 90
                     // what the Settings window goes by: an unreadable file's change is in force, a refused one isn't (2026-11-10)
                     && brokenInForce && !mergeInForce;
             updDetail = $"broken file: power {onBroken.PowerLimitPercent} %, cut {onBroken.ConnectorPowerCut}, file left {fileLeft}; " +
@@ -2293,13 +2277,13 @@ static class Simulate
         {
             var gone = AppSettings.Update(s => s with { Toasts = false }, new AppSettings { PowerLimitPercent = 85, ConnectorPowerCut = true }, out string? goneWhy, goneFile);
             bool goneOk = goneWhy is null && gone is { PowerLimitPercent: 85, ConnectorPowerCut: true, Toasts: false }
-                          && AppSettings.Load(goneFile) is { PowerLimitPercent: 85, ConnectorPowerCut: true };
+                          && AppSettings.Load(goneFile).Settings is { PowerLimitPercent: 85, ConnectorPowerCut: true };
             Check("Settings: a change after settings.json was deleted keeps the settings in force", goneOk,
                   $"power {gone.PowerLimitPercent} %, cut {gone.ConnectorPowerCut}, error {goneWhy ?? "none"}");
 
             string folder = OperatingSystem.IsWindows() ? @"D:\MyGames" : "/games";
             new AppSettings { Fans = new FanOptions { Games = ["mygame"], GameFolders = [folder], Curve = [new FanPoint(50, 10)] } }.Save(goneFile);
-            var reset = AppSettings.Load(goneFile).Fans;
+            var reset = AppSettings.Load(goneFile).Settings.Fans;
             Check("Settings: a fan section reset for one bad value keeps the games and game folders",
                   reset.Curve.Count == new FanOptions().Curve.Count && reset.Games is ["mygame"] && reset.GameFolders.SequenceEqual([folder]),
                   $"curve {reset.Curve.Count} points, games {string.Join(",", reset.Games)}, folders {string.Join(",", reset.GameFolders)}");
@@ -2311,8 +2295,9 @@ static class Simulate
         File.WriteAllText(badFile, "{ \"PowerLimitPercent\": 90, oops }");
         bool keptBad;
         // Root on Linux (CI) doesn't keep it: the text could come from a swapped-in link. Windows checks the handle, so it can.
-        try { AppSettings.Load(badFile); keptBad = !AppSettings.KeepsBadCopy ? !File.Exists(badFile + ".bad")
-                                                   : File.Exists(badFile + ".bad") && File.ReadAllText(badFile + ".bad").Contains("oops"); }
+        try { var badLoad = AppSettings.Load(badFile); keptBad = (!AppSettings.KeepsBadCopy ? !File.Exists(badFile + ".bad")
+                                                   : File.Exists(badFile + ".bad") && File.ReadAllText(badFile + ".bad").Contains("oops"))
+                                                   && badLoad is { Unreadable: true } && badLoad.KeptBadCopy == AppSettings.KeepsBadCopy; }
         finally { File.Delete(badFile); File.Delete(badFile + ".bad"); }
         Check("Settings: an unreadable settings.json is kept as .bad before defaults are used", keptBad, $"{(AppSettings.KeepsBadCopy ? "kept" : "elevated on Linux, not kept")}: {keptBad}");
 
@@ -2338,9 +2323,9 @@ static class Simulate
         }
         string caseFile = Path.Combine(Path.GetTempPath(), $"retweak-case-{Guid.NewGuid():N}.json");
         File.WriteAllText(caseFile, "{ \"powerLimitPercent\": 85 }");
-        int lowerCase = AppSettings.Load(caseFile).PowerLimitPercent;
+        int lowerCase = AppSettings.Load(caseFile).Settings.PowerLimitPercent;
         File.WriteAllText(caseFile, "{ \"PowerLimitPercent\": 40 }");
-        int tooLow = AppSettings.Load(caseFile).PowerLimitPercent;
+        int tooLow = AppSettings.Load(caseFile).Settings.PowerLimitPercent;
         File.Delete(caseFile); File.Delete(caseFile + ".bad");
         bool bareTime = false;
         try { new AppSettings().With("Alerts.StaleAfter", "5"); } catch (ArgumentException) { bareTime = true; }
@@ -3332,6 +3317,140 @@ static class Simulate
               Plausible.Celsius(140) && Plausible.Celsius(0.5) && !Plausible.Celsius(0) && !Plausible.Celsius(-5) && !Plausible.Celsius(150)
               && NvidiaHotspot.Decode(0x40000000 | 140 * 256) == 140,
               $"140 °C: {Plausible.Celsius(140)}, 0 °C: {Plausible.Celsius(0)}, -5 °C: {Plausible.Celsius(-5)}, 150 °C: {Plausible.Celsius(150)}");
+    }
+
+    /// <summary>
+    /// The settings rules (SettingRule): each table's range is what its Validate accepts at both edges, every default is in
+    /// range, a value repaired on load lands on the edge, the README states the table's numbers, and the fixes that came
+    /// with the table (2026-11-16).
+    /// </summary>
+    private static void SettingRulesCheck()
+    {
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        // A base where no rule between fields trips at an edge: failsafes at their tops, targets at their floors, undervolt on.
+        var fansBase = new FanOptions
+        {
+            FailsafeTempC = 110, FailsafeHotspotC = 125, FailsafeMemoryC = 125, SmartTargetHotspotC = 30, SmartTargetCoreC = 35,
+            Activities = FanOptions.DefaultActivities.ToDictionary(a => a.Key, a => a.Value with { TargetHotspotC = 30 }),
+        };
+        FanOptions WithGaming(ActivityProfile p) =>
+            fansBase with { Activities = new Dictionary<ActivityKind, ActivityProfile>(fansBase.Activities) { [ActivityKind.Gaming] = p } };
+        var wrong = new List<string>();
+        int edges = 0;
+        void Edges<T>(IEnumerable<SettingRule<T>> rules, T section, Func<T, string?> validate)
+        {
+            foreach (var r in rules)
+            {
+                double step = r.Whole ? 1 : 0.01;
+                foreach (var (v, ok) in new[] { (r.Min, true), (r.Min - step, false), (r.Max, true), (r.Max + step, false) })
+                {
+                    if (double.IsInfinity(v)) continue; // one-sided: the other side is a rule between fields
+                    edges++;
+                    string? why = validate(r.Set(section, v));
+                    if ((why is null) != ok) wrong.Add($"{r.Path} = {v}: {why ?? "accepted"}");
+                }
+                if (r.Off is double off && validate(r.Set(section, off)) is { } offWhy) wrong.Add($"{r.Path} = {off} (off): {offWhy}");
+            }
+        }
+        Edges(FanOptions.Rules, fansBase, f => f.Validate());
+        Edges(FanOptions.ActivityRules, fansBase.Activities[ActivityKind.Gaming], p => WithGaming(p).Validate());
+        Edges(AlertOptions.Rules, new AlertOptions(), o => o.Validate());
+        Edges(AppSettings.Rules, new AppSettings { UndervoltEnabled = true, Fans = fansBase }, s => s.Problem());
+        Check("Settings rules: every table range is what Validate accepts, at both edges", wrong.Count == 0 && edges > 150,
+              wrong.Count == 0 ? $"{edges} edges checked" : string.Join(" | ", wrong));
+
+        var outOfRange = FanOptions.Rules.Where(r => !r.InRange(r.Get(new FanOptions()))).Select(r => r.Path)
+            .Concat(FanOptions.ActivityRules.SelectMany(r => FanOptions.DefaultActivities.Where(a => !r.InRange(r.Get(a.Value))).Select(a => $"{a.Key} {r.Name}")))
+            .Concat(AlertOptions.Rules.Where(r => !r.InRange(r.Get(new AlertOptions()))).Select(r => r.Path))
+            .Concat(AppSettings.Rules.Where(r => !r.InRange(r.Get(new AppSettings()))).Select(r => r.Path)).ToList();
+        Check("Settings rules: every default is in its range", outOfRange.Count == 0, outOfRange.Count == 0 ? "all in range" : string.Join(", ", outOfRange));
+
+        // Brought into range on load (Checked reads the table): to the nearest edge, the rest of the section kept, said once per repair.
+        string dir = Path.Combine(Path.GetTempPath(), $"retweak-rules-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        var repaired = new List<string>();
+        try
+        {
+            string file = Path.Combine(dir, "settings.json");
+            foreach (var r in FanOptions.Rules.Where(r => r.OnLoad == OutOfRange.Clamp))
+                foreach (var (v, edge) in new[] { (r.Max + 50, r.Max), (r.Min - 50, r.Min) })
+                {
+                    File.WriteAllText(file, $"{{ \"PowerLimitPercent\": 85, \"Fans\": {{ \"Mode\": 2, \"{r.Name}\": {v.ToString(inv)} }} }}");
+                    var (loaded, problems, _, _) = AppSettings.Load(file);
+                    string said = $"{r.Repair} was brought into {string.Join(" and ", FanOptions.Rules.Where(x => x.Repair == r.Repair).Select(x => x.Range))}";
+                    if (r.Get(loaded.Fans) != edge || loaded.Fans.Mode != FanMode.Curve || loaded.PowerLimitPercent != 85 || !problems.Contains(said))
+                        repaired.Add($"{r.Name} {v} -> {r.Get(loaded.Fans)} ({string.Join("; ", problems)})");
+                }
+            foreach (var r in FanOptions.ActivityRules.Where(r => r.OnLoad == OutOfRange.Drop))
+            {
+                File.WriteAllText(file, $"{{ \"Fans\": {{ \"Activities\": {{ \"Desktop\": {{ \"TargetHotspotC\": 60, \"Priority\": 0, \"LeadSeconds\": 0, \"{r.Name}\": 1 }} }} }} }}");
+                var (loaded, problems, _, _) = AppSettings.Load(file);
+                var desktop = loaded.Fans.Activities[ActivityKind.Desktop];
+                if (r.Get(desktop) is not null || desktop.TargetHotspotC != 60 || !problems.Contains($"an activity {r.Repair} outside {r.Range} was dropped"))
+                    repaired.Add($"{r.Name} 1 -> {r.Get(desktop)} ({string.Join("; ", problems)})");
+            }
+            var power = AppSettings.Rules.Single(r => r.Name == nameof(AppSettings.PowerLimitPercent));
+            File.WriteAllText(file, "{ \"PowerLimitPercent\": 300 }");
+            var loadedPower = AppSettings.Load(file);
+            if (loadedPower.Settings.PowerLimitPercent != power.Max || !loadedPower.Problems.Contains($"power limit 300% reset to {power.Max}%"))
+                repaired.Add($"power 300 -> {loadedPower.Settings.PowerLimitPercent} ({string.Join("; ", loadedPower.Problems)})");
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+        Check("Settings rules: a value the table repairs on load lands on the nearest edge, the rest kept, said in one line",
+              repaired.Count == 0, repaired.Count == 0 ? "each Fans clamp both ways, each activity drop, the power limit" : string.Join(" | ", repaired));
+
+        // The README's numbers are the table's (they were copied by hand).
+        string? readme = null;
+        for (var d = new DirectoryInfo(AppContext.BaseDirectory); d is not null && readme is null; d = d.Parent)
+            if (File.Exists(Path.Combine(d.FullName, "README.md")) && Directory.Exists(Path.Combine(d.FullName, "src", "ReTweak.Core")))
+                readme = File.ReadAllText(Path.Combine(d.FullName, "README.md")).Replace("\r\n", "\n");
+        SettingRule<FanOptions> Fan(string name) => FanOptions.Rules.Single(r => r.Name == name);
+        var fanDefaults = new FanOptions();
+        var powerRule = AppSettings.Rules.Single(r => r.Name == nameof(AppSettings.PowerLimitPercent));
+        var coreOffset = AppSettings.Rules.Single(r => r.Name == nameof(AppSettings.CoreClockOffsetMhz));
+        string[] stated =
+        [
+            $"({powerRule.Range} of the card's default",
+            $"**top point** ({Fan(nameof(FanOptions.SmartCurveTopC)).Get(fanDefaults):0} °C by default",
+            $"curve: top point\" ({Fan(nameof(FanOptions.SmartCurveTopC)).Range})",
+            $"\"fan at the top point\" ({Fan(nameof(FanOptions.SmartCurveTopPercent)).Get(fanDefaults):0} % by default)",
+            $"They come back {Fan(nameof(FanOptions.SmartIdleStopGapC)).Get(fanDefaults):0} °C higher",
+            $"up to +{coreOffset.Max:0}",
+        ];
+        var missing = readme is null ? [] : stated.Where(t => !readme.Contains(t)).ToList();
+        Check("Settings rules: the README's ranges and defaults are the table's", missing.Count == 0,
+              readme is null ? "README.md not found above the build: not checked" : missing.Count == 0 ? $"{stated.Length} stated" : "missing: " + string.Join(" | ", missing));
+
+        // Fixes that came with the table. Import read any size (Load caps at 1 MB); this PC's own are every ThisPc property;
+        // a file too big to read has no .bad copy (the window said it had); a flag after --replay isn't its file.
+        string fixDir = Path.Combine(Path.GetTempPath(), $"retweak-rules-fix-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(fixDir);
+        try
+        {
+            string export = Path.Combine(fixDir, "export.json"), big = Path.Combine(fixDir, "big.json"), bigSettings = Path.Combine(fixDir, "settings.json");
+            var mine = new AppSettings { DisclaimerVersion = 1, ServicePromptShown = true, LogFolder = "/mine", DiagnosticsLevel = DiagLevel.Info,
+                                         Fans = new FanOptions { GameFolders = [Path.GetFullPath(fixDir)] } };
+            var other = new AppSettings { PowerLimitPercent = 80, Fans = new FanOptions { FixedPercent = 40 } };
+            other.Export(export);
+            var back = AppSettings.Import(export, mine, out string? backWhy);
+            bool keptOwn = backWhy is null && back is { PowerLimitPercent: 80, Fans.FixedPercent: 40, DisclaimerVersion: 1, ServicePromptShown: true,
+                                                         LogFolder: "/mine", DiagnosticsLevel: DiagLevel.Info }
+                           && back.Fans.GameFolders.SequenceEqual(mine.Fans.GameFolders);
+            string text = File.ReadAllText(export).TrimEnd();
+            File.WriteAllText(big, text[..^1] + new string(' ', 1024 * 1024) + "}");
+            bool bigRefused = AppSettings.Import(big, mine, out string? bigWhy) is null && bigWhy?.Contains("over 1024 kB") == true;
+            File.Copy(big, bigSettings);
+            var bigLoad = AppSettings.Load(bigSettings);
+            bool noCopy = bigLoad is { Unreadable: true, KeptBadCopy: false } && !File.Exists(bigSettings + ".bad");
+            bool args = Args.Value(["--replay", "--debug"], "--replay") is null && Args.Value(["--replay", "run.csv"], "--replay") == "run.csv"
+                        && Args.Value(["--set", "CoreClockOffsetMhz", "-100"], "--set", 2) == "-100"
+                        && Args.Unknown(["--fna", "50"]) == "--fna" && Args.Unknown(["--set", "CoreClockOffsetMhz", "-100", "--debug"]) is null;
+            Check("Settings rules: import keeps every one of this PC's own and refuses a file over 1 MB; no .bad claimed for an unread file; a flag isn't a value",
+                  keptOwn && bigRefused && noCopy && args,
+                  $"kept this PC's own {keptOwn} ({backWhy ?? "imported"}); over 1 MB: {bigWhy ?? "IMPORTED"}; too big to read: " +
+                  $"unreadable {bigLoad.Unreadable}, copy claimed {bigLoad.KeptBadCopy}; arguments {args}");
+        }
+        finally { Directory.Delete(fixDir, recursive: true); }
     }
 
     private static ConnectorReading Pins(Func<int, double> v, Func<int, double> a) =>

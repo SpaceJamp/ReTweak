@@ -19,7 +19,8 @@ public sealed partial class LogonTask(string name)
 {
     public string Name { get; } = name;
 
-    public static bool IsElevated { get; } = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+    /// <summary>ReTweak's own task: Start with Windows registers it, the security check looks for it.</summary>
+    public const string AppTaskName = "ReTweak";
 
     /// <summary>The registered program and arguments, or null if the task doesn't exist.</summary>
     public (string Command, string Arguments)? Query()
@@ -80,7 +81,7 @@ public sealed partial class LogonTask(string name)
     private static bool Schtasks(string[] args, bool elevate, out string? error)
     {
         error = null;
-        if (!elevate || IsElevated)
+        if (!elevate || TrustedPaths.IsElevated)
         {
             var (code, output) = Run(args);
             if (code != 0) error = output.Trim();

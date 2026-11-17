@@ -9,9 +9,6 @@ public static class Elevation
     /// <summary>Passed to the elevated copy so it waits for this one to exit instead of deferring to it.</summary>
     public const string RestartArg = "--elevated-restart";
 
-    /// <summary>Elevated on Windows, root on Linux.</summary>
-    public static bool IsAdmin { get; } = Environment.IsPrivilegedProcess;
-
     /// <summary>Starts an elevated copy (UAC prompt; Windows only). False if the user declined.</summary>
     public static bool StartElevatedCopy()
     {

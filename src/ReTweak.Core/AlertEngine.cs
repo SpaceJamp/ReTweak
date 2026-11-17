@@ -27,7 +27,7 @@ public sealed record Alert(string Key, AlertSeverity Severity, string Title, str
 /// Thresholds. Defaults follow the 12V-2x6 per-pin rating (9.5 A) and a ±5% window
 /// around 12 V, with earlier "warning" bands so problems show up before limits are hit.
 /// </summary>
-public sealed record AlertOptions
+public sealed record AlertOptions : ISettingsSection
 {
     /// <summary>Fields this build doesn't know, kept and written back unchanged (see <see cref="AppSettings.Unknown"/>).</summary>
     [System.Text.Json.Serialization.JsonExtensionData]
@@ -105,6 +105,70 @@ public sealed record AlertOptions
     /// </summary>
     public double WarnDieSpreadC { get; init; } = 40;
     public double CriticalDieSpreadC { get; init; } = 50;
+
+    private const int MaxFrames = 10_000;
+
+    /// <summary>
+    /// The Alerts section's numeric rules (<see cref="SettingRule{T}"/>). The rest are rules between fields, in
+    /// <see cref="Validate"/>: each warning below its critical, the pin current, voltages, spread and imbalance above 0 (or
+    /// x1.00), the times above 0. A temperature's warning has its floor here and its critical the ceiling; the other side is
+    /// warning below critical.
+    /// </summary>
+    public static IReadOnlyList<SettingRule<AlertOptions>> Rules { get; } =
+    [
+        new($"Alerts.{nameof(WarnCoreTempC)}", "Core temperature warning", 30, double.PositiveInfinity, "°C", o => o.WarnCoreTempC, (o, v) => o with { WarnCoreTempC = (double)v! }),
+        new($"Alerts.{nameof(CriticalCoreTempC)}", "Core temperature critical", double.NegativeInfinity, 125, "°C", o => o.CriticalCoreTempC,
+            (o, v) => o with { CriticalCoreTempC = (double)v! }),
+        new($"Alerts.{nameof(WarnMemoryTempC)}", "Memory temperature warning", 30, double.PositiveInfinity, "°C", o => o.WarnMemoryTempC,
+            (o, v) => o with { WarnMemoryTempC = (double)v! }),
+        new($"Alerts.{nameof(CriticalMemoryTempC)}", "Memory temperature critical", double.NegativeInfinity, 125, "°C", o => o.CriticalMemoryTempC,
+            (o, v) => o with { CriticalMemoryTempC = (double)v! }),
+        new($"Alerts.{nameof(WarnHotspotTempC)}", "Hotspot temperature warning", 30, double.PositiveInfinity, "°C", o => o.WarnHotspotTempC,
+            (o, v) => o with { WarnHotspotTempC = (double)v! }),
+        new($"Alerts.{nameof(CriticalHotspotTempC)}", "Hotspot temperature critical", double.NegativeInfinity, 125, "°C", o => o.CriticalHotspotTempC,
+            (o, v) => o with { CriticalHotspotTempC = (double)v! }),
+        // Debounce: a target of 0 counts as reached on every reading, so every alert would fire as Critical at once.
+        // And at most MaxFrames: 2 x 1073741824 frames overflowed to a negative target, so every alert went Critical at once.
+        new($"Alerts.{nameof(CriticalFrames)}", "Critical after", 1, MaxFrames, "frames", o => o.CriticalFrames, (o, v) => o with { CriticalFrames = (int)v! }, Whole: true),
+        new($"Alerts.{nameof(WarningFrames)}", "Warning after", 1, MaxFrames, "frames", o => o.WarningFrames, (o, v) => o with { WarningFrames = (int)v! }, Whole: true),
+        new($"Alerts.{nameof(ClearFrames)}", "Clear after", 1, MaxFrames, "frames", o => o.ClearFrames, (o, v) => o with { ClearFrames = (int)v! }, Whole: true),
+        new($"Alerts.{nameof(ReadFailuresForAlert)}", "Sensor alert after", 1, MaxFrames, "failed reads", o => o.ReadFailuresForAlert,
+            (o, v) => o with { ReadFailuresForAlert = (int)v! }, Whole: true),
+        new($"Alerts.{nameof(TrendMinFrames)}", "Trend window at least", 2, MaxFrames, "frames", o => o.TrendMinFrames, (o, v) => o with { TrendMinFrames = (int)v! }, Whole: true),
+        new($"Alerts.{nameof(TrendRecentFrames)}", "Trend recent slope over", 2, MaxFrames, "frames", o => o.TrendRecentFrames,
+            (o, v) => o with { TrendRecentFrames = (int)v! }, Whole: true),
+        new($"Alerts.{nameof(TrendFrames)}", "Trend alert after", 1, MaxFrames, "frames", o => o.TrendFrames, (o, v) => o with { TrendFrames = (int)v! }, Whole: true),
+        new($"Alerts.{nameof(WarnDieSpreadC)}", "Die spread warning", 10, double.PositiveInfinity, "°C", o => o.WarnDieSpreadC, (o, v) => o with { WarnDieSpreadC = (double)v! }),
+        new($"Alerts.{nameof(CriticalDieSpreadC)}", "Die spread critical", double.NegativeInfinity, 100, "°C", o => o.CriticalDieSpreadC,
+            (o, v) => o with { CriticalDieSpreadC = (double)v! }),
+    ];
+
+    private static SettingRule<AlertOptions> Rule(string name) => Rules.Single(r => r.Name == name);
+
+    /// <summary>Validation for user-entered thresholds; null when valid.</summary>
+    public string? Validate()
+    {
+        if (PinWarnAmps <= 0 || PinCriticalAmps <= PinWarnAmps) return "Pin current: warning must be above 0 and below critical.";
+        if (CriticalLowVolts <= 0 || WarnLowVolts <= CriticalLowVolts) return "Low voltage: warning must be above critical.";
+        if (WarnHighVolts <= WarnLowVolts) return "High-voltage warning must be above the low-voltage warning.";
+        if (WarnSpreadVolts <= 0 || CriticalSpreadVolts <= WarnSpreadVolts) return "Voltage spread: warning must be above 0 and below critical.";
+        if (WarnImbalance <= 1 || CriticalImbalance <= WarnImbalance) return "Imbalance: warning must be above x1.00 and below critical.";
+        foreach (var (name, warn, critical) in new[] { ("Core", nameof(WarnCoreTempC), nameof(CriticalCoreTempC)),
+                                                     ("Memory", nameof(WarnMemoryTempC), nameof(CriticalMemoryTempC)),
+                                                     ("Hotspot", nameof(WarnHotspotTempC), nameof(CriticalHotspotTempC)) })
+        {
+            var (w, c) = (Rule(warn), Rule(critical));
+            if (w.Problem(this) is not null || c.Problem(this) is not null || c.Get(this) <= w.Get(this))
+                return $"{name} temperature: warning must be at least {w.Min:0} °C and below critical (max {c.Max:0} °C).";
+        }
+        if (Rules.Any(r => r.Whole && r.Problem(this) is not null) // the frame counts: the whole-number rules
+            || StaleAfter <= TimeSpan.Zero || TrendWindow <= TimeSpan.Zero || TrendHorizon < TimeSpan.Zero)
+            return $"Alert timing: frame counts must be 1-{MaxFrames} (trend frames at least 2) and times above 0.";
+        var (dw, dc) = (Rule(nameof(WarnDieSpreadC)), Rule(nameof(CriticalDieSpreadC)));
+        if (dw.Problem(this) is not null || dc.Problem(this) is not null || CriticalDieSpreadC <= WarnDieSpreadC)
+            return $"Die spread: warning must be at least {dw.Min:0} °C and below critical (max {dc.Max:0} °C).";
+        return null;
+    }
 }
 
 /// <summary>

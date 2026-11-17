@@ -47,10 +47,13 @@ public static class Diag
     /// can change (secure it with TrustedPaths.EnsureAdminOnlyFolder). Root on Linux: /var/log/retweak, root-only
     /// already. Otherwise the user's own data folder.
     /// </summary>
-    public static string DefaultFolder { get; } =
-        !TrustedPaths.IsElevated ? Path.Combine(AppSettings.Folder, "diagnostics")
-        : OperatingSystem.IsWindows() ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ReTweak", "diagnostics")
+    public static string DefaultFolder { get; } = TrustedPaths.IsElevated ? ElevatedFolder : Path.Combine(AppFolders.Data, "diagnostics");
+    /// <summary>Where an elevated ReTweak logs (see <see cref="DefaultFolder"/>), also read by an unelevated --curve-report.</summary>
+    public static string ElevatedFolder =>
+        OperatingSystem.IsWindows() ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ReTweak", "diagnostics")
         : "/var/log/retweak";
+    /// <summary>The log files' names: they start with the time, so name order is age order.</summary>
+    public const string LogPattern = "diag-*.jsonl";
     /// <summary>File being written now, or null when off.</summary>
     public static string? CurrentFile => _currentFile;
 
@@ -238,7 +241,7 @@ public static class Diag
         _currentFile = path;
         // Sizes from the listing itself: asking each file for its size again threw when another ReTweak (the app and an
         // elevated CLI share this folder) deleted it in between, and that ended this writer for the session.
-        foreach (var old in FilesToDelete(new DirectoryInfo(folder).GetFiles("diag-*.jsonl").Select(f => (f.FullName, f.Length))))
+        foreach (var old in FilesToDelete(new DirectoryInfo(folder).GetFiles(LogPattern).Select(f => (f.FullName, f.Length))))
         {
             try
             {
@@ -262,5 +265,5 @@ public static class Diag
 
     /// <summary>Diagnostic log files, newest first.</summary>
     public static IReadOnlyList<string> LogFiles(string folder) =>
-        Directory.Exists(folder) ? Directory.GetFiles(folder, "diag-*.jsonl").OrderByDescending(f => f).ToList() : [];
+        Directory.Exists(folder) ? Directory.GetFiles(folder, LogPattern).OrderByDescending(f => f).ToList() : [];
 }

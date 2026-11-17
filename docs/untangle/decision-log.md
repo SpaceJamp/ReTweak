@@ -237,3 +237,75 @@ Left for later:
   the two ways to attach a log and the engine it makes when given none stay (F13, Phase 6). ConnectorMinute still uses
   FanMinute.Length for its minute.
 - The AsusPowerDetector's `(5 - i) * 4` register layout and 24-byte read still assume 6 pins (the chip's format, not the count).
+
+### Phase 4 (2026-11-16): settings rules and the CLI, F9 (Core) and F11
+Done. Both projects build; --simulate runs 281 scenarios, all pass (275 before: 6 checks added, 5 in `SettingRulesCheck` and
+one for the curve log's field names). Apart from the new checks the --simulate output is identical to before (diffed line by
+line; only the follower's timing figure differs run to run).
+- Rules table (SettingRule.cs): `SettingRule<T>` (path, label, min, max, unit, get, set, whole, OnLoad = ResetSection / Clamp /
+  Drop, an off value, a message template, the repair's name). One table per section: `FanOptions.Rules` (22 fields, in
+  Validate's order), `FanOptions.ActivityRules` (target, look-ahead, power limit, cap; the last two Drop), `AlertOptions.Rules`
+  (temperature and die-spread floors/ceilings, the 7 frame counts), `AppSettings.Rules` (power limit, offsets, cap, on the
+  existing constants). Defaults stay in the record initialisers (`rule.Get(new FanOptions())`). Validate reads the table first,
+  then the curve and the rules between fields (target below failsafe, warning below critical, the offsets' undervolt rule) on
+  the table's values. `AppSettings.Checked` repairs from the table: each Clamp group in one line ("Auto's curve top was brought
+  into 60-90 °C and 20-100 %"), each Drop rule, the power limit; the NaN branches and the literal `5` are gone. Curve point range
+  is `FanOptions.CurvePointMinC/MaxC` (GpuTweakProfile uses it).
+- `AlertOptions.Validate` moved beside AlertOptions (with MaxFrames); both sections implement `ISettingsSection` and
+  `AppSettings.Problem()` checks every such property (no hand chain).
+- `LoadResult(Settings, Problems, Unreadable, KeptBadCopy)` from `AppSettings.Load` replaces `[ThreadStatic] LoadProblems` and the
+  "settings.json unreadable" prefix test; `Checked` returns its problems. Callers: Update (no longer clobbers anything),
+  ExportSaved, Import, With, SettingsFollower (its `load` returns a LoadResult; unreadable is never applied), App startup
+  (`KeptBadCopy` replaces the "junction" text test), CLI, Simulate.
+- `ServiceLink.SettingsFileInUse()`: --settings, --set's note, --import-gputweak, export/import, --security-check,
+  --diagnostics-bundle and the bundle's settings.json. --run reads its settings once (`RunStart.Read`, one SettingsFollower) and
+  takes the log level from them.
+- Per-field policy: `[Setting(SettingPolicy.Answered | ThisPc)]` on DisclaimerVersion and ServicePromptShown, `ThisPc` on
+  LogFolder, DiagnosticsLevel and Fans.GameFolders. --set refuses Answered by the attribute; Import keeps every ThisPc property
+  (by reflection over the sections).
+- One elevation flag `TrustedPaths.IsElevated` (LogonTask.IsElevated, Elevation.IsAdmin, GpuControl.CanWrite's and the CLI's
+  `Environment.IsPrivilegedProcess` gone). `AppFolders.Data` holds the data folder (AppSettings.Folder and Diag read it; Diag no
+  longer imports AppSettings). `Diag.ElevatedFolder`, `Diag.LogPattern`. One fan-tool list `SecurityCheck.FanTools` /
+  `RunningFanTools()` (bundle and check). One task name `LogonTask.AppTaskName`.
+- `TrustedPaths.OpenUserFile` / `ReadUserFile` (plain path when elevated, size cap on the open file and while reading, opened-as-named
+  on Windows): Load, the .bad copy, Import, DisclaimerTerms, GpuTweakProfile, the bundle's copies, --curve-report.
+- CLI: `Args.Value` (present, has a value, not another --flag) for every option with a value; `Args.Unknown` refuses an unknown
+  flag with the usage (the header comment became the `Usage` text, now listing --disclaimer, --curve-report, --import-gputweak,
+  --export/--import-settings). Every command returns its code; only `return` at the top sets it (no `Environment.ExitCode`).
+  Replay.cs holds --replay. `CurveLearned` / `CurveKept` records (CurveMinute.cs, field names via JsonPropertyName) are written by
+  FanMinuteLog and read by CurveReport; the Simulate fixture uses them. Bench's `samples` is a constant.
+
+Bugs fixed / behaviour changes:
+- Import read a file of any size (Load caps at 1 MB) and without the opened-as-named check: now refused over 1 MB ("can't read it:
+  over 1024 kB"). Check fails with the old File.ReadAllText (run).
+- The app said "a copy is kept as settings.json.bad" for an unreadable file that was never read (over 1 MB, a link refused
+  as administrator, an IO error): now only when a copy was made (`KeptBadCopy`).
+- --run: the log level came from the followed file (Off when it wouldn't read) while root's own file was in force; now both
+  from the one read. The followed file is read once at start (was twice); --fan reads your settings once (was up to 3 times).
+- --replay/--set/--duration/--log: a following --flag is no value (`--replay --debug` opened a file called "--debug"; `--set X
+  --debug` tried "--debug" as the value). An unknown flag exits 1 with the usage (it ran the snapshot).
+- --simulate exits 1 on any failure (the count lost its low 8 bits on Linux: 256 failures exited 0). Bench's "Only N valid reads"
+  exits 1 (was 0).
+- --security-check, --diagnostics-bundle and the bundle's settings.json use the settings file in use: on a Linux service following
+  the window's file, that one (was root's own). The security check's fan-tool list now also finds HWiNFO, HWMonitor and LACT (the
+  bundle's list); "GPU Tweak", "ASUSGPUFan", "Afterburner" match what the longer names did.
+- A GT III profile over the cap says "over 976 kB" (was "over 1 MB"); its 1,000,000 cap now counts bytes as well as characters.
+- When several things are wrong at once, the first message can differ: Fans' table ranges come before the curve and the rules
+  between fields, and Problem() checks the sections in declaration order (Alerts before Fans). Each single problem has its old
+  words. Checked's repair lines come in table order.
+
+What Phase 5 should use from the table: per field, `Label`, `Unit`, `Min`/`Max` (NumericUpDown Minimum/Maximum; ±Infinity for a
+one-sided alert threshold), `Whole` (decimals), `Off` (the ceiling's 0), `Get(new T())` for "reset to defaults", `Get`/`Set` to
+bind create/reset/empty-check/save from one list instead of five; `FanOptions.ActivityRules` with "{kind}" for the per-activity
+row; `AppSettings.Problem()` for Save. The "kept on import" caption can be built from `SettingPolicy.ThisPc` (it omits
+ServicePromptShown today).
+
+Left for later:
+- Pin current, voltages, spread and imbalance (exclusive "above 0"/"x1.00" rules), the TimeSpans, the curve points and the
+  memory-chip/VRM targets have no rows; Games/GameFolders limits stay in Validate.
+- Not tested in --simulate: RunStart (reads the real settings), the exit codes at the top level, the fan-tool list (live processes).
+- --run still doesn't apply a followed DiagnosticsLevel change until restart; the app and CLI still each copy "elevated: secure
+  the folder, then Configure"; ServiceLink.OwnerFile's non-Linux branch, the three Update overloads and SecurityCheck.Run's
+  parameters stay (F13); dispatch is still by `args.Contains` order (`--simulate --fan 50` runs simulate).
+- The bug scan by several agents was not run by this phase (no subagents here): do it before merging.
+- Checked after phase 4: this PC's real settings.json gives identical --settings output on 74afc06 and on the phase 4 tree.

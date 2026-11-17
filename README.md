@@ -206,8 +206,8 @@ for the controller below):
   as it is; choose Curve to use it.
 - **Settings export/import** (Settings → Settings file, or `--export-settings <file>` / `--import-settings <file>`):
   a backup, or your settings on another PC, Windows or Linux. An import is checked first and refused whole if any
-  part is out of range; this PC's accepted disclaimer, log folder, diagnostics level and game folders stay. A settings
-  file that can't be read isn't exported (defaults would wipe yours when restored).
+  part is out of range, or over 1 MB; this PC's accepted disclaimer, Linux service prompt, log folder, diagnostics level
+  and game folders stay. A settings file that can't be read isn't exported (defaults would wipe yours when restored).
 - **Efficiency** on the board power tile: core clock per 100 W under load over the last minute (seconds under 50 % load
   left out), and the energy the card used this session. An undervolt raises the first: a higher clock at the same
   power, or the same clock at less.
@@ -374,7 +374,8 @@ Use `/var/log/retweak` (with `sudo`) instead when ReTweak runs as root.
 **Save diagnostics to Desktop** zips the logs, settings, the latest connector CSVs, an environment summary and (Windows)
 the security check, ready to attach to an issue. Without the window (the Linux service, a terminal):
 `ReTweak.Cli --diagnostics-bundle [folder]`, to the Desktop or your home folder by default. Run it with `sudo` to
-include the service's logs (`/var/log/retweak`); the zip then lands in root's home, or give a folder under it.
+include the service's logs (`/var/log/retweak`) and the settings it runs on (the window's, when it follows them); the
+zip then lands in root's home, or give a folder under it.
 
 ## Running as administrator safely (Windows)
 
@@ -445,6 +446,10 @@ dotnet run --project src/ReTweak.Cli -- --run                   # the app's cont
 dotnet run --project src/ReTweak.Cli -- --settings              # show the saved settings; --set <name> <value> changes one
 python tools/analyze_load.py logs/run.csv
 ```
+
+An option the CLI doesn't know (a typo) is refused with the list of all of them, and a flag where a value belongs
+(`--replay --debug`) counts as a missing value. A command that fails exits with 1 (`--security-check`: 2 for a failed
+check, 1 for a warning; `--fan` and `--run`: 3 before the disclaimer is accepted).
 
 ## Development
 

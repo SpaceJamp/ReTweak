@@ -31,7 +31,7 @@ public partial class App : Application
         if (!first && _singleInstance is not null && cmdArgs.Contains(Elevation.RestartArg))
             first = WaitForPreviousInstance(_singleInstance, TimeSpan.FromSeconds(10));
 
-        if (Elevation.IsAdmin && OperatingSystem.IsWindows())
+        if (TrustedPaths.IsElevated && OperatingSystem.IsWindows())
         {
             _elevatedInstance = new Mutex(initiallyOwned: true, ElevatedName, out bool firstElevated);
             // Run as administrator while a normal copy runs: that copy can't read the hotspot or set fans, so take over.
@@ -51,15 +51,16 @@ public partial class App : Application
         // --minimized: started at logon; stay in the tray until the user opens the window. On Linux the window shows
         // anyway when the desktop has no tray (MainWindow.AddLinuxTrayAsync).
         bool minimized = cmdArgs.Contains("--minimized", StringComparer.OrdinalIgnoreCase) && (OperatingSystem.IsWindows() || OperatingSystem.IsLinux());
-        var settings = AppSettings.Load();
+        var loaded = AppSettings.Load();
+        var settings = loaded.Settings;
         Diagnostics.Apply(settings.DiagnosticsLevel); // before anything else, so startup problems are logged
         Diagnostics.HookCrashes();
-        foreach (var problem in AppSettings.LoadProblems) Diag.Warn(DiagCategory.Settings, problem);
+        foreach (var problem in loaded.Problems) Diag.Warn(DiagCategory.Settings, problem);
         // Said, not only logged: it ran on defaults (fan mode, cut, thresholds) with nothing on screen (review, 2026-11-03).
-        if (AppSettings.LoadProblems.FirstOrDefault(p => p.StartsWith("settings.json unreadable", StringComparison.Ordinal)) is { } unreadable)
+        if (loaded.Unreadable)
             Avalonia.Threading.DispatcherTimer.RunOnce(() => Notifications.ShowInfo("ReTweak: settings couldn't be read",
-                $"{unreadable}. Changes aren't saved until the file is fixed or removed" +
-                (AppSettings.KeepsBadCopy && !unreadable.Contains("junction") ? " (a copy is kept as settings.json.bad)." : ".")),
+                $"{loaded.Problems[0]}. Changes aren't saved until the file is fixed or removed" +
+                (loaded.KeptBadCopy ? " (a copy is kept as settings.json.bad)." : ".")),
                 TimeSpan.FromSeconds(3));
         if (DisclaimerTerms.Accepted(settings)) { Start(desktop, settings, minimized); return; }
         // Nothing starts (no monitoring, no fan or power writes) until "use at your own risk" is accepted, once.
@@ -84,7 +85,7 @@ public partial class App : Application
             vm = new MainViewModel(monitor, settings);
             _window = new MainWindow(vm);
             // Elevated, ReTweak may hold the fans at a manual speed: if it's killed, the watchdog hands them back.
-            if (Elevation.IsAdmin && OperatingSystem.IsWindows() && monitor.Gpus.Any(g => monitor.FanCount(g.Index) > 0))
+            if (TrustedPaths.IsElevated && OperatingSystem.IsWindows() && monitor.Gpus.Any(g => monitor.FanCount(g.Index) > 0))
                 Diag.Info(DiagCategory.Fan, FanWatchdog.Start() ? "fan watchdog started" : "fan watchdog couldn't start");
         }
         catch (Exception ex)

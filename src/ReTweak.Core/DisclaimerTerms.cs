@@ -40,6 +40,7 @@ public static class DisclaimerTerms
 
     /// <summary>The record of every answer: always written, whatever the diagnostic log is set to (even Off).</summary>
     public static string RecordPath => Path.Combine(AppSettings.Folder, "disclaimer.log");
+    private const int MaxRecordBytes = 1024 * 1024; // about 7,000 answers
 
     /// <summary>
     /// Adds one line to <see cref="RecordPath"/>: when (UTC), the answer, the terms version, the ReTweak build, and the
@@ -52,7 +53,7 @@ public static class DisclaimerTerms
         {
             // Elevated, not read through a link planted in the user's folder (its text would land in this file).
             string old = File.Exists(RecordPath) && (!TrustedPaths.IsElevated || TrustedPaths.IsPlainPath(RecordPath))
-                ? File.ReadAllText(RecordPath) : "";
+                ? TrustedPaths.ReadUserFile(RecordPath, MaxRecordBytes) : "";
             string line = $"{DateTime.UtcNow:yyyy-MM-ddTHH:mm:ssZ}  {(accepted ? "accepted" : "declined")}  version {Version}  " +
                           $"ReTweak {BuildInfo.Display}  via {via}  user {Environment.UserName} on {Environment.MachineName}";
             TrustedPaths.WriteFileSafely(RecordPath, old + line + Environment.NewLine);

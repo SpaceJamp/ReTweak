@@ -1,37 +1,50 @@
 using ReTweak.Core;
 
-// ReTweak.Cli                 one snapshot of every GPU
-// ReTweak.Cli --watch         snapshot every second
-// ReTweak.Cli --alerts [--log file.csv] [--duration secs]   live connector monitoring with alerts
-//                                         (--log also writes file.gpu.csv with board power/clocks)
-// ReTweak.Cli --bench         connector sensor latency / noise
-// ReTweak.Cli --simulate      run alert engine against scripted failures (no hardware)
-// ReTweak.Cli --replay file.csv   run a logged session through the current alert engine
-// ReTweak.Cli --fans          fan count, allowed range, current and target speeds
-// ReTweak.Cli --fan <pct>|curve|smart [--duration secs]   drive the fans until Ctrl+C, then hand them back (admin)
-// ReTweak.Cli --fan auto      hand the fans back to the driver (e.g. after a crash) (admin)
-// ReTweak.Cli --run [--duration secs]   what the app does, headless: your saved settings (Auto, power limit,
-//                                         emergency cut, alerts) until Ctrl+C. Windows (admin) or Linux (root)
-// ReTweak.Cli --settings      the saved settings and where they live
-// ReTweak.Cli --set <setting> <value>   change one, checked like the Settings dialog: --set Fans.Mode Smart
-//                                         (under sudo this is root's settings, the ones the service uses)
-// add --debug to any of these for a full diagnostic log
-// ReTweak.Cli --version          build number and commit
-// ReTweak.Cli --security-check   audit ReTweak's files, autostart, PawnIO, data folders and Windows protections
-// ReTweak.Cli --diagnostics-bundle [folder]   zip the logs, settings, connector CSVs and an environment summary
-//                                         (to the Desktop, or your home folder without one), as the app's "Save diagnostics"
-// ReTweak.Cli --hold-test        check the elevated folder holds against renames and junctions (admin)
+const string Usage = """
+    ReTweak.Cli                 one snapshot of every GPU
+    ReTweak.Cli --watch         snapshot every second
+    ReTweak.Cli --alerts [--log file.csv] [--duration secs]   live connector monitoring with alerts
+                                            (--log also writes file.gpu.csv with board power/clocks)
+    ReTweak.Cli --bench         connector sensor latency / noise
+    ReTweak.Cli --simulate      run alert engine against scripted failures (no hardware)
+    ReTweak.Cli --replay file.csv   run a logged session through the current alert engine
+    ReTweak.Cli --fans          fan count, allowed range, current and target speeds
+    ReTweak.Cli --fan <pct>|curve|smart [--duration secs]   drive the fans until Ctrl+C, then hand them back (admin)
+    ReTweak.Cli --fan auto      hand the fans back to the driver (e.g. after a crash) (admin)
+    ReTweak.Cli --run [--duration secs]   what the app does, headless: your saved settings (Auto, power limit,
+                                            emergency cut, alerts) until Ctrl+C. Windows (admin) or Linux (root)
+    ReTweak.Cli --disclaimer    the warranty disclaimer; accept it here, at a terminal (the card is left alone until then)
+    ReTweak.Cli --settings      the saved settings and where they live
+    ReTweak.Cli --set <setting> <value>   change one, checked like the Settings dialog: --set Fans.Mode Smart
+                                            (under sudo this is root's settings, the ones the service uses)
+    ReTweak.Cli --export-settings <file>   the saved settings to a file (a backup, or for another PC), alone
+    ReTweak.Cli --import-settings <file>   settings from such a file (this PC's own are kept), alone
+    ReTweak.Cli --import-gputweak <profile.xml>   a GPU Tweak III profile's fan curve into the Curve, alone
+    add --debug to any of these for a full diagnostic log
+    ReTweak.Cli --version          build number and commit
+    ReTweak.Cli --security-check   audit ReTweak's files, autostart, PawnIO, data folders and Windows protections
+    ReTweak.Cli --diagnostics-bundle [folder]   zip the logs, settings, connector CSVs and an environment summary
+                                            (to the Desktop, or your home folder without one), as the app's "Save diagnostics"
+    ReTweak.Cli --curve-report [folder]   Auto's learned curve from the diagnostic logs, per activity
+    ReTweak.Cli --hold-test        check the elevated folder holds against renames and junctions (admin)
+    """;
 
+// A misspelt flag (--fna 50) fell through to the snapshot without a word: refused, with the usage.
+if (Args.Unknown(args) is { } unknown)
+{
+    Console.WriteLine($"Unknown option {unknown}. Usage:\n{Usage}");
+    return 1;
+}
+
+// --run: its settings, read once before the log starts, so the log level is the one of the settings it runs on (it was
+// read twice, and a followed file that wouldn't read gave Off while root's own file was in force).
+var run = args.Contains("--run") ? RunStart.Read() : null;
 // --debug: full diagnostic log (JSON lines) to %LocalAppData%\ReTweak\diagnostics, like the app's --debug.
 // --run also follows the saved DiagnosticsLevel, like the app (Settings -> Diagnostics, or --set DiagnosticsLevel Info).
-var diagLevel = args.Contains("--debug") ? DiagLevel.Trace : args.Contains("--run") ? RunDiagLevel() : DiagLevel.Off;
-// The followed file through the follower's timed read: a FIFO there blocked the service here, before any fan, power or
-// cut was applied (review, 2026-11-03).
+var diagLevel = args.Contains("--debug") ? DiagLevel.Trace : run?.Settings.DiagnosticsLevel ?? DiagLevel.Off;
 // Exit handlers run in the order added: --run moves this after its own, or systemctl stop closed the log before the
 // session's last lines (energy, the learned save, a power-restore warning) were written (review, 2026-11-11).
 static void ShutdownLog(object? sender, EventArgs e) => Diag.Shutdown();
-static DiagLevel RunDiagLevel() => OperatingSystem.IsLinux() && new SettingsFollower() is { FollowedPath: not null } f
-    ? f.Initial()?.DiagnosticsLevel ?? DiagLevel.Off : AppSettings.Load().DiagnosticsLevel;
 if (diagLevel != DiagLevel.Off)
 {
     // Same rule as the app: elevated, only into the admin-only %ProgramData% folder. Root on Linux: /var/log, root-only already.
@@ -43,7 +56,7 @@ if (diagLevel != DiagLevel.Off)
         diagFolder = "";
     }
     if (diagFolder.Length > 0) Diag.Configure(diagLevel, diagFolder);
-    Diag.Info(DiagCategory.App, "cli started", new { args, admin = Environment.IsPrivilegedProcess });
+    Diag.Info(DiagCategory.App, "cli started", new { args, admin = TrustedPaths.IsElevated });
     AppDomain.CurrentDomain.ProcessExit += ShutdownLog;
     if (diagFolder.Length > 0) Console.WriteLine($"Diagnostic log: {diagFolder}");
 }
@@ -54,193 +67,175 @@ if (args.Contains("--disclaimer"))
     Console.WriteLine(DisclaimerTerms.Title);
     Console.WriteLine();
     foreach (var (heading, body) in DisclaimerTerms.Sections) Console.WriteLine($"{heading}\n{body}\n");
-    var current = AppSettings.Load();
-    if (DisclaimerTerms.Accepted(current)) { Console.WriteLine("Already accepted."); return; }
+    var current = AppSettings.Load().Settings;
+    if (DisclaimerTerms.Accepted(current)) { Console.WriteLine("Already accepted."); return 0; }
     // Typed, at a terminal: never accepted by a script or a pipe.
-    if (Console.IsInputRedirected) { Console.WriteLine("Run this at a terminal to accept."); Environment.ExitCode = 1; return; }
+    if (Console.IsInputRedirected) { Console.WriteLine("Run this at a terminal to accept."); return 1; }
     Console.Write("Type I AGREE to accept, anything else to decline: ");
     bool agreed = string.Equals(Console.ReadLine()?.Trim(), "I AGREE", StringComparison.Ordinal);
     DisclaimerTerms.Record(agreed, via: "ReTweak.Cli");
-    if (!agreed) { Console.WriteLine("Declined: nothing changed."); Environment.ExitCode = 1; return; }
+    if (!agreed) { Console.WriteLine("Declined: nothing changed."); return 1; }
     AppSettings.Update(s => s with { DisclaimerVersion = DisclaimerTerms.Version }, current, out string? why);
     Console.WriteLine(why is null ? $"Accepted (saved to {AppSettings.FilePath})." : $"Accepted, but not saved: {why}");
-    if (why is not null) Environment.ExitCode = 1;
-    return;
+    return why is null ? 0 : 1;
 }
 
 if (args.Contains("--version"))
 {
     Console.WriteLine($"ReTweak {BuildInfo.Display}");
-    return;
+    return 0;
 }
 
-if (args.Contains("--hold-test"))
-{
-    Environment.ExitCode = HoldTest.Run();
-    return;
-}
+if (args.Contains("--hold-test")) return HoldTest.Run();
 
-int curveIdx = Array.IndexOf(args, "--curve-report");
-if (curveIdx >= 0)
+if (args.Contains("--curve-report"))
 {
     // Auto's learned curve from the diagnostic logs. The elevated app (Windows) and root (Linux) write their own folder.
-    string[] folders = curveIdx + 1 < args.Length && !args[curveIdx + 1].StartsWith("--") ? [args[curveIdx + 1]]
-        : [Diag.DefaultFolder, OperatingSystem.IsWindows()
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ReTweak", "diagnostics") : "/var/log/retweak"];
+    string[] folders = Args.Value(args, "--curve-report") is { } given ? [given] : [Diag.DefaultFolder, Diag.ElevatedFolder];
     // Per folder: as a user, root's /var/log/retweak (0700) exists but can't be listed (review, 2026-11-09).
-    string[] Listed(string f)
+    IReadOnlyList<string> Listed(string f)
     {
-        try { return Directory.GetFiles(f, "diag-*.jsonl"); }
+        try { return Diag.LogFiles(f); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Console.WriteLine($"Skipping {f}: {ex.Message}"); return []; }
     }
     var files = folders.Distinct().Where(Directory.Exists).SelectMany(Listed).OrderBy(File.GetLastWriteTimeUtc).ToList();
-    if (!folders.Any(Directory.Exists)) { Console.WriteLine($"No diagnostics folder at {string.Join(" or ", folders.Distinct())}."); Environment.ExitCode = 1; return; }
+    if (!folders.Any(Directory.Exists)) { Console.WriteLine($"No diagnostics folder at {string.Join(" or ", folders.Distinct())}."); return 1; }
     Console.WriteLine($"{files.Count} log file(s) in {string.Join(", ", folders.Distinct().Where(Directory.Exists))}");
     IEnumerable<string> Lines(string f)
     {
         // Shared read: the app is still writing the newest one. One rotated away meanwhile is skipped, not the report.
         StreamReader r;
-        try { r = new StreamReader(new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); }
+        try { r = new StreamReader(TrustedPaths.OpenUserFile(f, long.MaxValue)); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { yield break; }
-        using (r) foreach (var line in CurveReport.ReadLines(r, 1024 * 1024)) yield return line;
+        using (r) foreach (var line in CurveReport.ReadLines(r, CurveReport.MaxLineChars)) yield return line;
     }
     try { CurveReport.Print(CurveReport.Read(files.SelectMany(Lines)), Console.Out); }
-    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Console.WriteLine($"Couldn't read the logs: {ex.Message}"); Environment.ExitCode = 1; }
-    return;
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Console.WriteLine($"Couldn't read the logs: {ex.Message}"); return 1; }
+    return 0;
 }
 
 if (args.Contains("--security-check"))
 {
     // It audits Windows things (registry, services, ACLs): the same check the app and the diagnostics bundle run.
-    if (DiagnosticsBundle.SecurityFindings(AppSettings.Load()) is not { } findings) { Console.WriteLine("--security-check is Windows-only."); Environment.ExitCode = 1; return; }
+    if (DiagnosticsBundle.SecurityFindings(AppSettings.Load(ServiceLink.SettingsFileInUse()).Settings) is not { } findings)
+    {
+        Console.WriteLine("--security-check is Windows-only.");
+        return 1;
+    }
     Console.WriteLine(SecurityCheck.Format(findings));
-    Environment.ExitCode = findings.Any(x => x.Status == CheckStatus.Fail) ? 2 : findings.Any(x => x.Status == CheckStatus.Warn) ? 1 : 0;
-    return;
+    return findings.Any(x => x.Status == CheckStatus.Fail) ? 2 : findings.Any(x => x.Status == CheckStatus.Warn) ? 1 : 0;
 }
 
-int bundleIdx = Array.IndexOf(args, "--diagnostics-bundle");
-if (bundleIdx >= 0)
+if (args.Contains("--diagnostics-bundle"))
 {
     // The app's "Save diagnostics", for the Linux service and anyone without the window. Under sudo it's root's logs
-    // (/var/log/retweak) and root's settings, saved in root's home unless a folder is given.
+    // (/var/log/retweak) and the settings in use (the window's when the service follows it), saved in root's home unless
+    // a folder is given.
     string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-    string folder = bundleIdx + 1 < args.Length && !args[bundleIdx + 1].StartsWith("--") ? Path.GetFullPath(args[bundleIdx + 1])
+    string folder = Args.Value(args, "--diagnostics-bundle") is { } given ? Path.GetFullPath(given)
                   : Directory.Exists(desktop) ? desktop : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     GpuMonitor? gpus = null;
     try { gpus = new GpuMonitor(); } catch (Exception ex) { Console.WriteLine($"No GPU readings for the summary: {ex.Message}"); }
-    try { Console.WriteLine($"Saved {DiagnosticsBundle.Save(folder, gpus, AppSettings.Load())}"); }
-    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Console.WriteLine($"Not saved: {ex.Message}"); Environment.ExitCode = 1; }
+    try { Console.WriteLine($"Saved {DiagnosticsBundle.Save(folder, gpus, AppSettings.Load(ServiceLink.SettingsFileInUse()).Settings)}"); return 0; }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Console.WriteLine($"Not saved: {ex.Message}"); return 1; }
     finally { gpus?.Dispose(); }
-    return;
 }
 
-int replayIdx = Array.IndexOf(args, "--replay");
-if (replayIdx >= 0 && replayIdx + 1 >= args.Length) { Console.WriteLine("Usage: --replay <connector log.csv>"); Environment.ExitCode = 1; return; }
-if (replayIdx >= 0)
+if (args.Contains("--replay"))
 {
-    try { Environment.ExitCode = Simulate.Replay(args[replayIdx + 1]) > 0 ? 1 : 0; }
+    if (Args.Value(args, "--replay") is not { } csv) { Console.WriteLine("Usage: --replay <connector log.csv>"); return 1; }
+    try { return Replay.Run(csv) > 0 ? 1 : 0; }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or IndexOutOfRangeException
                                   or ArgumentException or NotSupportedException) // "" or a :stream path
     {
-        Console.WriteLine($"Can't replay {args[replayIdx + 1]}: {ex.Message}"); Environment.ExitCode = 1;
+        Console.WriteLine($"Can't replay {csv}: {ex.Message}");
+        return 1;
     }
-    return;
 }
 
-if (args.Contains("--simulate"))
-{
-    Environment.ExitCode = Simulate.Run();
-    return;
-}
+// 1 for any failure: the count itself lost its low 8 bits on Linux, so exactly 256 failures exited 0.
+if (args.Contains("--simulate")) return Simulate.Run() > 0 ? 1 : 0;
 
 // A GPU Tweak III profile's fan curve into the Curve (core temperature); the mode isn't changed.
-int gtIdx = Array.IndexOf(args, "--import-gputweak");
-if (gtIdx >= 0)
+if (args.Contains("--import-gputweak"))
 {
     // Alone: other flags beside it were silently ignored (review, 2026-11-03).
-    if (gtIdx != 0 || args.Length != 2 || args[1].StartsWith("--", StringComparison.Ordinal))
+    if (args.Length != 2 || args[0] != "--import-gputweak" || Args.Value(args, "--import-gputweak") is not { } profile)
     {
         Console.WriteLine("Usage: --import-gputweak <GPU Tweak III profile.xml>, alone");
-        Environment.ExitCode = 1;
-        return;
+        return 1;
     }
-    string settingsFile = (OperatingSystem.IsLinux() ? ServiceLink.FollowedSettings(out _) : null) ?? AppSettings.FilePath;
-    if (RootIntoUserFile(settingsFile) is { } refuse) { Console.WriteLine($"Not imported: {refuse}"); Environment.ExitCode = 1; return; }
+    string settingsFile = ServiceLink.SettingsFileInUse();
+    if (RootIntoUserFile(settingsFile) is { } refuse) { Console.WriteLine($"Not imported: {refuse}"); return 1; }
     try
     {
-        var gt = GpuTweakProfile.Read(args[gtIdx + 1]);
-        AppSettings.Update(x => x with { Fans = x.Fans with { Curve = gt.Curve, Source = FanSource.Core } }, AppSettings.Load(settingsFile), out string? why, settingsFile);
+        var gt = GpuTweakProfile.Read(profile);
+        AppSettings.Update(x => x with { Fans = x.Fans with { Curve = gt.Curve, Source = FanSource.Core } }, AppSettings.Load(settingsFile).Settings, out string? why, settingsFile);
         Console.WriteLine(why is not null ? $"Not imported: {why}"
             : $"Imported \"{gt.Profile}\" into {settingsFile}: {string.Join(", ", gt.Curve.Select(p => $"{p.TempC:0} °C {p.Percent} %"))} (core temperature)." +
               (gt.Note.Length > 0 ? $" Note: {gt.Note}." : "") + " The fan mode is unchanged (--set Fans.Mode Curve to use it).");
-        if (why is not null) Environment.ExitCode = 1;
+        return why is null ? 0 : 1;
     }
-    catch (InvalidDataException ex) { Console.WriteLine($"Not imported: {ex.Message}"); Environment.ExitCode = 1; }
-    return;
+    catch (InvalidDataException ex) { Console.WriteLine($"Not imported: {ex.Message}"); return 1; }
 }
 
 if (args.Contains("--settings"))
 {
     // As root on Linux, the service may follow the window's file instead of root's: show the one it uses.
-    string file = (OperatingSystem.IsLinux() ? ServiceLink.FollowedSettings(out _) : null) ?? AppSettings.FilePath;
+    string file = ServiceLink.SettingsFileInUse();
     Console.WriteLine($"{file}{(file != AppSettings.FilePath ? " (the window's, which the service follows)" : "")}{(File.Exists(file) ? "" : " (not saved yet: defaults)")}");
-    Console.WriteLine(AppSettings.Load(file).Describe());
-    return;
+    Console.WriteLine(AppSettings.Load(file).Settings.Describe());
+    return 0;
 }
 
 // Settings to and from a file (a backup, or another PC): Linux has no Settings window to do it from when headless.
-int exportIdx = Array.IndexOf(args, "--export-settings"), importIdx = Array.IndexOf(args, "--import-settings");
-if (exportIdx >= 0 || importIdx >= 0)
+if (args.Contains("--export-settings") || args.Contains("--import-settings"))
 {
     // One at a time, each with its own file: both together exported over the file meant for import (review, 2026-11-02).
-    bool export = exportIdx >= 0;
-    int idx = export ? exportIdx : importIdx;
-    if ((exportIdx >= 0 && importIdx >= 0) || args.Contains("--set") || idx + 1 >= args.Length || args[idx + 1].StartsWith("--", StringComparison.Ordinal))
+    bool export = args.Contains("--export-settings");
+    if ((export && args.Contains("--import-settings")) || args.Contains("--set")
+        || Args.Value(args, export ? "--export-settings" : "--import-settings") is not { } file)
     {
         Console.WriteLine("Usage: --export-settings <file> or --import-settings <file>, alone");
-        Environment.ExitCode = 1;
-        return;
+        return 1;
     }
-    string file = args[idx + 1];
     // The service follows the window's file once turned on from it (Linux): that's the one in use.
-    string settingsFile = (OperatingSystem.IsLinux() ? ServiceLink.FollowedSettings(out _) : null) ?? AppSettings.FilePath;
+    string settingsFile = ServiceLink.SettingsFileInUse();
     string? why = export ? AppSettings.ExportSaved(file, settingsFile) : RootIntoUserFile(settingsFile);
-    if (!export && why is null && AppSettings.Import(file, AppSettings.Load(settingsFile), out why) is { } imported)
+    if (!export && why is null && AppSettings.Import(file, AppSettings.Load(settingsFile).Settings, out why) is { } imported)
         AppSettings.Update(_ => imported, imported, out why, settingsFile);
     Console.WriteLine(why is null ? (export ? $"Exported {settingsFile} to {file}."
                                            : $"Imported {file} into {settingsFile}. A running --run or app picks it up when restarted.")
                                   : $"Not {(export ? "exported" : "imported")}: {why}");
-    if (why is not null) Environment.ExitCode = 1;
-    return;
+    return why is null ? 0 : 1;
 }
 
-int setIdx = Array.IndexOf(args, "--set");
-if (setIdx >= 0)
+if (args.Contains("--set"))
 {
-    if (setIdx + 2 >= args.Length) { Console.WriteLine("Usage: --set <setting> <value>, e.g. --set PowerLimitPercent 85 or --set Fans.Mode Smart"); Environment.ExitCode = 1; return; }
+    if (Args.Value(args, "--set") is not { } name || Args.Value(args, "--set", 2) is not { } value)
+    {
+        Console.WriteLine("Usage: --set <setting> <value>, e.g. --set PowerLimitPercent 85 or --set Fans.Mode Smart");
+        return 1;
+    }
     try
     {
         // Through Update: a settings.json that won't parse is left alone, not overwritten with defaults plus this one change.
-        var current = AppSettings.Load();
-        AppSettings.Update(s => s.With(args[setIdx + 1], args[setIdx + 2]), current, out string? why);
-        if (why is not null) { Console.WriteLine($"Not saved: {why}"); Environment.ExitCode = 1; return; }
-        Console.WriteLine($"Saved {args[setIdx + 1]} = {args[setIdx + 2]} to {AppSettings.FilePath}. A running --run or app picks it up when restarted " +
+        var current = AppSettings.Load().Settings;
+        AppSettings.Update(s => s.With(name, value), current, out string? why);
+        if (why is not null) { Console.WriteLine($"Not saved: {why}"); return 1; }
+        Console.WriteLine($"Saved {name} = {value} to {AppSettings.FilePath}. A running --run or app picks it up when restarted " +
                           "(the Linux service following this file: within 5 s).");
         // The service follows the window's file once turned on from it: root's own file doesn't reach it then.
-        if (OperatingSystem.IsLinux() && ServiceLink.FollowedSettings(out _) is { } followed)
-            Console.WriteLine($"Note: the service follows {followed} (the window's settings), not this file: change it in the window.");
+        if (ServiceLink.SettingsFileInUse() is var inUse && inUse != AppSettings.FilePath)
+            Console.WriteLine($"Note: the service follows {inUse} (the window's settings), not this file: change it in the window.");
+        return 0;
     }
-    catch (ArgumentException ex) { Console.WriteLine($"Not saved: {ex.Message}"); Environment.ExitCode = 1; }
-    return;
+    catch (ArgumentException ex) { Console.WriteLine($"Not saved: {ex.Message}"); return 1; }
 }
 
 using var monitor = new GpuMonitor();
 
-if (args.Contains("--bench"))
-{
-    Bench.Run(monitor);
-    return;
-}
+if (args.Contains("--bench")) return Bench.Run(monitor);
 
 if (args.Contains("--fans"))
 {
@@ -253,27 +248,14 @@ if (args.Contains("--fans"))
         for (int f = 0; f < monitor.FanCount(gpu.Index); f++)
             Console.WriteLine($"    fan {f}: {(f < s.FanPercents.Count ? $"{s.FanPercents[f]}%" : "-")}  target {monitor.FanTarget(gpu.Index, f)?.ToString() ?? "-"}%");
     }
-    return;
+    return 0;
 }
 
-if (args.Contains("--run"))
-{
-    Environment.ExitCode = RunFan(monitor, "", args, saved: true);
-    return;
-}
+if (run is not null) return RunFan(monitor, "", args, run);
 
-int fanIdx = Array.IndexOf(args, "--fan");
-if (fanIdx >= 0)
-{
-    Environment.ExitCode = RunFan(monitor, fanIdx + 1 < args.Length ? args[fanIdx + 1] : "", args);
-    return;
-}
+if (args.Contains("--fan")) return RunFan(monitor, Args.Value(args, "--fan") ?? "", args);
 
-if (args.Contains("--alerts"))
-{
-    RunAlerts(monitor, args);
-    return;
-}
+if (args.Contains("--alerts")) return RunAlerts(monitor, args);
 
 bool watch = args.Contains("--watch");
 Console.WriteLine($"ReTweak {BuildInfo.Display} · driver {monitor.DriverVersion}");
@@ -319,15 +301,18 @@ do
     }
     if (watch) { Thread.Sleep(1000); Console.WriteLine(); }
 } while (watch);
+return 0;
 
 // Root writing your settings.json under your home: the folder is yours, so it could be swapped for a link between the
 // check and the write, and Linux has no folder hold to stop it (review, 2026-11-11). It's your file: write it as you.
 static string? RootIntoUserFile(string file) =>
-    OperatingSystem.IsLinux() && Environment.IsPrivilegedProcess && file != AppSettings.FilePath
+    OperatingSystem.IsLinux() && TrustedPaths.IsElevated && file != AppSettings.FilePath
         ? $"run this without sudo: {file} is your own settings file, and root won't write into your folder" : null;
 
-static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = false)
+// --run: the saved settings, power limit included. --fan <mode>: a quick test with defaults (power left alone).
+static int RunFan(GpuMonitor monitor, string mode, string[] args, RunStart? run = null)
 {
+    bool saved = run is not null;
     var gpu = monitor.Gpus.FirstOrDefault(g => monitor.FanCount(g.Index) > 0);
     if (gpu is null) { Console.WriteLine("No GPU with controllable fans found."); return 1; }
 
@@ -346,31 +331,35 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
         return restore.IsOk ? 0 : 1;
     }
 
-    // --run: the saved settings, power limit included. --fan <mode>: a quick test with defaults (power left alone).
     AppSettings settings;
-    // Linux service: the window's settings file when it was turned on from there (ServiceLink), else root's own.
-    var follower = saved && OperatingSystem.IsLinux() ? new SettingsFollower() : null;
+    var follower = run?.Follower;
     string? follow = follower?.FollowedPath;
     bool usingFollowed = false; // the followed file has been read, so the status can name it
-    if (saved)
+    AppSettings? mine = null; // --fan: your saved settings, read once, for the boost cap, Auto's input and the disclaimer
+    if (run is not null)
     {
         if (follower?.Refused is { } refused) Console.WriteLine($"Not following the window's settings: {refused}");
-        var initial = follower?.Initial();
-        settings = initial ?? AppSettings.Load(); // root's own if the window's won't read
-        usingFollowed = initial is not null;
+        settings = run.Settings;
+        usingFollowed = run.UsingFollowed;
         // Under sudo this is root's home (/root/.local/share/...), not yours: say which file, so defaults aren't a surprise.
         string own = AppSettings.FilePath;
         Console.WriteLine(follow is not null && usingFollowed ? $"Settings: following {follow} (the window's; changes there apply within 5 s)"
                           // Said, not claimed: it said "following" while running on root's own file (review, 2026-11-03).
                           : follow is not null ? $"Settings: following {follow}, but it won't read now: using {(File.Exists(own) ? own : "defaults")} until it does"
                           : File.Exists(own) ? $"Settings: {own}" : $"Settings: {own} not found, using defaults");
-        foreach (var problem in AppSettings.LoadProblems) Console.WriteLine($"settings: {problem}");
+        foreach (var problem in run.Problems) Console.WriteLine($"settings: {problem}");
         if (usingFollowed && follower!.InitialProblems is { } followProblems) Console.WriteLine($"settings: {followProblems}");
     }
     // Your choice about the boost cap stands in a test: the defaults wrote it even with it turned off.
-    else if (mode.Equals("curve", StringComparison.OrdinalIgnoreCase)) settings = new() { Fans = new() { Mode = FanMode.Curve }, CapAtRatedBoost = AppSettings.Load().CapAtRatedBoost };
-    else if (mode.Equals("smart", StringComparison.OrdinalIgnoreCase)) settings = new() { Fans = new() { Mode = FanMode.Smart, SmartInput = AppSettings.Load().Fans.SmartInput }, CapAtRatedBoost = AppSettings.Load().CapAtRatedBoost };
-    else if (int.TryParse(mode, out int pct) && pct is >= 0 and <= 100) settings = new() { Fans = new() { Mode = FanMode.Fixed, FixedPercent = pct }, CapAtRatedBoost = AppSettings.Load().CapAtRatedBoost };
+    else if (mode.Equals("curve", StringComparison.OrdinalIgnoreCase))
+        settings = new() { Fans = new() { Mode = FanMode.Curve }, CapAtRatedBoost = (mine = AppSettings.Load().Settings).CapAtRatedBoost };
+    else if (mode.Equals("smart", StringComparison.OrdinalIgnoreCase))
+    {
+        mine = AppSettings.Load().Settings;
+        settings = new() { Fans = new() { Mode = FanMode.Smart, SmartInput = mine.Fans.SmartInput }, CapAtRatedBoost = mine.CapAtRatedBoost };
+    }
+    else if (int.TryParse(mode, out int pct) && pct is >= 0 and <= 100)
+        settings = new() { Fans = new() { Mode = FanMode.Fixed, FixedPercent = pct }, CapAtRatedBoost = (mine = AppSettings.Load().Settings).CapAtRatedBoost };
     else { Console.WriteLine("Usage: --fan <0-100> | curve | smart | auto  [--duration secs]"); return 1; }
     var options = settings.Fans;
     // The window's rule here too: nothing is written to the card until the disclaimer is accepted (the CLI drove fans and
@@ -378,7 +367,7 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
     // turned on from the window, which has its own gate: not checked against root's file when the window's won't read for
     // a moment, or a bad byte at boot left the service refusing and systemd giving up (review of that, 2026-11-03).
     bool followsWindow = follower?.FollowedPath is not null;
-    if (!followsWindow && !DisclaimerTerms.Accepted(saved ? settings : AppSettings.Load()))
+    if (!followsWindow && !DisclaimerTerms.Accepted(mine ?? settings))
     {
         Console.WriteLine("The disclaimer hasn't been accepted: open ReTweak, or run ReTweak.Cli --disclaimer at a terminal. " +
                           "The service then needs: sudo systemctl restart retweak");
@@ -457,15 +446,15 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, bool saved = f
     return result;
 }
 
-static void RunAlerts(GpuMonitor monitor, string[] args)
+static int RunAlerts(GpuMonitor monitor, string[] args)
 {
     var gpu = monitor.Gpus.FirstOrDefault(g => monitor.HasConnectorSensor(g.Index));
-    if (gpu is null) { Console.WriteLine("No connector sensor found."); Environment.ExitCode = 1; return; }
+    if (gpu is null) { Console.WriteLine("No connector sensor found."); return 1; }
 
-    int logIdx = Array.IndexOf(args, "--log");
-    if (logIdx >= 0 && (logIdx + 1 >= args.Length || args[logIdx + 1].StartsWith("--"))) { Console.WriteLine("Usage: --log <file.csv>"); Environment.ExitCode = 1; return; }
-    if (Duration(args) is not { } duration) { Environment.ExitCode = 1; return; }
-    var log = logIdx >= 0 ? new CsvLogger(args[logIdx + 1]) : null;
+    string? logPath = Args.Value(args, "--log");
+    if (args.Contains("--log") && logPath is null) { Console.WriteLine("Usage: --log <file.csv>"); return 1; }
+    if (Duration(args) is not { } duration) return 1;
+    var log = logPath is not null ? new CsvLogger(logPath) : null;
 
     // Watching only: the connector's alerts at their defaults, nothing written to the card.
     using var session = new GpuSession(monitor, gpu.Index, alerts: null, control: false, connectorLog: log);
@@ -493,15 +482,15 @@ static void RunAlerts(GpuMonitor monitor, string[] args)
 
     // Alongside the connector log, record the driver's view once a second (board power includes the PCIe slot).
     StreamWriter? gpuLog = null;
-    if (logIdx >= 0 && logIdx + 1 < args.Length)
+    if (logPath is not null)
     {
         const string header = "time,board_w,limit_w,temp_c,core_mhz,mem_mhz,load_pct,mem_temp_c,hotspot_c,hotspot_max_c";
-        string gpuPath = Path.ChangeExtension(args[logIdx + 1], ".gpu.csv");
+        string gpuPath = Path.ChangeExtension(logPath, ".gpu.csv");
         // An older log with different columns: start a new file rather than append rows that don't match its header.
         if (File.Exists(gpuPath) && File.ReadLines(gpuPath).FirstOrDefault() is { } existing && existing != header)
         {
-            gpuPath = Path.ChangeExtension(args[logIdx + 1], $".gpu.{DateTime.Now:yyyyMMdd-HHmmss}.csv");
-            Console.WriteLine($"{Path.GetFileName(Path.ChangeExtension(args[logIdx + 1], ".gpu.csv"))} has older columns; writing {Path.GetFileName(gpuPath)} instead.");
+            gpuPath = Path.ChangeExtension(logPath, $".gpu.{DateTime.Now:yyyyMMdd-HHmmss}.csv");
+            Console.WriteLine($"{Path.GetFileName(Path.ChangeExtension(logPath, ".gpu.csv"))} has older columns; writing {Path.GetFileName(gpuPath)} instead.");
         }
         bool fresh = !File.Exists(gpuPath) || new FileInfo(gpuPath).Length == 0;
         gpuLog = new StreamWriter(gpuPath, append: true) { AutoFlush = true };
@@ -526,14 +515,55 @@ static void RunAlerts(GpuMonitor monitor, string[] args)
     }
     gpuLog?.Dispose();
     Console.WriteLine("Stopped.");
+    return 0;
 }
 
 // --duration <seconds>: unlimited without it; null (after saying why) when it's there but not a whole number above 0.
 static TimeSpan? Duration(string[] args)
 {
-    int i = Array.IndexOf(args, "--duration");
-    if (i < 0) return Timeout.InfiniteTimeSpan;
-    if (i + 1 < args.Length && int.TryParse(args[i + 1], out int secs) && secs > 0) return TimeSpan.FromSeconds(secs);
+    if (!args.Contains("--duration")) return Timeout.InfiniteTimeSpan;
+    if (int.TryParse(Args.Value(args, "--duration"), out int secs) && secs > 0) return TimeSpan.FromSeconds(secs);
     Console.WriteLine("Usage: --duration <seconds>, a whole number above 0");
     return null;
+}
+
+/// <summary>
+/// What --run starts on, read once: the followed file (Linux service: the window's, when it was turned on from there,
+/// see ServiceLink), else root's (or your) own; and what loading it reported.
+/// </summary>
+sealed record RunStart(AppSettings Settings, SettingsFollower? Follower, bool UsingFollowed, IReadOnlyList<string> Problems)
+{
+    // The followed file through the follower's timed read: a FIFO there blocked the service here, before any fan, power or
+    // cut was applied (review, 2026-11-03).
+    public static RunStart Read()
+    {
+        var follower = OperatingSystem.IsLinux() ? new SettingsFollower() : null;
+        if (follower?.Initial() is { } followed) return new(followed, follower, true, []);
+        var own = AppSettings.Load(); // root's own if the window's won't read
+        return new(own.Settings, follower, false, own.Problems);
+    }
+}
+
+/// <summary>The command line's conventions, one place (the simulation checks them).</summary>
+static class Args
+{
+    public static readonly string[] Known =
+    [
+        "--watch", "--alerts", "--log", "--duration", "--bench", "--simulate", "--replay", "--fans", "--fan", "--run", "--disclaimer",
+        "--settings", "--set", "--export-settings", "--import-settings", "--import-gputweak", "--debug", "--version", "--security-check",
+        "--diagnostics-bundle", "--curve-report", "--hold-test",
+    ];
+
+    /// <summary>The first --flag that isn't one of <see cref="Known"/>, or null.</summary>
+    public static string? Unknown(string[] args) => args.FirstOrDefault(a => a.StartsWith("--", StringComparison.Ordinal) && !Known.Contains(a));
+
+    /// <summary>
+    /// The value after <paramref name="flag"/> (the nth, for --set's two): null when the flag isn't there, has nothing after
+    /// it, or what follows is another flag ("--replay --debug" tried to open a file called "--debug").
+    /// </summary>
+    public static string? Value(string[] args, string flag, int nth = 1)
+    {
+        int i = Array.IndexOf(args, flag);
+        return i >= 0 && i + nth < args.Length && !args[i + nth].StartsWith("--", StringComparison.Ordinal) ? args[i + nth] : null;
+    }
 }

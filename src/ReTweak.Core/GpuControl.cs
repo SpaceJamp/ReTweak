@@ -43,7 +43,7 @@ public sealed class GpuControl : IDisposable
 
     /// <summary>Null if the card reports no fans.</summary>
     public FanController? Fan { get; }
-    public static bool CanWrite => Environment.IsPrivilegedProcess;
+    public static bool CanWrite => TrustedPaths.IsElevated;
     /// <summary>False when another ReTweak already controls the fans and power: this one only reads.</summary>
     public bool InControl => _claim is not null;
     public bool EmergencyActive => _cuts.HailMary.Active;

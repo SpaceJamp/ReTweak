@@ -40,7 +40,12 @@ public static partial class SecurityCheck
                   "hardware access to any program. If Armoury Crate is installed it needs this driver: keep Armoury Crate updated rather than removing it"),
     ];
 
-    private static readonly string[] FanTools = ["GPU Tweak III", "ASUSGPUFanService", "MSIAfterburner", "FanControl"];
+    /// <summary>Other programs that drive or read the fans (GPU Tweak III, its fan service, Afterburner, FanControl, HWiNFO, HWMonitor, LACT), by part of the process name.</summary>
+    public static readonly string[] FanTools = ["GPU Tweak", "ASUSGPUFan", "Afterburner", "FanControl", "HWiNFO", "HWMonitor", "lact"];
+
+    /// <summary>The <see cref="FanTools"/> running now, by process name.</summary>
+    public static List<string> RunningFanTools() =>
+        Process.GetProcesses().Select(p => p.ProcessName).Where(n => FanTools.Any(t => n.Contains(t, StringComparison.OrdinalIgnoreCase))).Distinct().ToList();
 
     public static IReadOnlyList<SecurityFinding> Run(string? exePath = null, string? dataFolder = null, string? diagnosticsFolder = null,
                                                      string? logFolder = null)
@@ -85,7 +90,7 @@ public static partial class SecurityCheck
         // ---- autostart ----
         Add(() =>
         {
-            var task = new LogonTask("ReTweak").Query();
+            var task = new LogonTask(LogonTask.AppTaskName).Query();
             if (task is null) return new("Autostart", "No elevated logon task", CheckStatus.Info, "Start with Windows is off.");
             bool ours = exePath is not null && string.Equals(task.Value.Command, exePath, StringComparison.OrdinalIgnoreCase);
             return ours
@@ -195,7 +200,7 @@ public static partial class SecurityCheck
         });
         Add(() =>
         {
-            var running = Process.GetProcesses().Select(p => p.ProcessName).Where(n => FanTools.Any(t => n.Contains(t, StringComparison.OrdinalIgnoreCase))).Distinct().ToList();
+            var running = RunningFanTools();
             return running.Count == 0
                 ? new("Drivers", "No other fan tools running", CheckStatus.Pass, "")
                 : new("Drivers", "Other fan tools are running", CheckStatus.Info, string.Join(", ", running),
@@ -236,7 +241,7 @@ public static partial class SecurityCheck
 
     private static bool AutostartElevated(string exePath)
     {
-        try { return new LogonTask("ReTweak").Query() is { } t && string.Equals(t.Command, exePath, StringComparison.OrdinalIgnoreCase); }
+        try { return new LogonTask(LogonTask.AppTaskName).Query() is { } t && string.Equals(t.Command, exePath, StringComparison.OrdinalIgnoreCase); }
         catch (Exception) { return false; }
     }
 
