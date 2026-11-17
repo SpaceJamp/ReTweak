@@ -38,6 +38,8 @@ static class HoldTest
             string temp = Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar);
             using (var mk = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), $"/c mklink /J \"{j}\" \"{temp}\"")
                    { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!) mk.WaitForExit();
+            // A missing junction throws too: without this the two checks below passed with no junction made.
+            Check("a junction was made to test with", Directory.Exists(j) && new DirectoryInfo(j).LinkTarget is not null);
             bool held;
             try { using (TrustedPaths.HoldPlainFolder(j)) held = true; } catch (IOException) { held = false; }
             Check("a junction can't be held", !held);

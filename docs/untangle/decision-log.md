@@ -355,3 +355,20 @@ Left for later:
 - Stale doc references after the refactor fixed (found by building with XML docs on): a `paramref` to a parameter that
   no longer exists in ClockCapKnob and FanChartState.PreviewPercent, an ambiguous `cref` to AppSettings.Update. Plus one
   nullable warning in a test. The build with docs is now warning-free.
+
+### Phase 8: tests (2026-11-17, inline)
+- Removed, could not fail: "the service-owner file is root's" (on Linux it's defined that way, elsewhere `!IsLinux() ||`),
+  "the chart's lookup gives the controller's fan %" (the same function both sides), "a log deleted mid-rotation" (tested
+  .NET's FileInfo, never Diag).
+- Removed, duplicates or constants: the SmartStyle round-trip plus default (enum --set is covered by Fans.Mode), "Default
+  fan settings are valid" (same expression as the game-folder check), the output-hold truth table (the 420 W burst check
+  drives it through the controller).
+- Rewritten to behaviour: the two learning-step checks no longer pin each delta (-2/-1/-0.5, 3/1.5/0.75); they check
+  direction, most movement around the input, less further out, the top fixed, the curve rising. Verified they fail on a
+  uniform step.
+- Internals dropped from checks: the curve report's printed "80°" (its TopC is the check), the thermal model's parameter
+  values after a reset (untrusted, no readings, no answer already cover it). Status-text checks were moved to FanWhy in 5a.
+- Setup failures no longer pass: a counted `Skip` (shown in the summary) replaces passes that tested nothing: the Linux
+  symlink case (skipped on this machine: no symlink rights), 8.3 names when unavailable, the Linux-only and Windows-only
+  groups; the elevated junction-write check now requires the junction to exist; HoldTest checks the junction was made.
+- --simulate: 277 scenarios, all passing, 2 skipped here.
