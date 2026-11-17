@@ -103,6 +103,16 @@ public sealed partial class FanController : IDisposable
         lock (_gate) return [.. CurveFor(activity).Percents];
     }
 
+    /// <summary><paramref name="activity"/>'s curve with its own temperatures, copied under the lock (for the status).</summary>
+    private CurvePoints CurveNow(ActivityKind activity)
+    {
+        lock (_gate)
+        {
+            var c = CurveFor(activity);
+            return new([.. c.Temps], [.. c.Percents]);
+        }
+    }
+
     /// <summary>After sleep: the next reading isn't one tick after the last, so the model doesn't learn from the gap.</summary>
     public void ForgetLastReading()
     {
@@ -160,6 +170,9 @@ public sealed partial class FanController : IDisposable
 
     /// <summary>A sensor was at its failsafe on the last tick (for <see cref="PowerEmergency"/>).</summary>
     public bool FailsafeActive { get; private set; }
+    private FanSensor? _failsafeSensor; // which one, for the status
+    // The reading this tick's fans follow and the scale its status is on; null on a tick that returned before reading one.
+    private FanInput? _tickInput, _tickAxis;
     /// <summary>
     /// 0 RPM as the controller decided it this tick, on its own input's scale: where the fans stop and come back, and whether
     /// they're stopped. Null and false on any tick it doesn't apply (another mode, a game, a failsafe, no reading), so the
@@ -222,7 +235,16 @@ public sealed partial class FanController : IDisposable
         (ZeroRpmZone, ZeroRpmStopped) = (null, false); // set only by a tick that decides 0 RPM
         CurveTick = null; // set only by a Curve-style SmartTick: a stale one kept logging curve minutes in Driver (review)
         // The 0 RPM zone rides in the status the UI reads as one snapshot: read live it could be torn, or mid-tick (review).
-        var st = Status = TickCore(temps) with { ZeroRpmZone = ZeroRpmZone, ZeroRpmStopped = ZeroRpmStopped };
+        // So does everything else the dashboard draws from: the chart's lines, the curve, the profile, the failsafe.
+        var st = TickCore(temps);
+        st = Status = st with
+        {
+            ZeroRpmZone = ZeroRpmZone, ZeroRpmStopped = ZeroRpmStopped, FailsafeActive = FailsafeActive,
+            Input = _tickInput, Axis = _tickAxis, SmartTargetC = SmartTargetC, ChartTargetC = ChartTargetC, ChartCeilingC = ChartCeilingC,
+            CurveActivity = CurveActivity, Profile = SmartProfile,
+            // Also after a refused write or at 0 RPM: the curve Auto holds for the activity, not none (review, 2026-11-09).
+            Curve = _options is { Mode: FanMode.Smart, SmartStyle: SmartStyle.Curve } ? CurveNow(CurveActivity) : null,
+        };
         if (Diag.IsOn(DiagLevel.Debug))
             Diag.Debug(DiagCategory.Fan, "tick", new
             {
@@ -258,10 +280,12 @@ public sealed partial class FanController : IDisposable
         if (o.Mode != FanMode.Smart) SmartTargetC = null;
         SmartInputC = null;
         (ChartTargetC, ChartCeilingC) = (null, null); // only a tick that reaches Auto's steering draws them (blocked, no reading: none)
+        (_tickInput, _tickAxis) = (null, null);
         // Before any early return: PowerEmergency ends a cut only when this goes false, and a stale "true" left
         // there by an early return kept a cut on for good after a switch to Driver mode (audit, 2026-10-22).
-        string? failsafe = Failsafe(o, temps);
-        FailsafeActive = failsafe is not null;
+        var tripped = Failsafe(o, temps);
+        string? failsafe = tripped?.Text;
+        (FailsafeActive, _failsafeSensor) = (tripped is not null, tripped?.Sensor);
 
         // Before anything that returns early: a fan left at ReTweak's speed is put right whatever else is going on.
         if (_restorePending && _applied is null) Release();
@@ -270,7 +294,8 @@ public sealed partial class FanController : IDisposable
             // An assist cut short here isn't resumed when the safety net is turned back on (review, 2026-11-09).
             (_assisting, _coolSince) = (false, null);
             Release();
-            return Status = _restorePending ? new(FanMode.Driver, null, NotBackYet, AlertSeverity.Warning) : new(FanMode.Driver, null, "Automatic (driver)");
+            return Status = _restorePending ? new(FanMode.Driver, null, NotBackYet, AlertSeverity.Warning, Why: FanWhy.RestoreRefused)
+                                            : new(FanMode.Driver, null, "Automatic (driver)");
         }
         // A failsafe retries at once: waiting out the 30 s after a failed write kept the fans off full speed (audit, 2026-11-01).
         if (_blocked is not null && !_blockedByPermission && (now - _blockedAt >= BlockedRetry || failsafe is not null))
@@ -278,16 +303,14 @@ public sealed partial class FanController : IDisposable
             Diag.Info(DiagCategory.Fan, "retrying fan control after a failed write", new { error = _blocked });
             _blocked = null;
         }
-        if (_blocked is not null)
-        {
-            return Status = o.Mode == FanMode.Driver
-                ? new(FanMode.Driver, null, $"Automatic (driver). Safety net off: {_blocked}.", AlertSeverity.None, _blockedByPermission)
-                : new(o.Mode, null, $"Can't set fan speed: {_blocked}. {(_restorePending ? NotBackYet : "Fans are on automatic.")}", AlertSeverity.Warning, _blockedByPermission);
-        }
+        if (_blocked is not null) return Status = BlockedStatus(o, _blocked);
 
         InputScale? input = o.Mode == FanMode.Smart ? SmartSource(o, temps) : null;
         SmartInputC = input?.Reading;
-        var (source, sourceName) = input is { } scale ? (scale.Reading, scale.Name) : SourceTemp(o, temps);
+        var (source, sourceName, sourceInput) = input is { } scale ? (scale.Reading, scale.Name, scale.Kind) : SourceTemp(o, temps);
+        // Driver mode's chart is the core's (the driver's own curve reads it); Auto's is its input's, moved in Curve style.
+        (_tickInput, _tickAxis) = o.Mode == FanMode.Driver ? ((FanInput?)null, FanInput.Core)
+                                : input is { } on ? (on.Kind, on.Axis(o.SmartStyle)) : (sourceInput, sourceInput);
         if (input is { } changed && changed.Kind != _smartInput)
         {
             _smartInput = changed.Kind; // hotspot appeared or vanished: different scale, start over
@@ -300,14 +323,16 @@ public sealed partial class FanController : IDisposable
             SmartNoReading();
             // Whatever reading is left can still demand full speed.
             if (failsafe is not null)
-                return Drive(100, jump: true, o, dt) ?? (Status = new(o.Mode, _applied, $"Full speed: {failsafe}", AlertSeverity.Warning));
+                return Drive(100, jump: true, o, dt) ?? (Status = new(o.Mode, _applied, $"Full speed: {failsafe}", AlertSeverity.Warning,
+                                                                      Why: FanWhy.Failsafe, Sensor: _failsafeSensor));
             // Driver mode's safety net needs no core reading: it works from the hotspot and memory too.
             if (o.Mode == FanMode.Driver && (temps.HotspotC ?? temps.MemoryC) is not null) return AutoTick(o, temps, failsafe, now, dt);
             if (++_missedTemps < MissedTempsBeforeRelease || _applied is null) return Status;
             _assisting = false; // don't resume an old assist when readings return
             _coolSince = null;
             Release();
-            return Status = new(o.Mode, null, "No temperature reading, so the driver has the fans until it's back.", AlertSeverity.Warning);
+            return Status = new(o.Mode, null, "No temperature reading, so the driver has the fans until it's back.", AlertSeverity.Warning,
+                                Why: FanWhy.NoReading);
         }
         _missedTemps = 0;
         // Auto smooths as its active profile is tuned (Idle's Quiet: 4 s), not as the global priority; that profile is
@@ -332,7 +357,7 @@ public sealed partial class FanController : IDisposable
                 {
                     Release();
                     return Status = new(o.Mode, null, $"Zero RPM · driver has the fans ({sourceName} {smooth:F0} °C; stops below {o.ZeroRpmBelowC:F0} °C, back on at {o.ZeroRpmBelowC + o.HysteresisC:F0} °C)",
-                                        SourceTempC: smooth);
+                                        SourceTempC: smooth, Why: FanWhy.ZeroRpm);
                 }
             }
             target = CurveTarget(o, smooth);
@@ -343,12 +368,14 @@ public sealed partial class FanController : IDisposable
 
         string mode = o.Mode == FanMode.Fixed ? "Fixed" : "Curve";
         if (failsafe is not null)
-            return Status = new(o.Mode, _applied, $"Full speed: {failsafe}", AlertSeverity.Warning, SourceTempC: smooth);
+            return Status = new(o.Mode, _applied, $"Full speed: {failsafe}", AlertSeverity.Warning, SourceTempC: smooth,
+                                Why: FanWhy.Failsafe, Sensor: _failsafeSensor);
         if (_overrides >= OverridesBeforeWarning)
             return Status = new(o.Mode, _applied, $"{mode} {_applied}%, but another program keeps changing the fans. Close other fan tools.",
-                                AlertSeverity.Warning, SourceTempC: smooth);
+                                AlertSeverity.Warning, SourceTempC: smooth, Why: FanWhy.ForeignWriter);
         string ramp = _applied != target ? $" → {target}%" : "";
-        return Status = new(o.Mode, _applied, $"{mode} · {_applied}%{ramp} at {sourceName} {smooth:F0} °C", SourceTempC: smooth);
+        return Status = new(o.Mode, _applied, $"{mode} · {_applied}%{ramp} at {sourceName} {smooth:F0} °C", SourceTempC: smooth,
+                            Why: o.Mode == FanMode.Fixed ? FanWhy.Fixed : FanWhy.Curve);
     }
 
     /// <summary>Ramps toward <paramref name="target"/> and writes it. Returns a status only if the write failed.</summary>
@@ -389,16 +416,20 @@ public sealed partial class FanController : IDisposable
             // fan 1 held at the new speed and fan 2 not left the caller thinking nothing was held (review, 2026-11-09).
             _restorePending = _restore() is not null;
             if (_restorePending) _restoreRefusedAt = _clock();
-            return Status = o.Mode == FanMode.Driver
-                ? new(FanMode.Driver, null, $"Automatic (driver). Safety net off: {error}.", AlertSeverity.None, _blockedByPermission)
-                : new(o.Mode, null, $"Can't set fan speed: {error}. {(_restorePending ? NotBackYet : "Fans are on automatic.")}", AlertSeverity.Warning, _blockedByPermission);
+            return Status = BlockedStatus(o, error);
         }
         _applied = write;
         _restorePending = false; // the write landed: the fans are ours again
         return null;
     }
 
-    private static (double? Temp, string Name) SourceTemp(FanOptions o, FanTemps t)
+    /// <summary>A failed write's status (it stays until the retry): the safety net off in Driver mode, else the driver has the fans.</summary>
+    private FanStatus BlockedStatus(FanOptions o, string error) => o.Mode == FanMode.Driver
+        ? new(FanMode.Driver, null, $"Automatic (driver). Safety net off: {error}.", AlertSeverity.None, _blockedByPermission, Why: FanWhy.Blocked)
+        : new(o.Mode, null, $"Can't set fan speed: {error}. {(_restorePending ? NotBackYet : "Fans are on automatic.")}", AlertSeverity.Warning,
+              _blockedByPermission, Why: FanWhy.Blocked);
+
+    private static (double? Temp, string Name, FanInput Input) SourceTemp(FanOptions o, FanTemps t)
     {
         double? wanted = o.Source switch
         {
@@ -408,16 +439,16 @@ public sealed partial class FanController : IDisposable
             _ => t.CoreC,
         };
         // A missing hotspot (no PawnIO, not elevated) or memory sensor falls back to the core.
-        return wanted is not null ? (wanted, FanOptions.SourceName(o.Source)) : (t.CoreC, "core");
+        return wanted is not null ? (wanted, FanOptions.SourceName(o.Source), FanOptions.InputOf(o.Source)) : (t.CoreC, "core", FanInput.Core);
     }
 
-    private static string? Failsafe(FanOptions o, FanTemps t) =>
-        t.CoreC >= o.FailsafeTempC ? $"core {t.CoreC:F0} °C is at the {o.FailsafeTempC:F0} °C failsafe"
-        : t.HotspotPeakC >= o.FailsafeHotspotC ? $"hotspot {t.HotspotPeakC:F0} °C is at the {o.FailsafeHotspotC:F0} °C failsafe"
-        : t.MemoryC >= o.FailsafeMemoryC ? $"memory {t.MemoryC:F0} °C is at the {o.FailsafeMemoryC:F0} °C failsafe"
+    private static (string Text, FanSensor Sensor)? Failsafe(FanOptions o, FanTemps t) =>
+        t.CoreC >= o.FailsafeTempC ? ($"core {t.CoreC:F0} °C is at the {o.FailsafeTempC:F0} °C failsafe", FanSensor.Core)
+        : t.HotspotPeakC >= o.FailsafeHotspotC ? ($"hotspot {t.HotspotPeakC:F0} °C is at the {o.FailsafeHotspotC:F0} °C failsafe", FanSensor.Hotspot)
+        : t.MemoryC >= o.FailsafeMemoryC ? ($"memory {t.MemoryC:F0} °C is at the {o.FailsafeMemoryC:F0} °C failsafe", FanSensor.Memory)
         // At their limits too: they only voted, so the fans climbed at the ramp rate from wherever they were (review, 2026-11-11).
-        : t.VrmMaxC >= o.VrmLimitC ? $"VRM {t.VrmMaxC:F0} °C is at its {o.VrmLimitC:F0} °C limit"
-        : t.MemoryChipMaxC >= o.MemoryChipLimitC ? $"memory chips {t.MemoryChipMaxC:F0} °C are at their {o.MemoryChipLimitC:F0} °C limit"
+        : t.VrmMaxC >= o.VrmLimitC ? ($"VRM {t.VrmMaxC:F0} °C is at its {o.VrmLimitC:F0} °C limit", FanSensor.Vrm)
+        : t.MemoryChipMaxC >= o.MemoryChipLimitC ? ($"memory chips {t.MemoryChipMaxC:F0} °C are at their {o.MemoryChipLimitC:F0} °C limit", FanSensor.MemoryChips)
         : null;
 
     /// <summary>A reading that isn't a number counts as none: NaN slipped past the null checks, stuck in the smoothing for good

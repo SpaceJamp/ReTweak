@@ -48,7 +48,7 @@ public sealed partial class FanController
     private const double IntegralLimit = 60;
     private double? _heldDemand;
     private TimeSpan? _idleExitAt;
-    private InputKind? _smartInput;  // switching resets the controller
+    private FanInput? _smartInput;  // switching resets the controller
     private readonly ActivityClassifier _activity = new();
     private readonly Queue<double> _powerTrend = new(); // last few power readings, for look-ahead
     private int _stableTicks;        // consecutive ticks on target, for learning
@@ -204,14 +204,16 @@ public sealed partial class FanController
     /// targets, the 0 RPM threshold and the ceiling are set on the hotspot's scale; on the core (no hotspot) they sit
     /// <see cref="CoreToHotspotC"/> lower, and Curve style reads the core <see cref="CurveShiftC"/> higher instead.
     /// </summary>
-    private enum InputKind { Hotspot, Average, Core }
-
-    private readonly record struct InputScale(InputKind Kind, double? Reading, double CurveShiftC)
+    /// <param name="CurveScale">The scale Curve style reads it on: its own, or the core moved by <paramref name="CurveShiftC"/>
+    /// onto the one the curve was set on (hotspot or average).</param>
+    private readonly record struct InputScale(FanInput Kind, double? Reading, double CurveShiftC, FanInput CurveScale)
     {
         /// <summary>How the status and the votes call it: "hotspot", "average" or "core".</summary>
         public string Name => Kind.ToString().ToLowerInvariant();
         /// <summary>No hotspot: the core stands in, on its own scale.</summary>
-        public bool OnCore => Kind == InputKind.Core;
+        public bool OnCore => Kind == FanInput.Core;
+        /// <summary>The scale the status, the 0 RPM zone and the chart lines are on in <paramref name="style"/>.</summary>
+        public FanInput Axis(SmartStyle style) => style == SmartStyle.Curve ? CurveScale : Kind;
         /// <summary>A temperature set on the hotspot's scale, on this input's.</summary>
         public double OnInput(double hotspotScaleC) => OnCore ? hotspotScaleC - CoreToHotspotC : hotspotScaleC;
     }
@@ -220,9 +222,10 @@ public sealed partial class FanController
     private static InputScale SmartSource(FanOptions o, FanTemps t)
     {
         if (o.SmartInput == SmartInput.Average && t.CoreC is double core && t.HotspotC is double hot)
-            return new(InputKind.Average, (core + hot) / 2, CurveShiftC: 0);
-        if (t.HotspotC is double hotspot) return new(InputKind.Hotspot, hotspot, CurveShiftC: 0);
-        return new(InputKind.Core, t.CoreC, CurveShiftC: o.SmartInput == SmartInput.Average ? CoreToAverageC : CoreToHotspotC);
+            return new(FanInput.Average, (core + hot) / 2, CurveShiftC: 0, FanInput.Average);
+        if (t.HotspotC is double hotspot) return new(FanInput.Hotspot, hotspot, CurveShiftC: 0, FanInput.Hotspot);
+        return o.SmartInput == SmartInput.Average ? new(FanInput.Core, t.CoreC, CurveShiftC: CoreToAverageC, FanInput.Average)
+                                                  : new(FanInput.Core, t.CoreC, CurveShiftC: CoreToHotspotC, FanInput.Hotspot);
     }
 
     private readonly record struct Vote(string Name, double Value, double Target, double Error);
@@ -257,7 +260,7 @@ public sealed partial class FanController
         (_activity.Games, _activity.GameFolders) = (o.Games, o.GameFolders);
         var activity = o.AdaptToActivity && t.Activity is { } sample ? _activity.Update(sample) : ActivityKind.Unknown;
         var profile = activity != ActivityKind.Unknown && o.Activities.TryGetValue(activity, out var p)
-            ? p : new ActivityProfile(o.SmartTargetHotspotC, o.SmartPriority, 3);
+            ? p : o.UnknownProfile;
         // A listed game in a lobby is Gaming, but runs like the desktop it's as light as: its target, tuning and no
         // gaming hold. With only the target borrowed, a 2 °C bump at 60 W held the fans up to 72% (log, 2026-10-27).
         bool lightGame = activity == ActivityKind.Gaming && _activity.LightListedGame
@@ -432,8 +435,7 @@ public sealed partial class FanController
                 // loads 3-5 °C too cool (log, 2026-10-29). While they spin down after the handover, no lesson.
                 LearnModel(c, c.T.FansStopped ? 0 : null);
                 return Status = new(FanMode.Smart, null, $"Auto · 0 RPM, driver can stop the fans ({c.Input.Name} {c.Temp:F0} °C, back on at {c.BackOnC:F0} °C)", SourceTempC: c.Temp + c.ChartShiftC,
-                                    Curve: o.SmartStyle == SmartStyle.Curve ? CurveCopy(CurveActivity) : null,
-                                    Activity: c.Activity);
+                                    Activity: c.Activity, Why: FanWhy.ZeroRpm);
             }
         }
         else
@@ -457,9 +459,9 @@ public sealed partial class FanController
         double demand = HoldOutput(loop.Demand, out bool hold);
         int target100 = SmartTarget(c, demand);
         LogSmart(c, steer, loop, target100, hold);
-        if (DriveSmart(c, target100, c.Tune.RampUp, c.Tune.RampDown, c.Temp, null, steer) is { } early) return early;
-        return Status = SmartStatus(c, $"Auto · {What(c.Activity)}{_applied}% · {steer.Name} {steer.Value:F1} °C → {steer.Target:F0} °C",
-                                    c.Temp, null, steering: steer.Name);
+        if (DriveSmart(c, target100, c.Tune.RampUp, c.Tune.RampDown, c.Temp, steer) is { } early) return early;
+        return Status = SmartStatus(c, FanWhy.Target, $"Auto · {What(c.Activity)}{_applied}% · {steer.Name} {steer.Value:F1} °C → {steer.Target:F0} °C",
+                                    c.Temp, steering: steer.Name);
     }
 
     /// <summary>
@@ -508,11 +510,11 @@ public sealed partial class FanController
         LogSmart(c, steer, loop, target100, hold);
         // A failsafe shows the reading, not the 15 s average; no readable input shows no temperature, not 0 °C (review).
         double? shown = c.Failsafe is not null ? c.Temp : readable ? curveIn : null;
-        IReadOnlyList<double> curveNow = curve.Percents.ToArray();
-        if (DriveSmart(c, target100, CurveRampUpPerSecond, CurveRampDownPerSecond, shown, curveNow, steer) is { } early) return early;
-        return Status = SmartStatus(c, $"Auto · {What(c.Activity)}{_applied}% · curve {c.Input.Name} {(readable ? $"{curveIn:F1} °C" : "no reading")} → {curveTarget:F0} °C" +
+        if (DriveSmart(c, target100, CurveRampUpPerSecond, CurveRampDownPerSecond, shown, steer) is { } early) return early;
+        return Status = SmartStatus(c, limitActive ? FanWhy.Limit : FanWhy.LearnedCurve,
+                                    $"Auto · {What(c.Activity)}{_applied}% · curve {c.Input.Name} {(readable ? $"{curveIn:F1} °C" : "no reading")} → {curveTarget:F0} °C" +
                                        (limitActive ? $" · {steer.Name} over its target" : ""),
-                                    shown, curveNow, steering: limitActive ? steer.Name : "curve");
+                                    shown, steering: limitActive ? steer.Name : "curve");
     }
 
     /// <summary>The PI loop's result on one tick, for the demand and the debug log.</summary>
@@ -627,9 +629,9 @@ public sealed partial class FanController
 
     private static string What(ActivityKind activity) => activity == ActivityKind.Unknown ? "" : $"{activity} · ";
 
-    private FanStatus SmartStatus(SmartContext c, string text, double? shown, IReadOnlyList<double>? curve,
-                                  AlertSeverity severity = AlertSeverity.None, string? steering = null) =>
-        new(FanMode.Smart, _applied, text, severity, SourceTempC: shown, Activity: c.Activity, Steering: steering, Curve: curve);
+    private FanStatus SmartStatus(SmartContext c, FanWhy why, string text, double? shown, AlertSeverity severity = AlertSeverity.None,
+                                  string? steering = null, FanSensor? sensor = null) =>
+        new(FanMode.Smart, _applied, text, severity, SourceTempC: shown, Activity: c.Activity, Steering: steering, Why: why, Sensor: sensor);
 
     /// <summary>This tick's controller terms, for the diagnostic log.</summary>
     private void LogSmart(SmartContext c, Vote steer, LoopTick loop, int target100, bool hold)
@@ -659,17 +661,17 @@ public sealed partial class FanController
 
     /// <summary>Writes <paramref name="target"/> at the style's ramp rates. The status for a refused write, a failsafe, another
     /// program fighting or a ceiling the fans can't hold; null when the style's own status applies.</summary>
-    private FanStatus? DriveSmart(SmartContext c, int target, double rampUp, double rampDown, double? shown, IReadOnlyList<double>? curveNow, Vote steer)
+    private FanStatus? DriveSmart(SmartContext c, int target, double rampUp, double rampDown, double? shown, Vote steer)
     {
         var o = c.O;
         var ramped = o with { RampUpPerSecond = rampUp, RampDownPerSecond = rampDown };
         if (Drive(target, jump: c.Failsafe is not null, ramped, c.Dt) is { } blocked) return blocked;
 
         if (c.Failsafe is not null)
-            return Status = SmartStatus(c, $"Full speed: {c.Failsafe}", shown, curveNow, AlertSeverity.Warning);
+            return Status = SmartStatus(c, FanWhy.Failsafe, $"Full speed: {c.Failsafe}", shown, AlertSeverity.Warning, sensor: _failsafeSensor);
         if (_overrides >= OverridesBeforeWarning)
-            return Status = SmartStatus(c, $"Auto {_applied}%, but another program keeps changing the fans. Close other fan tools.",
-                                        shown, curveNow, AlertSeverity.Warning);
+            return Status = SmartStatus(c, FanWhy.ForeignWriter, $"Auto {_applied}%, but another program keeps changing the fans. Close other fan tools.",
+                                        shown, AlertSeverity.Warning);
         // "Can't hold the ceiling" with hysteresis: 3 s over at full fans to say so, 3 s under to stop.
         bool overAtMax = o.CeilingC > 0 && _applied >= _range.Max && c.CeilingInput > c.Ceiling;
         bool underCeiling = !(c.CeilingInput > c.Ceiling - 0.5);
@@ -677,8 +679,8 @@ public sealed partial class FanController
         if (_ceilingTicks >= 3) _ceilingWarning = true;
         else if (_ceilingTicks <= -3) _ceilingWarning = false;
         if (_ceilingWarning)
-            return Status = SmartStatus(c, $"Auto · {What(c.Activity)}fans at maximum and {c.CeilingName} {c.CeilingInput:F0} °C is still over the {c.Ceiling:F0} °C ceiling",
-                                        shown, curveNow, AlertSeverity.Warning, steer.Name);
+            return Status = SmartStatus(c, FanWhy.Ceiling, $"Auto · {What(c.Activity)}fans at maximum and {c.CeilingName} {c.CeilingInput:F0} °C is still over the {c.Ceiling:F0} °C ceiling",
+                                        shown, AlertSeverity.Warning, steer.Name);
         return null;
     }
 }

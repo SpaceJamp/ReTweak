@@ -309,3 +309,17 @@ Left for later:
   parameters stay (F13); dispatch is still by `args.Contains` order (`--simulate --fan 50` runs simulate).
 - The bug scan by several agents was not run by this phase (no subagents here): do it before merging.
 - Checked after phase 4: this PC's real settings.json gives identical --settings output on 74afc06 and on the phase 4 tree.
+
+### Phase 5a (2026-11-17; started by an agent, finished inline)
+- F4: FanStatus is the one snapshot: curve with its own temperatures (CurvePoints), chart target/ceiling, curve activity,
+  profile, failsafe state, input/axis, and a structured `FanWhy` (+ `FanSensor`, `FanInput`). `FanChartState.From` (Core,
+  FanChart.cs) builds the chart's state and dot from one status; MainWindow draws it and caches on record equality.
+- Tests: 22 status-text checks now assert FanWhy/Sensor/Input/Steering/Profile; two keep text where the wording is the
+  point ("0.0 °C" not shown, the 106 °C peak named). The refused-write check now asserts the curve shown is Desktop's
+  (the status carries the curve after a refused write, which the dashboard's old fallback did by hand).
+- F9 window side: `Dialogs` holds Message/Ask (SettingsWindow's copies removed); the service prompt answer goes through
+  the view model's one change path; Alerts' 17 and Fans' 22 number fields are each declared once in a `NumberFields<T>`
+  list (fill, reset, empty check, save), replacing four hand lists. Labels stay the window's own (the rules table's are
+  worded for error messages).
+- Left: the "this PC's own" caption stays hand-written (the field it omits, ServicePromptShown, is invisible to users);
+  combo items still follow enum order (UI-only, not reachable by --simulate).

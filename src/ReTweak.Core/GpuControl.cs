@@ -110,14 +110,15 @@ public sealed class GpuControl : IDisposable
     public FanStatus? Tick(GpuSnapshot s)
     {
         // The exit hooks dispose from other threads: no writes after that. A status, not null: callers read null as no fans.
-        if (Volatile.Read(ref _disposed) == 1) return Fan is null ? null : new(Fan.Options.Mode, null, "ReTweak is closing.");
+        if (Volatile.Read(ref _disposed) == 1) return Fan is null ? null : new(Fan.Options.Mode, null, "ReTweak is closing.", Why: FanWhy.NotControlling);
         // Fanless too: the sleep re-apply, the cap retries and the driver-error checks are the card's, not the fans'.
         var nowUtc = _utcNow();
         if (_lastTickUtc is DateTime lastUtc && nowUtc - lastUtc > SleepGap) ReapplyAfterSleep(nowUtc - lastUtc);
         _lastTickUtc = nowUtc;
         if (CanWrite && !InControl)
             return Fan is null ? null
-                : new(Fan.Options.Mode, null, "Another ReTweak is controlling the fans and power; this one only reads. Restart it after that one stops to take over.", AlertSeverity.Warning);
+                : new(Fan.Options.Mode, null, "Another ReTweak is controlling the fans and power; this one only reads. Restart it after that one stops to take over.", AlertSeverity.Warning,
+                      Why: FanWhy.NotControlling);
         FanStatus? st = Fan is null ? null : FanTick(s, Fan);
         // The ReTweak driving the card cuts. One without admin rights still runs it when nothing else drives the card, so you
         // hear that a cut was needed and couldn't be made; not beside another ReTweak, whose cut that is (review, 2026-11-03).

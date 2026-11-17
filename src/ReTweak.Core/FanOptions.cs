@@ -332,6 +332,18 @@ public sealed record FanOptions : ISettingsSection
         };
     }
 
+    /// <summary>Auto's profile when it can't tell the activity (or doesn't look): the hotspot target and priority, 3 s look-ahead.</summary>
+    public ActivityProfile UnknownProfile => new(SmartTargetHotspotC, SmartPriority, 3);
+
+    /// <summary>The temperature <paramref name="s"/> reads, as a <see cref="FanInput"/>.</summary>
+    public static FanInput InputOf(FanSource s) => s switch
+    {
+        FanSource.Hotspot => FanInput.Hotspot,
+        FanSource.Memory => FanInput.Memory,
+        FanSource.Hottest => FanInput.Hottest,
+        _ => FanInput.Core,
+    };
+
     public static string SourceName(FanSource s) => s switch
     {
         FanSource.Hotspot => "hotspot",
@@ -341,13 +353,86 @@ public sealed record FanOptions : ISettingsSection
     };
 }
 
+/// <summary>Why the fans are where they are: what the status text says, for the dashboard and the tests to read.</summary>
+public enum FanWhy
+{
+    /// <summary>The driver's curve, ReTweak not writing: Driver mode (the safety net watching or off), or before the first tick.</summary>
+    Driver,
+    /// <summary>Driver mode's safety net is driving the fans (<see cref="FanStatus.Sensor"/>: what's too hot; none while cooling down).</summary>
+    SafetyNet,
+    /// <summary>A sensor at its failsafe or limit: full speed (<see cref="FanStatus.Sensor"/> says which).</summary>
+    Failsafe,
+    /// <summary>Fixed mode at its speed.</summary>
+    Fixed,
+    /// <summary>Curve mode on your curve.</summary>
+    Curve,
+    /// <summary>Auto, Target style, holding the most urgent vote on its target (<see cref="FanStatus.Steering"/> names it).</summary>
+    Target,
+    /// <summary>Auto, Curve style, on its learned curve.</summary>
+    LearnedCurve,
+    /// <summary>Auto, Curve style: a limit over its own target pushes the fans above the curve (<see cref="FanStatus.Steering"/> names it).</summary>
+    Limit,
+    /// <summary>Auto: the fans are at maximum and the ceiling is still exceeded.</summary>
+    Ceiling,
+    /// <summary>0 RPM: the driver has the fans and may stop them.</summary>
+    ZeroRpm,
+    /// <summary>Another program keeps changing the fans.</summary>
+    ForeignWriter,
+    /// <summary>A fan write failed; the driver has the fans (<see cref="FanStatus.NeedsAdmin"/> when it was permissions).</summary>
+    Blocked,
+    /// <summary>The driver hasn't taken the fans back since ReTweak let go: they may still be at ReTweak's last speed.</summary>
+    RestoreRefused,
+    /// <summary>No temperature reading: the driver has the fans until one is back.</summary>
+    NoReading,
+    /// <summary>This ReTweak doesn't control the fans: another one does, or it's closing.</summary>
+    NotControlling,
+}
+
+/// <summary>The sensor behind a <see cref="FanWhy.Failsafe"/> or <see cref="FanWhy.SafetyNet"/> status.</summary>
+public enum FanSensor { Core, Hotspot, Memory, MemoryChips, Vrm, CoolerContact }
+
+/// <summary>A temperature the fans follow, or the scale a chart's x axis is on.</summary>
+public enum FanInput { Core, Hotspot, Average, Memory, Hottest }
+
+/// <summary>A learned curve's points with their own temperatures, copied (it learns on another thread than the reader's).</summary>
+public sealed record CurvePoints(IReadOnlyList<double> TempsC, IReadOnlyList<double> Percents)
+{
+    /// <summary>The fan % at <paramref name="tempC"/>: the controller's lookup.</summary>
+    public double PercentAt(double tempC) => LearnedCurve.PercentAt(Percents, tempC, TempsC);
+
+    // By value: a copy taken on each tick equals the last one until a point moves.
+    public bool Equals(CurvePoints? other) =>
+        other is not null && TempsC.SequenceEqual(other.TempsC) && Percents.SequenceEqual(other.Percents);
+    public override int GetHashCode() => HashCode.Combine(TempsC.Count, Percents.Count > 0 ? Percents[^1] : 0);
+}
+
+/// <summary>
+/// One tick's fan state, the one snapshot a frame reads: everything the dashboard and the tests read is in it, set together,
+/// so a repaint can't mix two ticks (read live, a controller property could be torn, or mid-tick).
+/// </summary>
 /// <param name="Percent">Speed ReTweak is holding, or null while the driver has the fans.</param>
-/// <param name="SourceTempC">Smoothed temperature the curve used (for the chart).</param>
+/// <param name="SourceTempC">Smoothed temperature the curve used (for the chart), on <paramref name="Axis"/>.</param>
 /// <param name="Assisting">Auto mode's safety net has taken over.</param>
 /// <param name="Activity">What Auto thinks you're doing (Smart mode).</param>
 /// <param name="Steering">The sensor closest to its limit, which is setting the fan speed (Smart mode).</param>
+/// <param name="Curve">Auto's learned curve for <paramref name="CurveActivity"/> in Curve style, else null.</param>
+/// <param name="ZeroRpmZone">0 RPM as the controller decided it this tick, on <paramref name="Axis"/>; null when it doesn't apply.</param>
+/// <param name="Why">Why the fans are where they are (the text says it in words).</param>
+/// <param name="Sensor">The sensor behind a failsafe or the safety net.</param>
+/// <param name="Input">The reading the fans followed this tick (after a missing hotspot fell back to the core); null if none.</param>
+/// <param name="Axis">The scale <paramref name="SourceTempC"/>, the zone and the chart lines are on: the input, or in Auto's Curve
+/// style without a hotspot the core moved onto the scale the curve was set on.</param>
+/// <param name="SmartTargetC">The target Auto steers towards, on its input's scale (before easing); null outside Auto.</param>
+/// <param name="ChartTargetC">Auto's target on <paramref name="Axis"/>, where the chart draws it; null on a tick that didn't steer.</param>
+/// <param name="ChartCeilingC">Auto's hotspot ceiling on <paramref name="Axis"/>; null without one or without the readings.</param>
+/// <param name="CurveActivity">The activity whose curve and profile Auto used (Desktop for a light listed game).</param>
+/// <param name="Profile">The activity profile Auto used (after the light-game rule); null outside Auto.</param>
+/// <param name="FailsafeActive">A sensor was at its failsafe on this tick.</param>
 public sealed record FanStatus(FanMode Mode, int? Percent, string Text, AlertSeverity Severity = AlertSeverity.None,
                                bool NeedsAdmin = false, double? SourceTempC = null, bool Assisting = false,
                                ActivityKind Activity = ActivityKind.Unknown, string? Steering = null,
-                               IReadOnlyList<double>? Curve = null,
-                               (double StopC, double BackOnC)? ZeroRpmZone = null, bool ZeroRpmStopped = false);
+                               CurvePoints? Curve = null,
+                               (double StopC, double BackOnC)? ZeroRpmZone = null, bool ZeroRpmStopped = false,
+                               FanWhy Why = FanWhy.Driver, FanSensor? Sensor = null, FanInput? Input = null, FanInput? Axis = null,
+                               double? SmartTargetC = null, double? ChartTargetC = null, double? ChartCeilingC = null,
+                               ActivityKind CurveActivity = ActivityKind.Unknown, ActivityProfile? Profile = null, bool FailsafeActive = false);

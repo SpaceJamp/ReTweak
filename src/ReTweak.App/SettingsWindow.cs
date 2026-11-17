@@ -141,23 +141,27 @@ internal sealed class SettingsWindow : Window
         static double V(NumericUpDown n) => n.Value is decimal d ? (double)d : double.NaN;
         static bool On(ToggleSwitch t) => t.IsChecked == true;
 
-        var pinWarn = Num("Pin current warning (A)", o.PinWarnAmps);
-        var pinCrit = Num("Pin current critical (A)", o.PinCriticalAmps);
-        var lowWarn = Num("Low voltage warning (V)", o.WarnLowVolts, 0.01);
-        var lowCrit = Num("Low voltage critical (V)", o.CriticalLowVolts, 0.01);
-        var highWarn = Num("High voltage warning (V)", o.WarnHighVolts, 0.01);
-        var spreadWarn = Num("Pin voltage spread warning (mV)", o.WarnSpreadVolts * 1000, 5);
-        var spreadCrit = Num("Pin voltage spread critical (mV)", o.CriticalSpreadVolts * 1000, 5);
-        var imbWarn = Num("Current imbalance warning (×)", o.WarnImbalance, 0.01);
-        var imbCrit = Num("Current imbalance critical (×)", o.CriticalImbalance, 0.01);
-        var coreWarn = Num("GPU core temperature warning (°C)", o.WarnCoreTempC, 1);
-        var coreCrit = Num("GPU core temperature critical (°C)", o.CriticalCoreTempC, 1);
-        var memWarn = Num("Memory temperature warning (°C)", o.WarnMemoryTempC, 1);
-        var memCrit = Num("Memory temperature critical (°C)", o.CriticalMemoryTempC, 1);
-        var hotWarn = Num("Hotspot temperature warning (°C)", o.WarnHotspotTempC, 1);
-        var hotCrit = Num("Hotspot temperature critical (°C)", o.CriticalHotspotTempC, 1);
-        var dieWarn = Num("Die spread warning (°C above the coolest sensor)", o.WarnDieSpreadC, 1);
-        var dieCrit = Num("Die spread critical (°C)", o.CriticalDieSpreadC, 1);
+        // Each number field once: its value, reset, empty check and save all come from these lists (they were four hand lists).
+        var alertFields = new NumberFields<AlertOptions>();
+        var fanFields = new NumberFields<FanOptions>();
+        var pinWarn = alertFields.Add(Num("Pin current warning (A)", 0), x => x.PinWarnAmps, (x, v) => x with { PinWarnAmps = v });
+        var pinCrit = alertFields.Add(Num("Pin current critical (A)", 0), x => x.PinCriticalAmps, (x, v) => x with { PinCriticalAmps = v });
+        var lowWarn = alertFields.Add(Num("Low voltage warning (V)", 0, 0.01), x => x.WarnLowVolts, (x, v) => x with { WarnLowVolts = v });
+        var lowCrit = alertFields.Add(Num("Low voltage critical (V)", 0, 0.01), x => x.CriticalLowVolts, (x, v) => x with { CriticalLowVolts = v });
+        var highWarn = alertFields.Add(Num("High voltage warning (V)", 0, 0.01), x => x.WarnHighVolts, (x, v) => x with { WarnHighVolts = v });
+        var spreadWarn = alertFields.Add(Num("Pin voltage spread warning (mV)", 0, 5), x => x.WarnSpreadVolts * 1000, (x, v) => x with { WarnSpreadVolts = v / 1000 });
+        var spreadCrit = alertFields.Add(Num("Pin voltage spread critical (mV)", 0, 5), x => x.CriticalSpreadVolts * 1000, (x, v) => x with { CriticalSpreadVolts = v / 1000 });
+        var imbWarn = alertFields.Add(Num("Current imbalance warning (×)", 0, 0.01), x => x.WarnImbalance, (x, v) => x with { WarnImbalance = v });
+        var imbCrit = alertFields.Add(Num("Current imbalance critical (×)", 0, 0.01), x => x.CriticalImbalance, (x, v) => x with { CriticalImbalance = v });
+        var coreWarn = alertFields.Add(Num("GPU core temperature warning (°C)", 0, 1), x => x.WarnCoreTempC, (x, v) => x with { WarnCoreTempC = v });
+        var coreCrit = alertFields.Add(Num("GPU core temperature critical (°C)", 0, 1), x => x.CriticalCoreTempC, (x, v) => x with { CriticalCoreTempC = v });
+        var memWarn = alertFields.Add(Num("Memory temperature warning (°C)", 0, 1), x => x.WarnMemoryTempC, (x, v) => x with { WarnMemoryTempC = v });
+        var memCrit = alertFields.Add(Num("Memory temperature critical (°C)", 0, 1), x => x.CriticalMemoryTempC, (x, v) => x with { CriticalMemoryTempC = v });
+        var hotWarn = alertFields.Add(Num("Hotspot temperature warning (°C)", 0, 1), x => x.WarnHotspotTempC, (x, v) => x with { WarnHotspotTempC = v });
+        var hotCrit = alertFields.Add(Num("Hotspot temperature critical (°C)", 0, 1), x => x.CriticalHotspotTempC, (x, v) => x with { CriticalHotspotTempC = v });
+        var dieWarn = alertFields.Add(Num("Die spread warning (°C above the coolest sensor)", 0, 1), x => x.WarnDieSpreadC, (x, v) => x with { WarnDieSpreadC = v });
+        var dieCrit = alertFields.Add(Num("Die spread critical (°C)", 0, 1), x => x.CriticalDieSpreadC, (x, v) => x with { CriticalDieSpreadC = v });
+        alertFields.Fill(o);
 
         Control Field(Control c) => headers.TryGetValue(c, out var h)
             ? new StackPanel { Spacing = 4, Children = { new TextBlock { Text = h, FontSize = 12 }, c } }
@@ -188,15 +192,7 @@ internal sealed class SettingsWindow : Window
         var reset = new HyperlinkButton { Content = "Reset thresholds to defaults" };
         reset.Click += (_, _) =>
         {
-            var d = new AlertOptions();
-            pinWarn.Value = (decimal)d.PinWarnAmps; pinCrit.Value = (decimal)d.PinCriticalAmps;
-            lowWarn.Value = (decimal)d.WarnLowVolts; lowCrit.Value = (decimal)d.CriticalLowVolts; highWarn.Value = (decimal)d.WarnHighVolts;
-            spreadWarn.Value = (decimal)(d.WarnSpreadVolts * 1000); spreadCrit.Value = (decimal)(d.CriticalSpreadVolts * 1000);
-            imbWarn.Value = (decimal)d.WarnImbalance; imbCrit.Value = (decimal)d.CriticalImbalance;
-            coreWarn.Value = (decimal)d.WarnCoreTempC; coreCrit.Value = (decimal)d.CriticalCoreTempC;
-            memWarn.Value = (decimal)d.WarnMemoryTempC; memCrit.Value = (decimal)d.CriticalMemoryTempC;
-            hotWarn.Value = (decimal)d.WarnHotspotTempC; hotCrit.Value = (decimal)d.CriticalHotspotTempC;
-            dieWarn.Value = (decimal)d.WarnDieSpreadC; dieCrit.Value = (decimal)d.CriticalDieSpreadC;
+            alertFields.Fill(new AlertOptions());
         };
 
         // Fan control
@@ -206,8 +202,8 @@ internal sealed class SettingsWindow : Window
             MinWidth = 220, SelectedIndex = Math.Max(0, Array.IndexOf(MainViewModel.FanModeOrder, f.Mode)),
             ItemsSource = new[] { "Auto (ReTweak holds a target)", "Driver (card's curve + safety net)", "Fixed speed", "Curve" },
         }, "Fan mode");
-        var smartHot = Num("Auto: target (°C, on Auto's input)", f.SmartTargetHotspotC, 1);
-        var smartCore = Num("Auto: without a hotspot, hold the core at (°C)", f.SmartTargetCoreC, 1);
+        var smartHot = fanFields.Add(Num("Auto: target (°C, on Auto's input)", 0, 1), x => x.SmartTargetHotspotC, (x, v) => x with { SmartTargetHotspotC = v });
+        var smartCore = fanFields.Add(Num("Auto: without a hotspot, hold the core at (°C)", 0, 1), x => x.SmartTargetCoreC, (x, v) => x with { SmartTargetCoreC = v });
         var smartStyle = H(new ComboBox
         {
             MinWidth = 220, SelectedIndex = (int)f.SmartStyle,
@@ -235,11 +231,11 @@ internal sealed class SettingsWindow : Window
                                      "Use it after a new cooler, a repaste or a new case. They learn again as Auto runs (the model in about 3 minutes).");
         resetLearned.Click += async (_, _) =>
         {
-            if (!await Ask(this, "Reset what Auto learned?",
+            if (!await Dialogs.Ask(this, "Reset what Auto learned?",
                     "Auto forgets how much airflow this card needs at each power level, its thermal model and the model's correction. " +
                     "Until it relearns, the fans start from the built-in estimate and the temperature correction, so they may run a " +
                     "little louder or move more for a while. The model is used again after about 3 minutes of Auto.", "Reset", "Cancel")) return;
-            await Message(this, "Reset what Auto learned", resetLearning() is { } why ? $"Not reset: {why}." : "Done: Auto is learning this card from scratch.");
+            await Dialogs.Message(this, "Reset what Auto learned", resetLearning() is { } why ? $"Not reset: {why}." : "Done: Auto is learning this card from scratch.");
         };
         ToolTip.SetTip(learnedModel, "Auto learns how fast power heats this card and how much the fans cool it, and uses that to " +
                                      "correct its starting fan speed for any target. Takes about 3 minutes of use to start, and is kept between sessions.");
@@ -265,13 +261,13 @@ internal sealed class SettingsWindow : Window
         var clockCap = Num($"Core clock cap (MHz, {AppSettings.CoreClockCapMinMhz} to {AppSettings.CoreClockCapMaxMhz}; never above the card's own top clock)", current.CoreClockCapMhz, 15);
         clockCap.IsEnabled = current.UndervoltEnabled && undervolt.IsEnabled;
         undervolt.IsCheckedChanged += (_, _) => clockCap.IsEnabled = On(undervolt);
-        var smartIdleBelow = Num("Auto: 0 RPM below (°C, on Auto's input)", f.SmartIdleStopBelowC, 1);
+        var smartIdleBelow = fanFields.Add(Num("Auto: 0 RPM below (°C, on Auto's input)", 0, 1), x => x.SmartIdleStopBelowC, (x, v) => x with { SmartIdleStopBelowC = v });
         ToolTip.SetTip(smartIdleBelow, "Without a hotspot reading Auto's input is the core, and it stops 8 °C lower on it.");
-        var smartIdleGap = Num("Auto: fans back on this far above it (°C)", f.SmartIdleStopGapC, 1);
-        var ceiling = Num("Auto: keep the hotspot under (°C, 0 = no ceiling)", f.CeilingC, 1);
+        var smartIdleGap = fanFields.Add(Num("Auto: fans back on this far above it (°C)", 0, 1), x => x.SmartIdleStopGapC, (x, v) => x with { SmartIdleStopGapC = v });
+        var ceiling = fanFields.Add(Num("Auto: keep the hotspot under (°C, 0 = no ceiling)", 0, 1), x => x.CeilingC, (x, v) => x with { CeilingC = v });
         // The curve's last point, never learned (asked for 2026-11-12): the 10 points spread evenly from 45 °C to it.
-        var curveTopC = Num("Auto curve: top point (°C, on Auto's input)", f.SmartCurveTopC, 1);
-        var curveTopPct = Num("Auto curve: fan at the top point (%)", f.SmartCurveTopPercent, 1);
+        var curveTopC = fanFields.Add(Num("Auto curve: top point (°C, on Auto's input)", 0, 1), x => x.SmartCurveTopC, (x, v) => x with { SmartCurveTopC = v });
+        var curveTopPct = fanFields.Add(Num("Auto curve: fan at the top point (%)", 0, 1), x => x.SmartCurveTopPercent, (x, v) => x with { SmartCurveTopPercent = (int)Math.Round(v) });
         ToolTip.SetTip(curveTopPct, "The learned curve never goes above this. The limits (memory, VRM, the ceiling) can still push the fans higher, and the failsafes go to 100 %.");
         var adapt = new ToggleSwitch { Content = "Auto: adapt to what you're doing (idle, video, gaming, rendering)", IsChecked = f.AdaptToActivity };
         var foreground = new ToggleSwitch
@@ -335,23 +331,24 @@ internal sealed class SettingsWindow : Window
             MinWidth = 220, SelectedIndex = (int)f.Source,
             ItemsSource = new[] { "Core temperature", "Hotspot (needs PawnIO; else core)", "Memory temperature", "Hottest of the three" },
         }, "Curve follows");
-        var fanFixed = Num("Fixed fan speed (%)", f.FixedPercent, 1);
-        var fanHyst = Num("Curve hysteresis (°C)", f.HysteresisC, 0.5);
-        var rampUp = Num("Speed up at most (%/s, 0 = instant)", f.RampUpPerSecond, 1);
-        var rampDown = Num("Slow down at most (%/s, 0 = instant)", f.RampDownPerSecond, 1);
-        var smoothing = Num("Average temperature over (s)", f.SmoothingSeconds, 0.5);
+        var fanFixed = fanFields.Add(Num("Fixed fan speed (%)", 0, 1), x => x.FixedPercent, (x, v) => x with { FixedPercent = (int)Math.Round(v) });
+        var fanHyst = fanFields.Add(Num("Curve hysteresis (°C)", 0, 0.5), x => x.HysteresisC, (x, v) => x with { HysteresisC = v });
+        var rampUp = fanFields.Add(Num("Speed up at most (%/s, 0 = instant)", 0, 1), x => x.RampUpPerSecond, (x, v) => x with { RampUpPerSecond = v });
+        var rampDown = fanFields.Add(Num("Slow down at most (%/s, 0 = instant)", 0, 1), x => x.RampDownPerSecond, (x, v) => x with { RampDownPerSecond = v });
+        var smoothing = fanFields.Add(Num("Average temperature over (s)", 0, 0.5), x => x.SmoothingSeconds, (x, v) => x with { SmoothingSeconds = v });
         var zeroRpm = new ToggleSwitch { Content = "Curve: let the driver stop the fans (0 RPM) when cool", IsChecked = f.ZeroRpm };
-        var zeroBelow = Num("Zero RPM below (°C)", f.ZeroRpmBelowC, 1);
-        var failCore = Num("Full speed at core (°C)", f.FailsafeTempC, 1);
-        var failHot = Num("Full speed at hotspot (°C)", f.FailsafeHotspotC, 1);
-        var failMem = Num("Full speed at memory (°C)", f.FailsafeMemoryC, 1);
+        var zeroBelow = fanFields.Add(Num("Zero RPM below (°C)", 0, 1), x => x.ZeroRpmBelowC, (x, v) => x with { ZeroRpmBelowC = v });
+        var failCore = fanFields.Add(Num("Full speed at core (°C)", 0, 1), x => x.FailsafeTempC, (x, v) => x with { FailsafeTempC = v });
+        var failHot = fanFields.Add(Num("Full speed at hotspot (°C)", 0, 1), x => x.FailsafeHotspotC, (x, v) => x with { FailsafeHotspotC = v });
+        var failMem = fanFields.Add(Num("Full speed at memory (°C)", 0, 1), x => x.FailsafeMemoryC, (x, v) => x with { FailsafeMemoryC = v });
         var assist = new ToggleSwitch { Content = "Auto: step in when the driver's curve isn't enough", IsChecked = f.AutoAssist };
-        var assistHot = Num("Step in at hotspot (°C)", f.AssistHotspotC, 1);
-        var assistMem = Num("Step in at memory (°C)", f.AssistMemoryC, 1);
-        var assistGap = Num("Step in at hotspot above core (°C)", f.AssistGapC, 1);
-        var assistBoost = Num("Boost over the driver's speed (%)", f.AssistBoostPercent, 1);
-        var assistHold = Num("Hand back after cool for (s)", f.AssistHoldSeconds, 1);
-        var assistMargin = Num("Cool means below by (°C)", f.AssistReleaseMarginC, 1);
+        var assistHot = fanFields.Add(Num("Step in at hotspot (°C)", 0, 1), x => x.AssistHotspotC, (x, v) => x with { AssistHotspotC = v });
+        var assistMem = fanFields.Add(Num("Step in at memory (°C)", 0, 1), x => x.AssistMemoryC, (x, v) => x with { AssistMemoryC = v });
+        var assistGap = fanFields.Add(Num("Step in at hotspot above core (°C)", 0, 1), x => x.AssistGapC, (x, v) => x with { AssistGapC = v });
+        var assistBoost = fanFields.Add(Num("Boost over the driver's speed (%)", 0, 1), x => x.AssistBoostPercent, (x, v) => x with { AssistBoostPercent = (int)Math.Round(v) });
+        var assistHold = fanFields.Add(Num("Hand back after cool for (s)", 0, 1), x => x.AssistHoldSeconds, (x, v) => x with { AssistHoldSeconds = v });
+        var assistMargin = fanFields.Add(Num("Cool means below by (°C)", 0, 1), x => x.AssistReleaseMarginC, (x, v) => x with { AssistReleaseMarginC = v });
+        fanFields.Fill(f);
 
         const int CurvePoints = 5;
         var curveTemps = new NumericUpDown[CurvePoints];
@@ -407,12 +404,12 @@ internal sealed class SettingsWindow : Window
                 FillCurve(gt.Curve);
                 fanSource.SelectedIndex = (int)FanSource.Core;
                 Diag.Info(DiagCategory.Settings, "GPU Tweak III fan curve imported", new { path, gt.Profile, gt.Curve, gt.Note });
-                await Message(this, "Import from GPU Tweak III",
+                await Dialogs.Message(this, "Import from GPU Tweak III",
                     $"Imported \"{gt.Profile}\": " + string.Join(", ", gt.Curve.Select(p => $"{p.TempC:0} °C {p.Percent} %")) + " (core temperature)." +
                     (gt.Note.Length > 0 ? $" Note: {gt.Note}." : "") +
                     " Speeds under the driver's minimum run at the minimum. Press Save to keep it, and choose Curve under Fan mode to use it.");
             }
-            catch (InvalidDataException ex) { await Message(this, "Import from GPU Tweak III", $"Not imported: {ex.Message}."); }
+            catch (InvalidDataException ex) { await Dialogs.Message(this, "Import from GPU Tweak III", $"Not imported: {ex.Message}."); }
         };
         presetRow.Children.Add(importGt);
 
@@ -428,19 +425,14 @@ internal sealed class SettingsWindow : Window
             var d = new FanOptions();
             learnedModel.IsChecked = d.SmartLearnedModel;
             fanSource.SelectedIndex = (int)d.Source;
-            smartHot.Value = (decimal)d.SmartTargetHotspotC; smartCore.Value = (decimal)d.SmartTargetCoreC;
-            smartPriority.SelectedIndex = (int)d.SmartPriority; smartIdle.IsChecked = d.SmartIdleStop; smartIdleBelow.Value = (decimal)d.SmartIdleStopBelowC; smartIdleGap.Value = (decimal)d.SmartIdleStopGapC;
-            curveTopC.Value = (decimal)d.SmartCurveTopC; curveTopPct.Value = d.SmartCurveTopPercent;
+            smartPriority.SelectedIndex = (int)d.SmartPriority; smartIdle.IsChecked = d.SmartIdleStop;
             smartInput.SelectedIndex = (int)d.SmartInput; smartStyle.SelectedIndex = (int)d.SmartStyle;
-            ceiling.Value = (decimal)d.CeilingC; adapt.IsChecked = d.AdaptToActivity; foreground.IsChecked = d.UseForegroundApp;
+            adapt.IsChecked = d.AdaptToActivity; foreground.IsChecked = d.UseForegroundApp;
             games.Text = Lines(d.Games); gameFolders.Text = Lines(d.GameFolders);
             FillActivities(d.Activities);
-            fanFixed.Value = d.FixedPercent; fanHyst.Value = (decimal)d.HysteresisC;
-            rampUp.Value = (decimal)d.RampUpPerSecond; rampDown.Value = (decimal)d.RampDownPerSecond; smoothing.Value = (decimal)d.SmoothingSeconds;
-            zeroRpm.IsChecked = d.ZeroRpm; zeroBelow.Value = (decimal)d.ZeroRpmBelowC;
-            failCore.Value = (decimal)d.FailsafeTempC; failHot.Value = (decimal)d.FailsafeHotspotC; failMem.Value = (decimal)d.FailsafeMemoryC;
-            assist.IsChecked = d.AutoAssist; assistHot.Value = (decimal)d.AssistHotspotC; assistMem.Value = (decimal)d.AssistMemoryC; assistGap.Value = (decimal)d.AssistGapC;
-            assistBoost.Value = d.AssistBoostPercent; assistHold.Value = (decimal)d.AssistHoldSeconds; assistMargin.Value = (decimal)d.AssistReleaseMarginC;
+            zeroRpm.IsChecked = d.ZeroRpm;
+            assist.IsChecked = d.AutoAssist;
+            fanFields.Fill(d);
             FillCurve(d.Curve);
         };
 
@@ -477,7 +469,7 @@ internal sealed class SettingsWindow : Window
             });
             if (file?.TryGetLocalPath() is not { } path) return;
             // What's saved, not this window's unsaved edits.
-            if (AppSettings.ExportSaved(path) is { } why) await Message(this, "Export settings", $"Not exported: {why}");
+            if (AppSettings.ExportSaved(path) is { } why) await Dialogs.Message(this, "Export settings", $"Not exported: {why}");
             else Diag.Info(DiagCategory.Settings, "settings exported", new { path });
         };
         importSettings.Click += async (_, _) =>
@@ -486,13 +478,13 @@ internal sealed class SettingsWindow : Window
             if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path) return;
             if (AppSettings.Import(path, current, out string? why) is not { } imported)
             {
-                await Message(this, "Import settings", $"Not imported: {why}");
+                await Dialogs.Message(this, "Import settings", $"Not imported: {why}");
                 return;
             }
-            if (!await Ask(this, "Import settings?", $"Replace all your settings with the ones in {Path.GetFileName(path)}? " +
+            if (!await Dialogs.Ask(this, "Import settings?", $"Replace all your settings with the ones in {Path.GetFileName(path)}? " +
                            "Your undervolt, clock offsets, power limit and fan settings change to the file's.", "Import", "Cancel")) return;
             var saved = AppSettings.Update(_ => imported, current, out string? saveWhy);
-            if (saveWhy is not null) { await Message(this, "Import settings", $"Not imported: {saveWhy}"); return; }
+            if (saveWhy is not null) { await Dialogs.Message(this, "Import settings", $"Not imported: {saveWhy}"); return; }
             Diag.Info(DiagCategory.Settings, "settings imported", new { path });
             Close(saved);
         };
@@ -557,54 +549,23 @@ internal sealed class SettingsWindow : Window
         save.Click += async (_, _) =>
         {
             string? problem = null;
-            var boxes = new[] { pinWarn, pinCrit, lowWarn, lowCrit, highWarn, spreadWarn, spreadCrit, imbWarn, imbCrit, coreWarn, coreCrit, memWarn, memCrit, hotWarn, hotCrit, dieWarn, dieCrit };
-            if (boxes.Any(b => double.IsNaN(V(b)))) problem = "Every threshold needs a number.";
+            if (alertFields.AnyEmpty) problem = "Every threshold needs a number.";
 
-            var alerts = current.Alerts with
-            {
-                PinWarnAmps = V(pinWarn),
-                PinCriticalAmps = V(pinCrit),
-                WarnLowVolts = V(lowWarn),
-                CriticalLowVolts = V(lowCrit),
-                WarnHighVolts = V(highWarn),
-                WarnSpreadVolts = V(spreadWarn) / 1000,
-                CriticalSpreadVolts = V(spreadCrit) / 1000,
-                WarnImbalance = V(imbWarn),
-                CriticalImbalance = V(imbCrit),
-                WarnCoreTempC = V(coreWarn),
-                CriticalCoreTempC = V(coreCrit),
-                WarnMemoryTempC = V(memWarn),
-                CriticalMemoryTempC = V(memCrit),
-                WarnHotspotTempC = V(hotWarn),
-                CriticalHotspotTempC = V(hotCrit),
-                WarnDieSpreadC = V(dieWarn),
-                CriticalDieSpreadC = V(dieCrit),
-            };
+            var alerts = alertFields.Save(current.Alerts);
             // Empty boxes here; what the values may be is AppSettings.Problem(), below, the same check as --set.
             if (double.IsNaN(V(powerLimit))) problem ??= "The power limit needs a number (100 leaves the card at its default).";
             if (double.IsNaN(V(coreOffset)) || double.IsNaN(V(memoryOffset))) problem ??= "Each clock offset needs a number (0 leaves the card alone).";
 
-            var fanBoxes = curveTemps.Concat(curvePcts).Concat(new[]
-            {
-                fanFixed, fanHyst, rampUp, rampDown, smoothing, zeroBelow, failCore, failHot, failMem, smartHot, smartCore, ceiling, smartIdleBelow, smartIdleGap, curveTopC, curveTopPct,
-                assistHot, assistMem, assistGap, assistBoost, assistHold, assistMargin,
-            }).Concat(actTargets.Values);
-            if (problem is null && fanBoxes.Any(b => double.IsNaN(V(b)))) problem = "Every fan setting needs a number.";
-            var fans = current.Fans with
+            var fanBoxes = curveTemps.Concat(curvePcts).Concat(actTargets.Values);
+            if (problem is null && (fanFields.AnyEmpty || fanBoxes.Any(b => double.IsNaN(V(b))))) problem = "Every fan setting needs a number.";
+            var fans = fanFields.Save(current.Fans) with
             {
                 Mode = MainViewModel.FanModeOrder[Math.Max(0, fanMode.SelectedIndex)],
-                SmartTargetHotspotC = V(smartHot),
-                SmartTargetCoreC = V(smartCore),
                 SmartPriority = (SmartPriority)Math.Max(0, smartPriority.SelectedIndex),
                 SmartInput = (SmartInput)Math.Max(0, smartInput.SelectedIndex),
                 SmartStyle = (SmartStyle)Math.Max(0, smartStyle.SelectedIndex),
                 SmartIdleStop = On(smartIdle),
                 SmartLearnedModel = On(learnedModel),
-                SmartIdleStopBelowC = V(smartIdleBelow),
-                SmartIdleStopGapC = V(smartIdleGap),
-                SmartCurveTopC = V(curveTopC),
-                SmartCurveTopPercent = (int)Math.Round(V(curveTopPct)),
-                CeilingC = V(ceiling),
                 AdaptToActivity = On(adapt),
                 UseForegroundApp = On(foreground),
                 Games = FromLines(games.Text),
@@ -616,25 +577,10 @@ internal sealed class SettingsWindow : Window
                                       PowerLimitPercent = WholeOrNone(actPower[k].Value), CoreClockCapMhz = WholeOrNone(actCap[k].Value) };
                 }),
                 Source = (FanSource)Math.Max(0, fanSource.SelectedIndex),
-                FixedPercent = (int)Math.Round(V(fanFixed)),
                 Curve = !curveEdited ? current.Fans.Curve
                       : Enumerable.Range(0, CurvePoints).Select(i => new FanPoint(V(curveTemps[i]), (int)Math.Round(V(curvePcts[i])))).Concat(curveExtra).ToList(),
-                HysteresisC = V(fanHyst),
-                RampUpPerSecond = V(rampUp),
-                RampDownPerSecond = V(rampDown),
-                SmoothingSeconds = V(smoothing),
                 ZeroRpm = On(zeroRpm),
-                ZeroRpmBelowC = V(zeroBelow),
-                FailsafeTempC = V(failCore),
-                FailsafeHotspotC = V(failHot),
-                FailsafeMemoryC = V(failMem),
                 AutoAssist = On(assist),
-                AssistHotspotC = V(assistHot),
-                AssistMemoryC = V(assistMem),
-                AssistGapC = V(assistGap),
-                AssistBoostPercent = (int)Math.Round(V(assistBoost)),
-                AssistHoldSeconds = V(assistHold),
-                AssistReleaseMarginC = V(assistMargin),
             };
             if (problem is null && On(log) && string.IsNullOrWhiteSpace(logFolder.Text)) problem = "Choose a log folder or turn logging off.";
 
@@ -694,7 +640,7 @@ internal sealed class SettingsWindow : Window
                 // Saved either way: the main window gets them, and the start-up problem is said once the dialog has closed.
                 if (startProblem is not null) Diag.Warn(DiagCategory.Settings, "autostart not changed", new { startProblem });
                 if (startProblem is not null && Owner is Window owner)
-                    Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = Message(owner, notSaved is null ? "Settings saved" : "Settings in use, not saved",
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = Dialogs.Message(owner, notSaved is null ? "Settings saved" : "Settings in use, not saved",
                                                                                   notSaved is null ? startProblem : $"{notSaved}. {startProblem}"));
             }
             if (problem is not null)
@@ -709,7 +655,7 @@ internal sealed class SettingsWindow : Window
             }
             // Said once, after any start-up message: a second one over the first hid it (review, 2026-11-10).
             if (notSaved is not null && startProblem is null && Owner is Window notSavedOwner)
-                Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = Message(notSavedOwner, "Settings in use, not saved", notSaved));
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = Dialogs.Message(notSavedOwner, "Settings in use, not saved", notSaved));
             Close(saved);
         };
     }
@@ -740,42 +686,27 @@ internal sealed class SettingsWindow : Window
         };
         return (box, text);
     }
+}
 
-    /// <summary>A small message window with OK.</summary>
-    public static Task Message(Window owner, string title, string text)
+/// <summary>A section's number fields, each declared once with how it reads and writes the section: filled, reset, checked
+/// for empty boxes and saved from this one list.</summary>
+internal sealed class NumberFields<T>
+{
+    private readonly List<(NumericUpDown Box, Func<T, double> Get, Func<T, double, T> Set)> _all = [];
+
+    public NumericUpDown Add(NumericUpDown box, Func<T, double> get, Func<T, double, T> set)
     {
-        var ok = new Button { Content = "OK", IsDefault = true, IsCancel = true, MinWidth = 90, HorizontalAlignment = HorizontalAlignment.Right };
-        var w = new Window
-        {
-            Title = title, Width = 420, SizeToContent = SizeToContent.Height, CanResize = false,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new StackPanel { Margin = new Thickness(20), Spacing = 16, Children = { new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, ok } },
-        };
-        ok.Click += (_, _) => w.Close();
-        return w.ShowDialog(owner);
+        _all.Add((box, get, set));
+        return box;
     }
 
-    /// <summary>A small question window with two buttons; true for <paramref name="yes"/>, false for the other or closing it.</summary>
-    public static async Task<bool> Ask(Window owner, string title, string text, string yes, string no)
+    public void Fill(T from)
     {
-        var accept = new Button { Content = yes, IsDefault = true, MinWidth = 90 };
-        var decline = new Button { Content = no, IsCancel = true, MinWidth = 90 };
-        var w = new Window
-        {
-            Title = title, Width = 460, SizeToContent = SizeToContent.Height, CanResize = false,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new StackPanel
-            {
-                Margin = new Thickness(20), Spacing = 16,
-                Children =
-                {
-                    new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
-                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { decline, accept } },
-                },
-            },
-        };
-        accept.Click += (_, _) => w.Close(true);
-        decline.Click += (_, _) => w.Close(false);
-        return await w.ShowDialog<bool?>(owner) == true;
+        foreach (var (box, get, _) in _all) box.Value = (decimal)get(from);
     }
+
+    public bool AnyEmpty => _all.Any(f => f.Box.Value is null);
+
+    /// <summary><paramref name="onto"/> with every field's value (an empty box leaves its value as it was: AnyEmpty refuses the save).</summary>
+    public T Save(T onto) => _all.Aggregate(onto, (t, f) => f.Box.Value is decimal d ? f.Set(t, (double)d) : t);
 }

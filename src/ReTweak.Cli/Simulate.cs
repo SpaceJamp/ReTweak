@@ -501,13 +501,13 @@ static class Simulate
         var steady = RunPlant(gamingOpts, _ => 260, 20 * 60, startC: 45, activity: Game);
         int moves = Moves(steady.FanPercent, 15 * 60);
         Check("Curve: steady 260 W, the fans move at most 5 times in minutes 15-20 and the curve has learned",
-              moves <= 5 && steady.Statuses[^1].Text.Contains("curve") && !steady.Curves![ActivityKind.Gaming].SequenceEqual(LearnedCurve.StartPercents) && steady.Curves[ActivityKind.Gaming][^1] == 100,
+              moves <= 5 && steady.Statuses[^1].Why is FanWhy.LearnedCurve or FanWhy.Limit && !steady.Curves![ActivityKind.Gaming].SequenceEqual(LearnedCurve.StartPercents) && steady.Curves[ActivityKind.Gaming][^1] == 100,
               $"{moves} moves; Gaming curve {string.Join(" ", steady.Curves![ActivityKind.Gaming].Select(x => x.ToString("0.#")))}; " +
               $"status \"{steady.Statuses[^1].Text}\"");
         var settled = RunPlant(gamingOpts, _ => 260, 3 * 3600, startC: 45, activity: Game);
         double settledC = settled.Statuses.Skip(settled.Statuses.Count - 600).Average(s => s.SourceTempC ?? 0);
         Check("Curve: after 3 hours at steady 260 W the input settles within the band around the 68 °C target (66-69 °C)",
-              settledC is >= 66 and <= 69 && settled.Statuses[^1].Text.Contains("curve"), $"last 10 min average {settledC:F1} °C, fan {settled.FanPercent.Skip(settled.FanPercent.Count - 600).Average():F0} %");
+              settledC is >= 66 and <= 69 && settled.Statuses[^1].Why is FanWhy.LearnedCurve or FanWhy.Limit, $"last 10 min average {settledC:F1} °C, fan {settled.FanPercent.Skip(settled.FanPercent.Count - 600).Average():F0} %");
 
         var chips = RunPlant(gamingOpts, _ => 260, 20 * 60, startC: 45, activity: Game, memoryChips: (t, _, _) => t >= 600 ? 100 : 60);
         double plainFan = steady.FanPercent.Skip(700).Average(), chipsFan = chips.FanPercent.Skip(700).Average();
@@ -515,8 +515,8 @@ static class Simulate
               chipsFan > plainFan + 5, $"fan {chipsFan:F0} % with hot chips against {plainFan:F0} % without");
         var burst = RunPlant(gamingOpts with { CeilingC = 70 }, t => t < 300 ? 200 : 420, 900, startC: 45, activity: Game);
         Check("Curve: a 420 W burst over the hotspot ceiling (70 °C here) still reaches 100 %, with the ceiling steering",
-              burst.FanPercent.Skip(300).Max() == 100 && burst.Statuses.Any(st => st.Text.Contains("ceiling over its target")),
-              $"max {burst.FanPercent.Skip(300).Max()} %; ceiling named {burst.Statuses.Any(st => st.Text.Contains("ceiling over its target"))}");
+              burst.FanPercent.Skip(300).Max() == 100 && burst.Statuses.Any(st => st.Why == FanWhy.Limit && st.Steering?.Contains("ceiling") == true),
+              $"max {burst.FanPercent.Skip(300).Max()} %; ceiling named {burst.Statuses.Any(st => st.Why == FanWhy.Limit && st.Steering?.Contains("ceiling") == true)}");
 
         var noHot = RunPlant(gamingOpts, _ => 260, 20 * 60, startC: 45, activity: Game, hasHotspot: false);
         double coreGap = noHot.Statuses.Skip(noHot.Statuses.Count - 60).Average(st => st.SourceTempC ?? 0)
@@ -524,7 +524,7 @@ static class Simulate
         Check("Curve: without a hotspot the core stands in 8 °C higher on hotspot input",
               Math.Abs(coreGap - 8) < 1, $"input runs {coreGap:F1} °C above the core");
         Check("Curve: without a hotspot it runs on the core and learns nothing",
-              noHot.Statuses[^1].Text.Contains("curve core") && noHot.Curves![ActivityKind.Gaming].SequenceEqual(LearnedCurve.StartPercents),
+              noHot.Statuses[^1].Why == FanWhy.LearnedCurve && noHot.Statuses[^1].Input == FanInput.Core && noHot.Curves![ActivityKind.Gaming].SequenceEqual(LearnedCurve.StartPercents),
               $"\"{noHot.Statuses[^1].Text}\"; curve {string.Join(" ", noHot.Curves![ActivityKind.Gaming].Select(x => x.ToString("0.#")))}");
 
         // Gaming runs ~170 s (the game's 60 s hold included), then Desktop ~15 s: no single activity fills a 3-minute window.
@@ -551,12 +551,12 @@ static class Simulate
         var idle = RunPlant(gamingOpts with { SmartIdleStop = true, SmartIdleStopBelowC = 50 }, _ => 30, 15 * 60, startC: 40,
                             activity: _ => new ActivitySample(3, 5, 0, 0, 0.075, false, "explorer"));
         Check("Curve: idle 0 RPM still hands the fans to the driver",
-              idle.Statuses[^1].Percent is null && idle.Statuses[^1].Text.Contains("0 RPM"), $"\"{idle.Statuses[^1].Text}\"");
+              idle.Statuses[^1].Percent is null && idle.Statuses[^1].Why == FanWhy.ZeroRpm, $"\"{idle.Statuses[^1].Text}\"");
 
         var switched = RunPlant(gamingOpts, _ => 260, 15 * 60, startC: 45, activity: Game, style: t => t < 300 ? SmartStyle.Target : SmartStyle.Curve);
         int jump = Enumerable.Range(300, 120).Max(i => Math.Abs(switched.FanPercent[i] - switched.FanPercent[i - 1]));
         Check("Curve: switching from Target to Curve while running moves the fans by ramps, no jump",
-              jump <= 5 && switched.Statuses[^1].Text.Contains("curve"), $"largest one-second change after the switch {jump} %");
+              jump <= 5 && switched.Statuses[^1].Why is FanWhy.LearnedCurve or FanWhy.Limit, $"largest one-second change after the switch {jump} %");
 
         var resumed = new FakeFans();
         using (var fc = resumed.Make(gamingOpts, range: (30, 100)))
@@ -641,7 +641,7 @@ static class Simulate
         {
             failsafeFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(55, 60, null, 60.5, 0.65, Activity: Game(0)));
             failsafeFans.Now += TimeSpan.FromSeconds(1); var st = fc.Tick(new FanTemps(80, 108, null, 110, 0.9, Activity: Game(0)));
-            Check("Curve: a hotspot failsafe still goes straight to 100 %", failsafeFans.Speed == 100 && st.Text.StartsWith("Full speed"),
+            Check("Curve: a hotspot failsafe still goes straight to 100 %", failsafeFans.Speed == 100 && st.Why == FanWhy.Failsafe,
                   $"{failsafeFans.Speed} %, \"{st.Text}\"");
         }
 
@@ -822,7 +822,7 @@ static class Simulate
             nanFans.Now += TimeSpan.FromSeconds(1);
             fc.Tick(new FanTemps(95, double.NaN, null, double.NaN, 0.65, Activity: game));
             Check("NaN readings count as none: good readings bring the fans back off 100 %, and a NaN hotspot doesn't hide a hot core",
-                  afterNaN < 100 && fc.Status.Percent == 100 && fc.Status.Text.Contains("core"), $"after NaN then 58 °C: {afterNaN} %; core 95 °C: {fc.Status.Percent} % \"{fc.Status.Text}\"");
+                  afterNaN < 100 && fc.Status.Percent == 100 && fc.Status.Why == FanWhy.Failsafe && fc.Status.Sensor == FanSensor.Core, $"after NaN then 58 °C: {afterNaN} %; core 95 °C: {fc.Status.Percent} % \"{fc.Status.Text}\"");
         }
         var vrmFans = new FakeFans();
         using (var fc = vrmFans.Make(gamingOpts, range: (30, 100)))
@@ -832,7 +832,7 @@ static class Simulate
             vrmFans.Now += TimeSpan.FromSeconds(1);
             fc.Tick(new FanTemps(50, 58, null, 58.5, 0.65, VrmMaxC: gamingOpts.VrmLimitC + 1, Activity: auditGame));
             Check("Failsafe: a VRM at its limit sends the fans straight to 100 %, not up at the ramp rate",
-                  before < 100 && fc.Status.Percent == 100 && fc.Status.Text.Contains("VRM"), $"{before} % -> {fc.Status.Percent} % \"{fc.Status.Text}\"");
+                  before < 100 && fc.Status.Percent == 100 && fc.Status.Why == FanWhy.Failsafe && fc.Status.Sensor == FanSensor.Vrm, $"{before} % -> {fc.Status.Percent} % \"{fc.Status.Text}\"");
         }
         var guardFans = new FakeFans();
         var guardOpts = gamingOpts with { SmartIdleStop = true, SmartIdleStopBelowC = 40 };
@@ -910,8 +910,11 @@ static class Simulate
             for (int t = 0; t < 10; t++) { refusedFans.Now += TimeSpan.FromSeconds(1); fc.Tick(lobby); }
             refusedFans.Refuse = CardWrite.Failed("driver reset");
             for (int t = 0; t < 10; t++) { refusedFans.Now += TimeSpan.FromSeconds(1); fc.Tick(lobby with { CoreC = 58, HotspotC = 64, HotspotMaxC = 64.5 }); } // warmer: a new speed to write
+            // The refused write's status carries the curve too: the one the chart shows must be the lobby's (Desktop's).
             Check("Chart: after a refused write the curve to show is still the lobby's (Desktop's), not Unknown's",
-                  fc.Status.Curve is null && fc.CurveActivity == ActivityKind.Desktop, $"status curve {(fc.Status.Curve is null ? "none" : "set")}, curve activity {fc.CurveActivity}");
+                  fc.Status.Why == FanWhy.Blocked && fc.Status.CurveActivity == ActivityKind.Desktop
+                  && fc.Status.Curve?.Percents.SequenceEqual(fc.CurveCopy(ActivityKind.Desktop)) == true,
+                  $"why {fc.Status.Why}, curve activity {fc.Status.CurveActivity}, curve {(fc.Status.Curve is null ? "none" : "set")}");
         }
         // The dashboard puts the dot where the curve is at the input: the same lookup the controller uses.
         var lookup = new LearnedCurve(30, 100);
@@ -952,7 +955,7 @@ static class Simulate
             fc.Options = fc.Options with { Mode = FanMode.Smart };
             backFans.Now += TimeSpan.FromSeconds(1); var first = fc.Tick(new FanTemps(45, 50, null, 50.5, 0.3, Activity: Game(0)));
             Check("Curve: back in Auto after a cool spell, an old ceiling high doesn't push the fans",
-                  !first.Text.Contains("ceiling"), $"\"{first.Text}\"");
+                  first.Why != FanWhy.Ceiling && first.Steering?.Contains("ceiling") != true, $"\"{first.Text}\"");
         }
         var blind = new FakeFans();
         using (var fc = blind.Make(gamingOpts, range: (30, 100)))
@@ -994,7 +997,7 @@ static class Simulate
 
         var takeover = RunPlant(gamingOpts, _ => 300, 3, startC: 80, driverSpeed: 55, activity: Game);
         Check("Curve: takes over from wherever the driver had the fans, then ramps at 5 %/s",
-              takeover.FanPercent.Select((f, i) => Math.Abs(f - (55 + 5 * (i + 1)))).Max() <= 1 && takeover.Statuses[^1].Text.Contains("curve"),
+              takeover.FanPercent.Select((f, i) => Math.Abs(f - (55 + 5 * (i + 1)))).Max() <= 1 && takeover.Statuses[^1].Why is FanWhy.LearnedCurve or FanWhy.Limit,
               $"driver at 55% -> {string.Join(", ", takeover.FanPercent)} %; \"{takeover.Statuses[^1].Text}\"");
         var curveDenied = new FakeFans { Refuse = CardWrite.Denied("needs administrator rights") };
         using (var fc = curveDenied.Make(gamingOpts, range: (30, 100)))
@@ -1364,7 +1367,7 @@ static class Simulate
             var st = fake.Tick(fc, 50, hotspot: 65);
             bool fromHotspot = fake.Speed == 55;
             var st2 = fake.Tick(fc, 50, hotspot: null);
-            Check("Curve follows hotspot; core when it's missing", fromHotspot && fake.Speed is >= 37 and <= 55 && st2.Text.Contains("core"),
+            Check("Curve follows hotspot; core when it's missing", fromHotspot && fake.Speed is >= 37 and <= 55 && st2.Input == FanInput.Core,
                   $"hotspot 65 °C -> 55% ({st.Text}); no hotspot -> {st2.Text}");
         }
         fake = new FakeFans();
@@ -1419,7 +1422,7 @@ static class Simulate
         using (var fc = fake.Make(auto))
         {
             var st = fake.Tick(fc, 60, hotspot: 92);
-            Check("Auto safety net: hotspot 32 °C above core", st.Assisting && fake.Speed == 60 && st.Text.Contains("cooler contact"), st.Text);
+            Check("Auto safety net: hotspot 32 °C above core", st.Assisting && fake.Speed == 60 && st.Why == FanWhy.SafetyNet && st.Sensor == FanSensor.CoolerContact, st.Text);
         }
         // A healthy RTX 5080 reached a 25.9 °C gap for a second at 300+ W (logs, 2026-10-21): not a contact problem.
         var healthy = new FakeFans { DriverSpeed = 40 };
@@ -2318,7 +2321,7 @@ static class Simulate
             var back = stuck.Tick(new FanTemps(50, null, null));    // retried, taken
             stuck.Tick(new FanTemps(50, null, null));               // nothing left to restore
             Check("A refused fan restore is tried again until the driver takes the fans, and the status doesn't claim otherwise",
-                  soon == 1 && restores == 2 && refused.Text.Contains("hasn't taken") && back.Text == "Automatic (driver)",
+                  soon == 1 && restores == 2 && refused.Why == FanWhy.RestoreRefused && back.Text == "Automatic (driver)",
                   $"{soon} call(s) right away, {restores} after a minute; \"{refused.Text}\" then \"{back.Text}\"");
         }
         string caseFile = Path.Combine(Path.GetTempPath(), $"retweak-case-{Guid.NewGuid():N}.json");
@@ -2387,7 +2390,7 @@ static class Simulate
               $"fans {light.FanPercent[^1]}%, hotspot {light.HotspotC[^1]:F1} °C (below target, fans can't go under 30% manually)");
 
         var idle = RunPlant(smart with { SmartIdleStop = true }, _ => 40, 300, startC: 40);
-        Check("Auto (smart) with 0 RPM: hands the fans to the driver at idle", idle.Statuses[^1].Percent is null && idle.Statuses[^1].Text.Contains("0 RPM"),
+        Check("Auto (smart) with 0 RPM: hands the fans to the driver at idle", idle.Statuses[^1].Percent is null && idle.Statuses[^1].Why == FanWhy.ZeroRpm,
               idle.Statuses[^1].Text);
 
         // 0 RPM at 40 °C with a driver that really stops the fans: the card warms with no airflow, Auto comes back
@@ -2409,7 +2412,7 @@ static class Simulate
 
         var core = RunPlant(smart, _ => 300, 400, hasHotspot: false);
         double coreErr = core.HotspotC.Skip(240).Select(h => h - 7).Max(c => Math.Abs(c - 72));
-        Check("Auto (smart) without a hotspot holds the core at 72 °C", coreErr <= 3 && core.Statuses[^1].Text.Contains("core"),
+        Check("Auto (smart) without a hotspot holds the core at 72 °C", coreErr <= 3 && core.Statuses[^1].Input == FanInput.Core,
               $"core within {coreErr:F1} °C of 72; {core.Statuses[^1].Text}");
 
         // A high activity target on the core's scale (no hotspot, no ceiling): Gaming at 100 is a core target of 92, above the
@@ -2436,7 +2439,7 @@ static class Simulate
               $"driver at 55% -> first write {bumpless.FanPercent[0]}%");
 
         var hot = RunPlant(smart, _ => 300, 3, startC: 104);
-        bool failsafeHit = hot.Statuses.Any(s => s.Text.StartsWith("Full speed")) && hot.FanPercent.Contains(100);
+        bool failsafeHit = hot.Statuses.Any(s => s.Why == FanWhy.Failsafe) && hot.FanPercent.Contains(100);
         Check("Auto (smart): hotspot failsafe still goes straight to 100%", failsafeHit, hot.Statuses.First().Text);
 
         var denied = RunPlant(smart, _ => 300, 3, refuse: true);
@@ -2464,7 +2467,7 @@ static class Simulate
                 fighter.ForeignTarget = i % 2 == 1 ? 0 : null; // every other tick another program sets 0%
                 st = fighter.Tick(fc, 50);
             }
-            Check("Another program changing the fans every other tick is reported", st.Text.Contains("another program"), st.Text);
+            Check("Another program changing the fans every other tick is reported", st.Why == FanWhy.ForeignWriter, st.Text);
         }
 
         Check("New installs default to Auto (smart) under an 80 °C ceiling",
@@ -2631,8 +2634,8 @@ static class Simulate
         var lobby = RunPlant(gameOpts, _ => 56, 180, activity: _ => new ActivitySample(11, 5, 0, 0, 0.14, false, "RobloxPlayerBeta", robloxPath));
         var match = RunPlant(gameOpts, _ => 200, 180, activity: _ => new ActivitySample(65, 30, 0, 0, 0.5, false, "RobloxPlayerBeta", robloxPath));
         Check("Games: a light game uses the cooler target (40 °C); a busy one Gaming's (57 °C)",
-              lobby.Statuses[^1].Activity == ActivityKind.Gaming && lobby.Statuses[^1].Text.Contains("→ 40 °C")
-              && match.Statuses[^1].Activity == ActivityKind.Gaming && match.Statuses[^1].Text.Contains("→ 57 °C"),
+              lobby.Statuses[^1].Activity == ActivityKind.Gaming && lobby.Statuses[^1].Profile?.TargetHotspotC == 40
+              && match.Statuses[^1].Activity == ActivityKind.Gaming && match.Statuses[^1].Profile?.TargetHotspotC == 57,
               $"lobby: {lobby.Statuses[^1].Text}; match: {match.Statuses[^1].Text}");
 
         // ...and runs like the desktop through a bump: Gaming's tighter tuning and hold took the fans 30% -> 72% at
@@ -2899,7 +2902,7 @@ static class Simulate
         var tooMuch = RunPlant(tight, _ => 560, 400, startC: 70, activity: Game, peakSpread: 6);
         int flips = tooMuch.Statuses.Skip(100).Zip(tooMuch.Statuses.Skip(101)).Count(x => x.First.Severity != x.Second.Severity);
         Check("Auto says so (steadily) when even full fans can't hold the ceiling",
-              tooMuch.Statuses[^1].Text.Contains("ceiling") && tooMuch.Statuses[^1].Severity == AlertSeverity.Warning && flips == 0,
+              tooMuch.Statuses[^1].Why == FanWhy.Ceiling && tooMuch.Statuses[^1].Severity == AlertSeverity.Warning && flips == 0,
               $"{tooMuch.HotspotC[^1]:F1} °C at {tooMuch.FanPercent[^1]}%, warning flickered {flips} times: {tooMuch.Statuses[^1].Text}");
 
         // From the game log (2026-10-20): Gaming near both its target and the ceiling, with the 1 s peak jumping
