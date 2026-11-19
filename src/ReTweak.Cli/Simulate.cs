@@ -656,7 +656,8 @@ static class Simulate
                   runningUnderLoad && fc.ZeroRpmStopped, $"running under load {runningUnderLoad}; first idle tick after waking stopped {fc.ZeroRpmStopped}");
         }
         // A failed write ends that log only: logging turned on again meanwhile keeps its new log (2026-11-19).
-        string logDir = Path.Combine(Path.GetTempPath(), $"retweak-swap-{Guid.NewGuid():N}");
+        // In the profile: elevated (CI runs as root), a log outside it is refused on purpose.
+        string logDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), $"retweak-swap-{Guid.NewGuid():N}");
         Directory.CreateDirectory(logDir);
         try
         {
