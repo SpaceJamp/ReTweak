@@ -607,6 +607,24 @@ static class Simulate
             Check("Curve: a light lobby (Desktop's profile) teaches Desktop's curve and leaves Gaming's alone",
                   gamingKept && desktopLearned, $"Gaming untouched {gamingKept}, Desktop learned {desktopLearned}");
         }
+        // 0 RPM ends on power averaged over a few seconds, not one second's: a 121 W spike started the fans at 39 °C (2026-11-19).
+        var spikeFans = new FakeFans();
+        using (var fc = spikeFans.Make(gamingOpts with { SmartIdleStop = true, SmartIdleStopBelowC = 40, SmartIdleStopGapC = 3 }, range: (30, 100)))
+        {
+            var video = new ActivitySample(8, 6, 0, 3, 0.12, false, "chrome");
+            void Tick(double power) { spikeFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(34, 38, null, 38.5, power, Activity: video with { PowerFraction = power })); }
+            for (int t = 0; t < 30; t++) Tick(0.12);
+            bool stoppedFirst = fc.ZeroRpmStopped;
+            Tick(0.34); // one second over 30 % of the limit
+            bool keptThroughSpike = fc.ZeroRpmStopped;
+            for (int t = 0; t < 5; t++) Tick(0.12);
+            bool stillStopped = fc.ZeroRpmStopped;
+            int lastingFor = 0;
+            for (; lastingFor < 30 && fc.ZeroRpmStopped; lastingFor++) Tick(0.35); // a lasting load just over 30 %
+            Check("0 RPM: a one-second power spike doesn't start the fans; a lasting one does within seconds",
+                  stoppedFirst && keptThroughSpike && stillStopped && !fc.ZeroRpmStopped && lastingFor <= 10,
+                  $"stopped {stoppedFirst}; through a 1 s spike {keptThroughSpike}, after {stillStopped}; a lasting 35 % started them after {lastingFor} s");
+        }
         // A light listed game gets 0 RPM like the desktop: a game on the list kept the fans on at 37 °C (log, 2026-11-10).
         var lobbyZero = new FakeFans();
         using (var fc = lobbyZero.Make(gamingOpts with { Games = ["RobloxPlayerBeta"], SmartIdleStop = true, SmartIdleStopBelowC = 40, SmartIdleStopGapC = 3 }, range: (30, 100)))

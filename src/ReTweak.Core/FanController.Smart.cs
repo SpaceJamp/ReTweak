@@ -56,6 +56,10 @@ public sealed partial class FanController
     private double? _slowPower;      // power averaged over LightPowerSeconds, for the light profiles' load estimate
     /// <summary>How long the light profiles (idle, desktop, video, a light game) average power over for the load estimate.</summary>
     public const double LightPowerSeconds = 20;
+    /// <summary>0 RPM reads power averaged over this long: a one-second spike doesn't end it, a lasting load does within
+    /// seconds (the light profiles' 20 s average took ~30 s at 35 % of the limit, review 2026-11-19).</summary>
+    public const double ZeroRpmPowerSeconds = 5;
+    private double? _zeroRpmPower;
     private int _ceilingTicks;       // + seconds over the ceiling at full fans, - seconds under it
     private bool _ceilingWarning;
 
@@ -141,7 +145,7 @@ public sealed partial class FanController
     /// <summary>Entering or leaving Auto starts afresh, not from old values: a game's envelope and look-ahead ran the fans high for 20-40 s.</summary>
     private void SmartModeChanged()
     {
-        (_easedTarget, _slowPower, _leadHold) = (null, null, 0);
+        (_easedTarget, _slowPower, _zeroRpmPower, _leadHold) = (null, null, null, 0);
         _tempHigh.Clear();
         _ceilingHigh.Clear(); _heldDemand = null; // Curve style keeps them through a limit trip, not across a mode change
         (_ceilingTicks, _ceilingWarning) = (0, false); // "still over the ceiling" said at 50 °C after a game (review)
@@ -182,6 +186,7 @@ public sealed partial class FanController
     private void SmartAfterGap()
     {
         _modelLastC = null;
+        _zeroRpmPower = null; // minutes old after sleep: the next reading starts it again
         // The gap isn't a steady stretch: the curve's input and window start again (spec, 2026-11-09).
         _tuner.Restart();
     }
@@ -413,6 +418,8 @@ public sealed partial class FanController
     private FanStatus? SmartZeroRpm(SmartContext c)
     {
         var o = c.O;
+        // Unknown power counts as it is (moderate load, 35 %): averaged, it took ~30 s to end 0 RPM (review, 2026-11-19).
+        _zeroRpmPower = c.PowerKnown ? Ema.Next(_zeroRpmPower, c.Power, c.Dt, ZeroRpmPowerSeconds) : null;
         if (o.SmartIdleStop && c.Failsafe is null && c.LightActivity)
         {
             // Curve style draws its chart on the curve's input (chartShift): the zone and the stopped dot go there
@@ -422,9 +429,12 @@ public sealed partial class FanController
             // Once the fans come back they run at least a minute, so a card that idles near the threshold
             // cycles slowly instead of stopping and starting every few seconds.
             bool wasIdle = _smartIdle;
+            // Power averaged over ZeroRpmPowerSeconds: a one-second 121 W spike from a video started the fans at a 39 °C
+            // average three times in 10 minutes (log, 2026-11-19).
+            double power = _zeroRpmPower ?? c.Power;
             _smartIdle = _smartIdle
-                ? c.Temp < c.BackOnC && c.Power < 0.30 && others < -5
-                : c.Temp < c.StopBelowC && c.Power < 0.25 && others < -10 && !(c.Now - _idleExitAt < TimeSpan.FromSeconds(60));
+                ? c.Temp < c.BackOnC && power < 0.30 && others < -5
+                : c.Temp < c.StopBelowC && power < 0.25 && others < -10 && !(c.Now - _idleExitAt < TimeSpan.FromSeconds(60));
             if (wasIdle && !_smartIdle) _idleExitAt = c.Now;
             if (_smartIdle)
             {
