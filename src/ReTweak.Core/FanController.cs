@@ -198,7 +198,10 @@ public sealed partial class FanController : IDisposable
         _blockedByPermission = false;
         _overrides = 0;
         _recentOverrides.Clear();
-        if (value.Source != previous.Source) _smoothed = null; // a different input: don't average across it
+        // A different input: don't average across it. A mode change can be one too (Curve on the core, then Auto on the
+        // hotspot): Auto started from the core's value, ~8 °C cool, and 0 RPM could stop the fans on it (review, 2026-11-19).
+        if (value.Source != previous.Source || value.Mode != previous.Mode || value.SmartInput != previous.SmartInput)
+            (_smoothed, _smartInput) = (null, null);
         if (value.Mode != FanMode.Driver) { _assisting = false; _coolSince = null; }
         // 0 RPM's hysteresis state belongs to the mode that set it: back in Curve at 52 °C it kept the fans off until 53 °C.
         if (value.Mode != previous.Mode || value.ZeroRpm != previous.ZeroRpm) _inZeroRpm = false;

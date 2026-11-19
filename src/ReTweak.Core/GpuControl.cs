@@ -253,7 +253,8 @@ public sealed class GpuControl : IDisposable
                              : $"{alert?.Title}, and the power limit couldn't be lowered: {error}. Stop the load and check the cable.");
             }
         }
-        bool restored = step.Restore && HoldPower(WantedPowerLimit);
+        // A cut that never landed (refused, or no rights) left your limit where it was: it's back, not "couldn't be put back".
+        bool restored = step.Restore && (!_power.CutOnCard || HoldPower(WantedPowerLimit));
         // Each ending says whether the limit is back: with the other cut still on, it isn't (audit, 2026-10-29); nor when
         // the driver refused it (audit, 2026-11-01), which is tried again each tick.
         string after = restored ? "your power limit is back."

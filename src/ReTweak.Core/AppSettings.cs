@@ -25,6 +25,10 @@ public sealed record AppSettings
     public FanOptions Fans { get; init; } = new();
     /// <summary>Closing the window keeps ReTweak monitoring in the tray.</summary>
     public bool CloseToTray { get; init; } = true;
+    /// <summary>Closing the window hides it to the tray: not when exiting, and never when Windows (or the app) is shutting
+    /// down or signing out. Cancelled then, it showed "ReTweak is preventing shutdown", and a forced shutdown killed it
+    /// without giving the power limit back (review, 2026-11-19).</summary>
+    public bool HidesOnClose(bool exiting, bool shuttingDown) => CloseToTray && !exiting && !shuttingDown;
     public bool Toasts { get; init; } = true;
     public bool LogConnector { get; init; }
     /// <summary>Diagnostic log level (Off by default); files go to %LocalAppData%\ReTweak\diagnostics.</summary>

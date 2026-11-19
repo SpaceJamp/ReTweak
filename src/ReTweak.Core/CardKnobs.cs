@@ -55,6 +55,8 @@ public sealed class PowerLimitKnob(ICard card, string markerFile, bool inControl
     /// <summary>The last cut written was refused.</summary>
     public bool CutFailed { get; private set; }
     private long _nextCutRetry; // every 5 s, not every tick: a refusal that lasts was retried and logged each second (review)
+    private int? _refusedPercent;
+    private long _nextHoldRetry;
 
     /// <summary>
     /// At start: a limit an earlier run held that isn't yours (an activity's, a cut), left by a crash or End task: treat it as
@@ -74,8 +76,12 @@ public sealed class PowerLimitKnob(ICard card, string markerFile, bool inControl
         if (!inControl) return false;
         if (percent == (Applied ?? 100)) return true;
         if (card.PowerLimits is null) return false;
+        // A refused limit is tried again every 5 s, like the cut: it was rewritten and logged at Warn every second (review,
+        // 2026-11-19). Another value is written at once.
+        if (percent == _refusedPercent && ticks() < _nextHoldRetry) return false;
         var result = card.SetPowerLimitPercent(percent, out double watts);
-        if (result.IsOk) { Applied = percent; RememberHeld(percent == yours ? null : percent); }
+        if (result.IsOk) { Applied = percent; RememberHeld(percent == yours ? null : percent); _refusedPercent = null; }
+        else (_refusedPercent, _nextHoldRetry) = (percent, ticks() + 5000);
         // watts is what the driver got: a % outside its range is clamped (50 % became 250 W, 62.5 %, on an RTX 5080).
         Diag.Write(result.IsOk ? DiagLevel.Info : DiagLevel.Warn, DiagCategory.Settings,
                    result.IsOk ? "power limit set" : "power limit not set", new { percent, watts = Math.Round(watts), error = result.Text });
@@ -89,7 +95,15 @@ public sealed class PowerLimitKnob(ICard card, string markerFile, bool inControl
     /// </summary>
     public CardWrite? Cut(bool starts, bool active)
     {
-        if (!inControl || !(starts || active && CutFailed && ticks() >= _nextCutRetry)) return null;
+        // Without control (no admin rights), nothing is written, but the cut that was needed is said to have failed: the
+        // dashboard said "power cut to 0 W" over a card still at full power (review, 2026-11-19).
+        if (!inControl)
+        {
+            if (!starts) return null;
+            CutFailed = true;
+            return CardWrite.Denied("ReTweak isn't running with the rights to change the power limit");
+        }
+        if (!(starts || active && CutFailed && ticks() >= _nextCutRetry)) return null;
         var result = card.SetPowerLimitPercent(0, out double watts); // 0 % clamps to the driver's minimum
         CutWatts = watts;
         CutFailed = !result.IsOk;
