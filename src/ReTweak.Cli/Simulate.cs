@@ -625,6 +625,68 @@ static class Simulate
                   stoppedFirst && keptThroughSpike && stillStopped && !fc.ZeroRpmStopped && lastingFor <= 10,
                   $"stopped {stoppedFirst}; through a 1 s spike {keptThroughSpike}, after {stillStopped}; a lasting 35 % started them after {lastingFor} s");
         }
+        // Closing hides to the tray, but never blocks Windows shutting down or signing out (2026-11-19).
+        var trayOn = new AppSettings { CloseToTray = true };
+        Check("Close to tray: the window hides on close, but not when exiting or when Windows shuts down or signs out",
+              trayOn.HidesOnClose(exiting: false, shuttingDown: false) && !trayOn.HidesOnClose(false, shuttingDown: true)
+              && !trayOn.HidesOnClose(exiting: true, false) && !new AppSettings { CloseToTray = false }.HidesOnClose(false, false),
+              $"plain close hides {trayOn.HidesOnClose(false, false)}; shutdown hides {trayOn.HidesOnClose(false, true)}");
+        // 0 RPM: unknown power ends it at once (counted as 35 %), and its average starts over after sleep (2026-11-19).
+        var unknownFans = new FakeFans();
+        using (var fc = unknownFans.Make(gamingOpts with { SmartIdleStop = true, SmartIdleStopBelowC = 40, SmartIdleStopGapC = 3 }, range: (30, 100)))
+        {
+            var idleNow = new ActivitySample(1, 2, 0, 0, 0.05, false, "explorer");
+            for (int t = 0; t < 30; t++) { unknownFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(34, 38, null, 38.5, 0.05, Activity: idleNow)); }
+            bool stopped = fc.ZeroRpmStopped;
+            unknownFans.Now += TimeSpan.FromSeconds(1);
+            fc.Tick(new FanTemps(34, 38, null, 38.5, null, Activity: idleNow with { PowerFraction = null }));
+            Check("0 RPM: power the card won't report ends it at once (counted as moderate load), not after the average catches up",
+                  stopped && !fc.ZeroRpmStopped, $"stopped {stopped}; after one tick without power still stopped {fc.ZeroRpmStopped}");
+        }
+        var sleepFans = new FakeFans();
+        using (var fc = sleepFans.Make(gamingOpts with { SmartIdleStop = true, SmartIdleStopBelowC = 40, SmartIdleStopGapC = 3 }, range: (30, 100)))
+        {
+            var video = new ActivitySample(8, 6, 0, 3, 0.9, false, "chrome");
+            for (int t = 0; t < 60; t++) { sleepFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(34, 38, null, 38.5, 0.9, Activity: video)); }
+            bool runningUnderLoad = !fc.ZeroRpmStopped;
+            fc.ForgetLastReading(); // asleep, then awake and idle
+            sleepFans.Now += TimeSpan.FromMinutes(30);
+            fc.Tick(new FanTemps(34, 38, null, 38.5, 0.05, Activity: video with { PowerFraction = 0.05 }));
+            Check("0 RPM: after sleep its power average starts from the new reading, not the load before",
+                  runningUnderLoad && fc.ZeroRpmStopped, $"running under load {runningUnderLoad}; first idle tick after waking stopped {fc.ZeroRpmStopped}");
+        }
+        // A failed write ends that log only: logging turned on again meanwhile keeps its new log (2026-11-19).
+        string logDir = Path.Combine(Path.GetTempPath(), $"retweak-swap-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(logDir);
+        try
+        {
+            var oldLog = new CsvLogger(Path.Combine(logDir, "old.csv"));
+            var newLog = new CsvLogger(Path.Combine(logDir, "new.csv"));
+            CsvLogger? current = newLog; // the user turned logging on again: the sampler's field holds the new log
+            ConnectorSampler.DropFailedLog(ref current, oldLog);
+            bool keptNew = ReferenceEquals(current, newLog);
+            CsvLogger? onlyOne = oldLog;
+            ConnectorSampler.DropFailedLog(ref onlyOne, oldLog);
+            Check("Connector log: a failed write ends only that log, not one just turned on in its place",
+                  keptNew && onlyOne is null, $"new log kept {keptNew}; the failed one ended {onlyOne is null}");
+            newLog.Dispose();
+        }
+        finally { Directory.Delete(logDir, recursive: true); }
+        // Into Auto from a mode on another input: Auto starts from its own reading, not the last mode's (2026-11-19).
+        var modeFans = new FakeFans();
+        using (var fc = modeFans.Make(gamingOpts with { Mode = FanMode.Smart, SmartInput = SmartInput.Hotspot }, range: (30, 100)))
+        {
+            var idleNow = new ActivitySample(1, 2, 0, 0, 0.05, false, "explorer");
+            var reading = new FanTemps(40, 50, null, 50.5, 0.05, Activity: idleNow);
+            for (int t = 0; t < 10; t++) { modeFans.Now += TimeSpan.FromSeconds(1); fc.Tick(reading); } // Auto on the hotspot first
+            fc.Options = gamingOpts with { Mode = FanMode.Curve, Source = FanSource.Core };
+            for (int t = 0; t < 30; t++) { modeFans.Now += TimeSpan.FromSeconds(1); fc.Tick(reading); }
+            fc.Options = gamingOpts with { Mode = FanMode.Smart, SmartInput = SmartInput.Hotspot };
+            modeFans.Now += TimeSpan.FromSeconds(1);
+            fc.Tick(reading);
+            Check("Mode switch: Auto starts from its own input (the hotspot, 50 °C), not the core the last mode followed (40 °C)",
+                  fc.Status.SourceTempC >= 49, $"first Auto reading {fc.Status.SourceTempC:F1} °C");
+        }
         // A light listed game gets 0 RPM like the desktop: a game on the list kept the fans on at 37 °C (log, 2026-11-10).
         var lobbyZero = new FakeFans();
         using (var fc = lobbyZero.Make(gamingOpts with { Games = ["RobloxPlayerBeta"], SmartIdleStop = true, SmartIdleStopBelowC = 40, SmartIdleStopGapC = 3 }, range: (30, 100)))
@@ -1193,7 +1255,25 @@ static class Simulate
             bool retried = power.Cut(false, true) is { IsOk: true } && power.CutOnCard && power.CutWatts == 250;
             ms += 5000;
             bool doneStays = power.Cut(false, true) is null;
-            bool notOurs = new PowerLimitKnob(new FakeCard(6), Path.Combine(folder, "power-held-6.txt"), inControl: false, () => ms).Cut(true, true) is null;
+            // Not in control (no rights): nothing written, but the needed cut is said to have failed, not to be in place.
+            var notOursCard = new FakeCard(6);
+            var notOursKnob = new PowerLimitKnob(notOursCard, Path.Combine(folder, "power-held-6.txt"), inControl: false, () => ms);
+            bool notOurs = notOursKnob.Cut(true, true) is { IsOk: false } && notOursKnob.CutFailed && !notOursKnob.CutOnCard
+                           && notOursCard.Count("power 0") == 0 && notOursKnob.Cut(false, true) is null;
+            // A refused power limit is retried every 5 s, not every tick; another value goes at once.
+            var holdCard = new FakeCard(9) { RefusePower = true };
+            var hold = new PowerLimitKnob(holdCard, Path.Combine(folder, "power-held-9.txt"), inControl: true, () => ms);
+            hold.Hold(80, 100);
+            ms += 1000;
+            hold.Hold(80, 100);
+            int writesInTheFirstSecond = holdCard.Count("power 80");
+            ms += 4000;
+            hold.Hold(80, 100);
+            int afterFive = holdCard.Count("power 80");
+            hold.Hold(70, 100);
+            Check("Power limit: one the driver refuses is tried again every 5 s, not every tick; a new value at once",
+                  writesInTheFirstSecond == 1 && afterFive == 2 && holdCard.Count("power 70") == 1,
+                  $"{writesInTheFirstSecond} write(s) in the first second, {afterFive} by 5 s, new value written {holdCard.Count("power 70")}");
             // Waking during a cut: the cut is written again, and a refusal then is retried like any other.
             var sleptCard = new FakeCard(8);
             var slept = new PowerLimitKnob(sleptCard, Path.Combine(folder, "power-held-8.txt"), inControl: true, () => ms);

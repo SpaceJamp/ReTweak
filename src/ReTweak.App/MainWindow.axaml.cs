@@ -199,7 +199,7 @@ public sealed partial class MainWindow : Window
 
     private void OnClosing(object? sender, WindowClosingEventArgs args)
     {
-        if (_exiting || !ViewModel.Settings.CloseToTray) return;
+        if (!ViewModel.Settings.HidesOnClose(_exiting, args.CloseReason is WindowCloseReason.OSShutdown or WindowCloseReason.ApplicationShutdown)) return;
         // Closing the window shouldn't stop protecting the connector: hide to the tray instead.
         args.Cancel = true;
         // Linux: only while a tray host is there to bring it back (it can go away after the start: a desktop restart, the

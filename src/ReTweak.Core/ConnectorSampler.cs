@@ -37,6 +37,15 @@ public sealed class ConnectorSampler : IDisposable
     /// <summary>Starts or stops CSV logging at runtime. The previous logger is closed.</summary>
     public void SetLog(CsvLogger? log) => Interlocked.Exchange(ref _log, log)?.Dispose();
 
+    /// <summary>
+    /// Ends the log that failed, and only that one: a write to the old log, disposed as logging was turned on again, threw
+    /// and the catch ended the new log too, so logging stopped without a word (review, 2026-11-19). Public for the simulation.
+    /// </summary>
+    public static void DropFailedLog(ref CsvLogger? current, CsvLogger failed)
+    {
+        if (ReferenceEquals(Interlocked.CompareExchange(ref current, null, failed), failed)) failed.Dispose();
+    }
+
     /// <summary>File currently being logged to, or null.</summary>
     public string? LogPath => Volatile.Read(ref _log)?.Path;
 
@@ -115,11 +124,12 @@ public sealed class ConnectorSampler : IDisposable
             Diag.Info(DiagCategory.Connector, "connector minute", summary);
         Alerts.Connector.Process(frame);
         // A full disk ends the log, not the live readings.
-        try { Volatile.Read(ref _log)?.Write(frame); }
+        var log = Volatile.Read(ref _log);
+        try { log?.Write(frame); }
         catch (Exception ex)
         {
             Diag.Warn(DiagCategory.Connector, "connector log stopped", new { ex.Message });
-            SetLog(null);
+            DropFailedLog(ref _log, log!);
         }
         FrameReceived?.Invoke(frame);
     }
