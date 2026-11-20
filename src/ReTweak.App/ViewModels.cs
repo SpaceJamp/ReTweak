@@ -64,6 +64,8 @@ public sealed class MainViewModel : Observable, IDisposable
     /// "last 60 s" to over 2.5 minutes.
     /// </summary>
     public const double HistorySeconds = 60;
+    /// <summary>The fan card's history: the last half hour, a point every 5 s (in memory only, nothing written).</summary>
+    public const double FanHistorySeconds = 30 * 60, FanHistoryStepSeconds = 5;
 
     private readonly GpuMonitor _monitor;
     // The poll tick, fan control, the power limit and the emergency cut live in Core (shared with the CLI and Linux).
@@ -244,6 +246,12 @@ public sealed class MainViewModel : Observable, IDisposable
     /// <summary>(seconds since boot, value) per connector frame, oldest first, the last <see cref="HistorySeconds"/>.</summary>
     public List<(double T, double V)> PowerHistory { get; } = [];
     public List<(double T, double V)> VoltHistory { get; } = [];
+    /// <summary>Hotspot and core (°C) and the fans' average (%), a point every <see cref="FanHistoryStepSeconds"/>, the last
+    /// <see cref="FanHistorySeconds"/>.</summary>
+    public List<(double T, double V)> HotspotHistory { get; } = [];
+    public List<(double T, double V)> CoreHistory { get; } = [];
+    public List<(double T, double V)> FanHistory { get; } = [];
+    private double _nextFanHistory;
     public event Action? HistoryChanged;
 
     /// <summary>Raised on the UI thread when an alert appears or escalates.</summary>
@@ -433,6 +441,14 @@ public sealed class MainViewModel : Observable, IDisposable
              : FanTemps.Stopped(s) ? "0% (stopped)"
              : string.Join(" / ", s.FanPercents.Select((f, i) => $"{_monitor.FanTarget(_gpu, i) ?? (int)f}%"));
         _fanPercent = s.FanPercents.Count > 0 ? s.FanPercents.Average(f => (double)f) : null;
+        if (Environment.TickCount64 / 1000.0 >= _nextFanHistory)
+        {
+            _nextFanHistory = Environment.TickCount64 / 1000.0 + FanHistoryStepSeconds;
+            if (s.HotspotC is double hot) Push(HotspotHistory, hot, FanHistorySeconds);
+            if (s.CoreTempC is double core) Push(CoreHistory, core, FanHistorySeconds);
+            if (_fanPercent is double fan) Push(FanHistory, fan, FanHistorySeconds);
+            HistoryChanged?.Invoke();
+        }
         if (s.VramTotalBytes is ulong total && s.VramUsedBytes is ulong used)
         {
             Vram = $"{used / 1073741824.0:F1} / {total / 1073741824.0:F0} GB";
@@ -552,11 +568,11 @@ public sealed class MainViewModel : Observable, IDisposable
         }
     }
 
-    private static void Push(List<(double T, double V)> list, double value)
+    private static void Push(List<(double T, double V)> list, double value, double span = HistorySeconds)
     {
         double now = Environment.TickCount64 / 1000.0;
         list.Add((now, value));
-        int recent = list.FindIndex(p => p.T >= now - HistorySeconds); // never -1: the newest point is recent
+        int recent = list.FindIndex(p => p.T >= now - span); // never -1: the newest point is recent
         if (recent > 0) list.RemoveRange(0, recent);
     }
 

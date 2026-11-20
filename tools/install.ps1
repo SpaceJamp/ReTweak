@@ -7,7 +7,7 @@
   privileges. Run from the build folder, anything running as you could replace its files and get
   administrator rights at your next logon. Installed here, it can't.
 
-  1. Publishes a self-contained Release build as you (no admin needed), into artifacts\publish. Self-contained
+  1. Publishes a self-contained Release build of the app and the CLI as you (no admin needed), into artifacts\publish. Self-contained
      means ReTweak carries its own .NET runtime, so the DOTNET_ROOT environment variable can't redirect it.
   2. Records a SHA-256 of every file it built in a manifest.
   3. Asks for administrator rights once (UAC), closes a running ReTweak, copies the build to an admin-only staging
@@ -81,9 +81,15 @@ if (-not $Elevated) {
     $publish = Join-Path $repo 'artifacts\publish'
     Write-Host "Building ReTweak (Release, self-contained)..."
     if (Test-Path $publish) { Remove-Item $publish -Recurse -Force }
-    & dotnet publish (Join-Path $repo 'src\ReTweak.App') -c Release -r win-x64 --self-contained true -o $publish -nologo -v q
-    if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)." }
-    if (-not (Test-Path (Join-Path $publish 'ReTweak.exe'))) { throw "The build has no ReTweak.exe." }
+    # The CLI too, into the same folder (as the Linux packages do): --curve-report, --license and the rest from the
+    # installed copy, under the same admin-only folder and manifest.
+    foreach ($project in 'ReTweak.App', 'ReTweak.Cli') {
+        & dotnet publish (Join-Path $repo "src\$project") -c Release -r win-x64 --self-contained true -o $publish -nologo -v q
+        if ($LASTEXITCODE -ne 0) { throw "dotnet publish of $project failed ($LASTEXITCODE)." }
+    }
+    foreach ($exe in 'ReTweak.exe', 'ReTweak.Cli.exe') {
+        if (-not (Test-Path (Join-Path $publish $exe))) { throw "The build has no $exe." }
+    }
     # Every file's hash, right after the build: the elevated half installs only a copy that matches.
     $manifest = Join-Path $publish $manifestName
     Get-ChildItem $publish -Recurse -File -Force | Where-Object Name -ne $manifestName | ForEach-Object {
@@ -114,6 +120,11 @@ try {
     }
     for ($i = 0; $i -lt 60 -and (Get-Process ReTweak -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
     if (Get-Process ReTweak -ErrorAction SilentlyContinue) { throw "ReTweak is still running; exit it from the tray icon and run the installer again." }
+    # The installed CLI too: its open exe made the copy fail half done (or the uninstall leave it). Not closed here: a
+    # --run or --fan holds the fans, and killing it would leave them at a manual speed (review, 2026-11-20).
+    if (Get-Process ReTweak.Cli -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$target\*" }) {
+        throw "The installed ReTweak.Cli is running; stop it (Ctrl+C) and run the installer again."
+    }
 
     if ($Uninstall) {
         if (Test-Path $staging) {
