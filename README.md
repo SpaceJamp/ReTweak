@@ -62,7 +62,8 @@ powershell -ExecutionPolicy Bypass -File tools/install.ps1
 
 This builds a self-contained Release (ReTweak carries its own .NET runtime) and, after one UAC prompt, installs it to
 `C:\Program Files\ReTweak` and adds it to the Start menu for all users. Opening it while ReTweak runs in the tray brings
-its window up. Right-clicking the tray icon opens a small menu in the app's style: core and hotspot temperature, fans,
+its window up. The tray icon shows the temperature the fans follow (Auto's input, else the hotspot), white, yellow on a
+warning, red on a critical alert. Right-clicking the tray icon opens a small menu in the app's style: core and hotspot temperature, fans,
 board power, the fan mode and the connector power cut (animated unless Windows' animation effects are off). Run it
 again to update. Settings and learned data stay in `%LocalAppData%\ReTweak`. The CLI comes with it: `"C:\Program Files\ReTweak\ReTweak.Cli.exe" --curve-report` (or `--license`, `--version`), run from an elevated terminal for the fan and power commands.
 
@@ -189,12 +190,15 @@ for the controller below):
   core plus 4 °C stands in).
 - The ceiling, the failsafes and the memory, memory-chip and VRM limits still watch each sensor: when one is over its
   target, Auto's controller runs for it and the fans get the higher of that and the curve.
-- The dashboard shows the activity's curve, the target (dashed) and where the card is now. The curves are kept per GPU
+- **A curve per game:** a recognised game (on the Games list, in a game folder or a Steam library) learns its own curve
+  from the default while it's busy, on Gaming's target and limits. Its lobbies stay on Desktop's curve, and games found
+  only by load or fullscreen share Gaming's. They're saved as `game:<name>` in `fan-curves.json`.
+- The dashboard shows the activity's (or the game's) curve, the target (dashed) and where the card is now. The curves are kept per GPU
   in `fan-curves.json` next to `airflow.json`; **Reset what Auto learned** resets them too, and so does changing Auto's
   input (hotspot or average), since a curve learned on one runs a few °C off on the other.
 - To fine-tune: the diagnostic log (Events or more) has a **curve minute** a minute (the curve, fan average and changes,
   input against target, how long a limit was over its target, and every reason a window couldn't learn) and a **curve learned** /
-  **curve kept** line per window. `ReTweak.Cli --curve-report` sums them up per activity.
+  **curve kept** line per window. `ReTweak.Cli --curve-report` sums them up per activity and game.
 
 **Auto style: Target** (Auto until 2026-11) holds each activity's target with the controller described below.
 
