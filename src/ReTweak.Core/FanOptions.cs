@@ -430,6 +430,7 @@ public sealed record CurvePoints(IReadOnlyList<double> TempsC, IReadOnlyList<dou
 /// <param name="CurveActivity">The activity whose curve and profile Auto used (Desktop for a light listed game).</param>
 /// <param name="Profile">The activity profile Auto used (after the light-game rule); null outside Auto.</param>
 /// <param name="FailsafeActive">A sensor was at its failsafe on this tick.</param>
+/// <param name="CurveGame">The recognised game whose own curve Auto used; null: <paramref name="CurveActivity"/>'s.</param>
 public sealed record FanStatus(FanMode Mode, int? Percent, string Text, AlertSeverity Severity = AlertSeverity.None,
                                bool NeedsAdmin = false, double? SourceTempC = null, bool Assisting = false,
                                ActivityKind Activity = ActivityKind.Unknown, string? Steering = null,
@@ -437,4 +438,5 @@ public sealed record FanStatus(FanMode Mode, int? Percent, string Text, AlertSev
                                (double StopC, double BackOnC)? ZeroRpmZone = null, bool ZeroRpmStopped = false,
                                FanWhy Why = FanWhy.Driver, FanSensor? Sensor = null, FanInput? Input = null, FanInput? Axis = null,
                                double? SmartTargetC = null, double? ChartTargetC = null, double? ChartCeilingC = null,
-                               ActivityKind CurveActivity = ActivityKind.Unknown, ActivityProfile? Profile = null, bool FailsafeActive = false);
+                               ActivityKind CurveActivity = ActivityKind.Unknown, ActivityProfile? Profile = null, bool FailsafeActive = false,
+                               string? CurveGame = null);

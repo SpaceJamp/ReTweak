@@ -51,7 +51,8 @@ public sealed class CurveMinute
     {
         // A gap or another activity closes the minute so far: one minute's ticks filed under the next activity mixed a
         // game's input and blocks into Desktop's (review, 2026-11-09).
-        CurveMinuteSummary? closed = _start is not null && (now - _lastNow > Gap || tick.Activity != _lastTick.Activity) ? Summarize() : null;
+        CurveMinuteSummary? closed = _start is not null && (now - _lastNow > Gap || tick.Activity != _lastTick.Activity
+                                                                                     || !string.Equals(tick.Game, _lastTick.Game, StringComparison.OrdinalIgnoreCase)) ? Summarize() : null;
         if (closed is not null) _lastFan = null;
         _start ??= now;
         (_lastNow, _lastTick, _lastCurve, _lastTopC) = (now, tick, curve.ToArray(), topC);
@@ -72,7 +73,7 @@ public sealed class CurveMinute
 
     private CurveMinuteSummary Summarize()
     {
-        var summary = new CurveMinuteSummary(_lastTick.Activity.ToString(), _lastTick.TargetC, _lastCurve.Select(p => Math.Round(p, 1)).ToArray(),
+        var summary = new CurveMinuteSummary(CurveName.Of(_lastTick.Activity, _lastTick.Game), _lastTick.TargetC, _lastCurve.Select(p => Math.Round(p, 1)).ToArray(),
             _inputTicks > 0 ? Math.Round(_inputSum / _inputTicks, 1) : null, _inputTicks > 0 ? Math.Round(_inputMax, 1) : null, _fanTicks > 0 ? Math.Round(_fanSum / _fanTicks, 1) : null,
             _changes, _travel, _held, _limitTicks, _limits.Count > 0 ? _limits.MaxBy(x => x.Value).Key : null, _lastTick.WindowSeconds,
             new Dictionary<string, int>(_blocked), _ticks, _lastTopC);

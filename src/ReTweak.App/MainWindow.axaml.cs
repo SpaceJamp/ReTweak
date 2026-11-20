@@ -18,6 +18,7 @@ public sealed partial class MainWindow : Window
     private bool _exiting, _toldAboutTray, _minimizedForNoTray;
     private AlertSeverity _traySeverity = (AlertSeverity)(-1);
     private string _trayText = "";
+    private string? _trayNumber;
     private DateTime _trayUpdated;
 
     public MainViewModel ViewModel { get; }
@@ -170,8 +171,16 @@ public sealed partial class MainWindow : Window
         _linuxTray = new Avalonia.Controls.TrayIcon { Icon = Icon, ToolTipText = ViewModel.TrayText, Menu = menu };
         _linuxTray.Clicked += (_, _) => ShowFromTray();
         // Once a second with the fan status; only what changed is set, so the menu isn't sent to the desktop each time.
+        (string? Number, AlertSeverity Worst) badge = (null, AlertSeverity.None);
         void Refresh()
         {
+            // The temperature as the icon, coloured by the worst alert; the logo without a reading.
+            var nowBadge = (TrayNumber.Of(ViewModel.TrayTempC), ViewModel.WorstSeverity);
+            if (nowBadge != badge)
+            {
+                badge = nowBadge;
+                _linuxTray.Icon = badge.Number is { } n ? new WindowIcon(new MemoryStream(TrayBadge.Png(n, badge.Worst, 64))) : Icon;
+            }
             for (int i = 0; i < modes.Length; i++)
                 if (modes[i].IsChecked != (ViewModel.FanModeIndex == i)) modes[i].IsChecked = ViewModel.FanModeIndex == i;
             if (cut.IsChecked != ViewModel.Settings.ConnectorPowerCut) cut.IsChecked = ViewModel.Settings.ConnectorPowerCut;
@@ -244,11 +253,14 @@ public sealed partial class MainWindow : Window
         // Severity changes go through immediately; tooltip-only changes at most every 2 s.
         var sev = ViewModel.WorstSeverity;
         string text = ViewModel.TrayText;
-        if (sev == _traySeverity && (text == _trayText || DateTime.Now - _trayUpdated < TimeSpan.FromSeconds(2))) return;
+        // The temperature too: redrawn only when its number (or the colour) changes.
+        string? number = TrayNumber.Of(ViewModel.TrayTempC);
+        if (sev == _traySeverity && number == _trayNumber && (text == _trayText || DateTime.Now - _trayUpdated < TimeSpan.FromSeconds(2))) return;
         _traySeverity = sev;
         _trayText = text;
+        _trayNumber = number;
         _trayUpdated = DateTime.Now;
-        _tray?.SetStatus(sev, text);
+        _tray?.SetStatus(sev, text, number is null ? null : TrayBadge.Png(number, sev, TrayIcon.IconSize));
     }
 
     private async void License_Click(object? sender, RoutedEventArgs e) =>

@@ -4,11 +4,13 @@ namespace ReTweak.Core;
 
 /// <summary>
 /// Everything Auto learned about one card, loaded and saved whole: the airflow table, the thermal model, the correction
-/// learned on top of it (<see cref="FanController.Residual"/>), the curves per activity and the input they were learned on.
+/// learned on top of it (<see cref="FanController.Residual"/>), the curves per activity and per recognised game, and the input
+/// they were learned on.
 /// A part that's null wasn't saved (or couldn't be read), and isn't written.
 /// </summary>
 public sealed record LearnedState(IReadOnlyList<double>? Airflow, ThermalModelState? Thermal, IReadOnlyList<double>? Residual,
-                                  IReadOnlyDictionary<ActivityKind, double[]>? Curves, SmartInput? CurvesInput);
+                                  IReadOnlyDictionary<ActivityKind, double[]>? Curves, SmartInput? CurvesInput,
+                                  IReadOnlyDictionary<string, double[]>? GameCurves = null);
 
 /// <summary>
 /// Keeps what Auto learned about each card between sessions, keyed by GPU name: the airflow table
@@ -26,7 +28,8 @@ public static class AirflowStore
         // Activities by name as text: a name a build doesn't know (newer or older) is skipped, where a typed key failed the
         // whole file and the next save then dropped every other GPU's curves (review, 2026-11-09).
         var named = Load<Dictionary<string, double[]?>>("fan-curves.json", gpu, "learned fan curves", folder);
-        return new(airflow, thermal, residual, named is null ? null : Named(named), named is null ? null : CurvesInput(named));
+        return new(airflow, thermal, residual, named is null ? null : Named(named), named is null ? null : CurvesInput(named),
+                   named is null ? null : Games(named));
     }
 
     /// <param name="level">Info at exit; the 10-minute saves pass Debug, or they'd fill the Info log with the whole table.</param>
@@ -40,7 +43,7 @@ public static class AirflowStore
             state.Airflow is { } airflow ? Save("airflow.json", gpu, airflow.Select(c => Math.Round(c, 3)).ToArray(), "learned airflow", level, folder) : null,
             state.Thermal is { } thermal ? Save("thermal.json", gpu, thermal, "thermal model", level, folder) : null,
             state.Residual is { } residual ? Save("airflow-residual.json", gpu, residual.Select(c => Math.Round(c, 3)).ToArray(), "learned model correction", level, folder) : null,
-            state.Curves is { } curves ? SaveCurves(gpu, curves, state.CurvesInput, level, folder) : null,
+            state.Curves is { } curves ? SaveCurves(gpu, curves, state.GameCurves, state.CurvesInput, level, folder) : null,
         ];
         return errors.FirstOrDefault(e => e is not null);
     }
@@ -63,9 +66,22 @@ public static class AirflowStore
 
     private const string InputKey = "SmartInput";
 
-    private static string? SaveCurves(string gpu, IReadOnlyDictionary<ActivityKind, double[]> curves, SmartInput? input, DiagLevel level, string? folder)
+    /// <summary>The games' own curves, saved as "game:name": an older build skips them as names that aren't activities.</summary>
+    private static Dictionary<string, double[]> Games(Dictionary<string, double[]?> named)
+    {
+        var games = new Dictionary<string, double[]>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, points) in named)
+            if (points is not null && key.StartsWith(CurveName.GamePrefix, StringComparison.Ordinal) && key.Length > CurveName.GamePrefix.Length)
+                games.TryAdd(key[CurveName.GamePrefix.Length..], points);
+        return games;
+    }
+
+    private static string? SaveCurves(string gpu, IReadOnlyDictionary<ActivityKind, double[]> curves, IReadOnlyDictionary<string, double[]>? games,
+                                      SmartInput? input, DiagLevel level, string? folder)
     {
         var named = curves.ToDictionary(c => c.Key.ToString(), c => c.Value.Select(p => Math.Round(p, 3)).ToArray());
+        foreach (var (game, points) in games ?? new Dictionary<string, double[]>())
+            named[CurveName.Of(ActivityKind.Gaming, game)] = points.Select(p => Math.Round(p, 3)).ToArray();
         if (input is SmartInput i) named[InputKey] = [(int)i];
         return Save("fan-curves.json", gpu, named, "learned fan curves", level, folder);
     }

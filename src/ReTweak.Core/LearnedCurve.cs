@@ -117,6 +117,7 @@ public sealed class CurveTuner
     public const double WindowSeconds = 180;
     private double? _inputC;
     private ActivityKind? _activity;
+    private string? _game;
     private int _ticks;
     private double _seconds, _tempSum, _powerSum;
     private double? _powerSmooth; // power over 15 s: per second, a game's swings reset nearly every window (1 in 5 h, log 2026-11-09)
@@ -127,7 +128,8 @@ public sealed class CurveTuner
     /// <summary>The curve's input and window start again: after a gap, a reset, a new scale or another mode.</summary>
     public void Restart() { (_inputC, _powerSmooth) = (null, null); ResetWindow(null); }
 
-    private void ResetWindow(ActivityKind? activity) => (_activity, _ticks, _seconds, _tempSum, _powerSum) = (activity, 0, 0, 0, 0);
+    private void ResetWindow(ActivityKind? activity, string? game = null) =>
+        (_activity, _game, _ticks, _seconds, _tempSum, _powerSum) = (activity, game, 0, 0, 0, 0);
 
     /// <summary>This tick's input averaged over <see cref="SmoothSeconds"/>; a non-number drops the average (null).</summary>
     public double? Smooth(double rawC, double dt) => _inputC = double.IsFinite(rawC) ? Ema.Next(_inputC, rawC, dt, SmoothSeconds) : null;
@@ -138,31 +140,39 @@ public sealed class CurveTuner
     /// taught <paramref name="curve"/> (null otherwise).
     /// </summary>
     public (string? Why, CurveDecision? Decision) Step(LearnedCurve curve, ActivityKind activity, double inputC, double targetC,
-                                                        string? why, double power, double dt)
+                                                        string? why, double power, double dt, string? game = null)
     {
         double powerSmooth = Ema.Next(_powerSmooth, power, dt, SmoothSeconds);
         _powerSmooth = powerSmooth;
-        bool changed = _activity != activity;
+        bool changed = _activity != activity || !string.Equals(_game, game, StringComparison.OrdinalIgnoreCase);
         if (changed && _activity is not null) why ??= "activity changed";
         // Steady: the 15 s power within 5 % of the window's mean, and at least 1 % of the limit (4 W) at idle.
         else if (!changed && why is null && _ticks > 0
                  && Math.Abs(powerSmooth - _powerSum / _ticks) > Math.Max(0.05 * (_powerSum / _ticks), 0.01))
             why = "unsteady power";
-        if (changed || why is not null) ResetWindow(activity);
+        if (changed || why is not null) ResetWindow(activity, game);
         if (why is not null) return (why, null);
         (_ticks, _seconds, _tempSum, _powerSum) = (_ticks + 1, _seconds + dt, _tempSum + inputC, _powerSum + powerSmooth);
         if (_seconds < WindowSeconds) return (null, null);
         double avg = _tempSum / _ticks;
         double[] before = [.. curve.Percents];
         double? step = curve.Learn(avg, targetC);
-        ResetWindow(activity);
-        return (null, new CurveDecision(activity, avg, targetC, step, before, [.. curve.Percents]));
+        ResetWindow(activity, game);
+        return (null, new CurveDecision(activity, avg, targetC, step, before, [.. curve.Percents], game));
     }
 }
 
 /// <summary>One Curve-style tick, for the curve minute and the debug log. <see cref="Blocked"/>: why it couldn't learn.</summary>
 public readonly record struct CurveTick(ActivityKind Activity, double TargetC, double InputC, double DemandPercent, bool Held,
-                                        string? Limit, double? LimitPercent, int WindowSeconds, string? Blocked);
+                                        string? Limit, double? LimitPercent, int WindowSeconds, string? Blocked, string? Game = null);
 
 /// <summary>The end of a full tuning window: <see cref="Step"/> null when the average was in the band (kept).</summary>
-public readonly record struct CurveDecision(ActivityKind Activity, double AvgC, double TargetC, double? Step, double[] Before, double[] After);
+public readonly record struct CurveDecision(ActivityKind Activity, double AvgC, double TargetC, double? Step, double[] Before, double[] After,
+                                            string? Game = null);
+
+/// <summary>A curve's name in the logs and fan-curves.json: the activity, or "game:" and the program for a game's own.</summary>
+public static class CurveName
+{
+    public const string GamePrefix = "game:";
+    public static string Of(ActivityKind activity, string? game) => game is null ? activity.ToString() : GamePrefix + game;
+}

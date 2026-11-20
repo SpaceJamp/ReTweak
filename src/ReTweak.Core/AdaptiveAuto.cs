@@ -50,6 +50,8 @@ public sealed class ActivityClassifier
     /// <summary>A game stays Gaming this long after it was last seen (any rule that finds a game, not this hold).</summary>
     private const int GameHoldSeconds = 60;
     private int _sinceGame = GameHoldSeconds;
+    /// <summary>Seconds since a recognised game was last in front: its name outlives it by the hold.</summary>
+    private int _sinceListed = GameHoldSeconds;
     private int _sinceDecoder = VideoHoldSeconds + 1;
 
     /// <summary>Programs whose GPU use is long, steady work: renderers, AI, video encoders.</summary>
@@ -91,6 +93,9 @@ public sealed class ActivityClassifier
     /// load and 22 % of the limit.
     /// </summary>
     public bool LightListedGame { get; private set; }
+    /// <summary>The recognised game (list, folder or Steam) by program name, for its own learned curve: set when one is seen,
+    /// kept through the hold, and by a game found any other way (fullscreen or load) only within it.</summary>
+    public string? ListedGame { get; private set; }
 
     /// <summary>Why a program counts as a game, or null: on the list, in a Steam library, or in a game folder.</summary>
     public static string? GameSource(IEnumerable<string> games, IEnumerable<string> folders, string? app, string? path)
@@ -175,6 +180,10 @@ public sealed class ActivityClassifier
         // Stays light while Gaming is held after the game leaves the front (15 s) and it isn't busy:
         // switching to another window flipped a lobby to Gaming's profile at 15 % load (log, 2026-10-27 18:51).
         bool wasLight = LightListedGame && _current == ActivityKind.Gaming;
+        // A game still rendering behind another window (a second monitor, an alt-tab) is found by load or fullscreen: its
+        // name stays for the hold, or each switch swapped its curve for Gaming's and restarted the window (review, 2026-11-20).
+        _sinceListed++;
+        string? keptGame = _sinceListed < GameHoldSeconds ? ListedGame : null;
         LightListedGame = wasLight && !busyNow;
         if (computeApp is not null && load >= 20) return (ActivityKind.Compute, $"{app} with {load:F0}% GPU load");
         // A game from the user's list in front is Gaming at any load, so a lobby counts too (Roblox open at 56 W read as
@@ -184,6 +193,7 @@ public sealed class ActivityClassifier
             // A band, not a line: Roblox at 83-125 W wobbled across a single 40 % line, and each crossing swapped the
             // Desktop and Gaming profiles, swinging the fans 55 -> 71 -> 30 % in 12 s (log, 2026-10-27).
             LightListedGame = wasLight ? !busyNow : lightNow;
+            (ListedGame, _sinceListed) = (app, 0);
             return (ActivityKind.Gaming, $"{app} ({source}) at {load:F0}% load");
         }
         if (enc >= 20 && !fullscreen) return (ActivityKind.Compute, $"video encoder at {enc:F0}%");
@@ -202,13 +212,13 @@ public sealed class ActivityClassifier
             ? app.Equals(a, StringComparison.OrdinalIgnoreCase)
             : app.StartsWith(a, StringComparison.OrdinalIgnoreCase));
         // Not the listed game any more: a lobby's "light" stayed on another app at 40-44 % and gave it Desktop's profile (review).
-        if (fullscreen && load >= 25 && !notGame) { LightListedGame = false; return (ActivityKind.Gaming, $"fullscreen {app} at {load:F0}% load"); }
+        if (fullscreen && load >= 25 && !notGame) { (LightListedGame, ListedGame) = (false, keptGame); return (ActivityKind.Gaming, $"fullscreen {app} at {load:F0}% load"); }
         // Any 40 %+ load left after Compute and Video is a game, steady or not. Requiring the power to swing dropped a
         // windowed game running steady at ~240 W to Desktop 13 times (log, 2026-10-26), and the Desktop target sent
         // the fans to 100 % for 10 minutes. Steady compute work is caught by the rules above.
         if (load >= 40)
         {
-            LightListedGame = false;
+            (LightListedGame, ListedGame) = (false, keptGame);
             return (ActivityKind.Gaming, swing >= 0.03 ? $"{load:F0}% load, power swinging ±{swing * 100:F0}%" : $"{load:F0}% load, steady");
         }
         // A game stays a game through loading screens, menus and alt-tabs until a minute after it was last seen: 37 of 63

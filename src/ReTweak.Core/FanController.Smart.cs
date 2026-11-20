@@ -93,6 +93,8 @@ public sealed partial class FanController
     public double? ChartCeilingC { get; private set; }
     /// <summary>The activity whose learned curve Auto used on its last tick (Desktop for a light listed game).</summary>
     public ActivityKind CurveActivity { get; private set; }
+    /// <summary>The recognised game whose own curve Auto used (busy, not a light lobby); null: <see cref="CurveActivity"/>'s.</summary>
+    public string? CurveGame { get; private set; }
     private bool _usedModel;         // the model is correcting the table this tick
     private double _modelOffset;     // the model's correction to the table, eased in (fan %)
     private const double ModelEaseSeconds = 120;
@@ -129,7 +131,7 @@ public sealed partial class FanController
         // Only in Auto: the curves aren't in use in another mode, and a test run (--fan 50) is built on the defaults' input.
         if (value.Mode == FanMode.Smart && CurvesInput is SmartInput learnedOn && value.SmartInput != learnedOn)
         {
-            foreach (var c in _curves.Values) c.Reset();
+            foreach (var c in AllCurves) c.Reset();
             _tuner.Restart();
             Diag.Info(DiagCategory.Fan, "learned curves reset: Auto's input changed", new { from = learnedOn.ToString(), to = value.SmartInput.ToString() });
         }
@@ -137,7 +139,7 @@ public sealed partial class FanController
         // A new top point reshapes the curves (asked for 2026-11-12): the learning stays, on the new spacing.
         if (value.SmartCurveTopC != previous.SmartCurveTopC || value.SmartCurveTopPercent != previous.SmartCurveTopPercent)
         {
-            foreach (var c in _curves.Values) c.Reshape(CurveTopPercent(value), value.SmartCurveTopC);
+            foreach (var c in AllCurves) c.Reshape(CurveTopPercent(value), value.SmartCurveTopC);
             _tuner.Restart(); // a window so far was judged on the old curve
         }
     }
@@ -341,6 +343,8 @@ public sealed partial class FanController
         ChartCeilingC = o.CeilingC > 0 && input.Reading is double inNow && ceilingInput is double ceilNow ? ceiling + (inNow - ceilNow) + chartShift : null;
         // A light listed game runs on Desktop's profile: its curve and lessons are Desktop's too (review, 2026-11-09).
         CurveActivity = lightGame ? ActivityKind.Desktop : activity;
+        // A busy recognised game learns its own curve from the default, on Gaming's target and limits (asked for 2026-11-20).
+        CurveGame = activity == ActivityKind.Gaming && !lightGame ? _activity.ListedGame : null;
         // The dashed target on that axis: Target style steers the core to the target - 8 without a hotspot, and the line at
         // the hotspot target sat 8 °C right of the dot (review, 2026-11-10). Under the failsafe cap like the steering, but
         // not eased: the line shows the new target at once. Curve style's input carries its own offset.
@@ -485,8 +489,8 @@ public sealed partial class FanController
         // A non-number would stick in the average and read as the minimum: full speed instead until a reading.
         bool readable = double.IsFinite(raw);
         double curveIn = _tuner.Smooth(raw, c.Dt) ?? 0;
-        var curveActivity = CurveActivity;
-        var curve = CurveFor(curveActivity);
+        var (curveActivity, curveGame) = (CurveActivity, CurveGame);
+        var curve = CurveFor(curveActivity, curveGame);
         double curveTarget = c.Profile.TargetHotspotC;
         double curveDemand = readable ? curve.PercentAt(curveIn) : _range.Max;
         var steer = c.Steer;
@@ -501,7 +505,7 @@ public sealed partial class FanController
                     : !c.PowerKnown ? "unsteady power"
                     : o.SmartIdleStop && c.LightActivity && curveIn < c.BackOnC ? "0 RPM band"
                     : _applied is int atNow && atNow <= _range.Min && curveIn < curveTarget ? "at minimum" : null;
-        (why, var decision) = _tuner.Step(curve, curveActivity, curveIn, curveTarget, why, c.Power, c.Dt);
+        (why, var decision) = _tuner.Step(curve, curveActivity, curveIn, curveTarget, why, c.Power, c.Dt, curveGame);
         if (decision is { } d)
         {
             CurveDecided?.Invoke(d);
@@ -515,7 +519,7 @@ public sealed partial class FanController
         double? limitDemand = limitActive ? loop.Demand : null;
         double demand = HoldOutput(limitDemand is double ld ? Math.Max(curveDemand, ld) : curveDemand, out bool hold);
         CurveTick = new CurveTick(curveActivity, curveTarget, readable ? curveIn : double.NaN, curveDemand, hold, limitActive ? steer.Name : null,
-                                  limitDemand, _tuner.Seconds, why);
+                                  limitDemand, _tuner.Seconds, why, curveGame);
         int target100 = SmartTarget(c, demand);
         LogSmart(c, steer, loop, target100, hold);
         // A failsafe shows the reading, not the 15 s average; no readable input shows no temperature, not 0 °C (review).
