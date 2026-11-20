@@ -60,7 +60,8 @@ public sealed partial class FanController : IDisposable
     public LearnedState LearnedCopy()
     {
         lock (_gate) return new([.. Airflow.Corrections], Thermal.State, [.. Residual.Corrections],
-                                _curves.ToDictionary(c => c.Key, c => c.Value.Percents.ToArray()), CurvesInput);
+                                _curves.ToDictionary(c => c.Key, c => c.Value.Percents.ToArray()), CurvesInput,
+                                _gameCurves.ToDictionary(c => c.Key, c => c.Value.Percents.ToArray()));
     }
 
     /// <summary>
@@ -78,37 +79,46 @@ public sealed partial class FanController : IDisposable
         foreach (var (activity, points) in learned.Curves ?? new Dictionary<ActivityKind, double[]>())
             if (!CurveFor(activity).Load(points))
                 Diag.Warn(DiagCategory.Fan, "a saved fan curve was refused; starting it fresh", new { activity = activity.ToString(), points });
+        foreach (var (game, points) in learned.GameCurves ?? new Dictionary<string, double[]>())
+            if (!CurveFor(ActivityKind.Gaming, game).Load(points))
+                Diag.Warn(DiagCategory.Fan, "a saved fan curve was refused; starting it fresh", new { game, points });
     }
 
     private readonly Dictionary<ActivityKind, LearnedCurve> _curves = [];
+    /// <summary>A recognised game's own curve, by program name (asked for 2026-11-20); other games share Gaming's.</summary>
+    private readonly Dictionary<string, LearnedCurve> _gameCurves = new(StringComparer.OrdinalIgnoreCase);
+    private IEnumerable<LearnedCurve> AllCurves => _curves.Values.Concat(_gameCurves.Values);
     private int CurveTopPercent(FanOptions o) => Math.Clamp(o.SmartCurveTopPercent, _range.Min, _range.Max);
     /// <summary>The Auto input the curves were learned on (saved with them); null until known (an older file: then the first
     /// settings' input). A different one starts them over.</summary>
     public SmartInput? CurvesInput { get; private set; }
 
-    /// <summary>Auto's learned curve for <paramref name="activity"/> (Curve style), starting from the default on first use.</summary>
-    public LearnedCurve CurveFor(ActivityKind activity)
+    /// <summary>Auto's learned curve for <paramref name="activity"/>, or for <paramref name="game"/> when one is named (Curve
+    /// style), starting from the default on first use.</summary>
+    public LearnedCurve CurveFor(ActivityKind activity, string? game = null)
     {
         lock (_gate)
         {
-            if (!_curves.TryGetValue(activity, out var c)) _curves[activity] = c = new LearnedCurve(_range.Min, CurveTopPercent(_options), _options.SmartCurveTopC);
+            LearnedCurve New() => new(_range.Min, CurveTopPercent(_options), _options.SmartCurveTopC);
+            if (game is not null) return _gameCurves.TryGetValue(game, out var g) ? g : _gameCurves[game] = New();
+            if (!_curves.TryGetValue(activity, out var c)) _curves[activity] = c = New();
             return c;
         }
     }
 
     /// <summary>A copy of <paramref name="activity"/>'s points, taken under the lock: for logging and the dashboard, which run
     /// on other threads than the tick that learns into them.</summary>
-    public double[] CurveCopy(ActivityKind activity)
+    public double[] CurveCopy(ActivityKind activity, string? game = null)
     {
-        lock (_gate) return [.. CurveFor(activity).Percents];
+        lock (_gate) return [.. CurveFor(activity, game).Percents];
     }
 
     /// <summary><paramref name="activity"/>'s curve with its own temperatures, copied under the lock (for the status).</summary>
-    private CurvePoints CurveNow(ActivityKind activity)
+    private CurvePoints CurveNow(ActivityKind activity, string? game)
     {
         lock (_gate)
         {
-            var c = CurveFor(activity);
+            var c = CurveFor(activity, game);
             return new([.. c.Temps], [.. c.Percents]);
         }
     }
@@ -128,7 +138,7 @@ public sealed partial class FanController : IDisposable
             Airflow.Clear();
             Residual.Clear();
             Thermal.Reset();
-            foreach (var c in _curves.Values) c.Reset();
+            foreach (var c in AllCurves) c.Reset();
             SmartForget();
         }
     }
@@ -244,9 +254,9 @@ public sealed partial class FanController : IDisposable
         {
             ZeroRpmZone = ZeroRpmZone, ZeroRpmStopped = ZeroRpmStopped, FailsafeActive = FailsafeActive,
             Input = _tickInput, Axis = _tickAxis, SmartTargetC = SmartTargetC, ChartTargetC = ChartTargetC, ChartCeilingC = ChartCeilingC,
-            CurveActivity = CurveActivity, Profile = SmartProfile,
+            CurveActivity = CurveActivity, CurveGame = CurveGame, Profile = SmartProfile,
             // Also after a refused write or at 0 RPM: the curve Auto holds for the activity, not none (review, 2026-11-09).
-            Curve = _options is { Mode: FanMode.Smart, SmartStyle: SmartStyle.Curve } ? CurveNow(CurveActivity) : null,
+            Curve = _options is { Mode: FanMode.Smart, SmartStyle: SmartStyle.Curve } ? CurveNow(CurveActivity, CurveGame) : null,
         };
         if (Diag.IsOn(DiagLevel.Debug))
             Diag.Debug(DiagCategory.Fan, "tick", new

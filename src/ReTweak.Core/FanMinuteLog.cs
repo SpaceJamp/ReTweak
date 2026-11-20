@@ -21,10 +21,10 @@ public sealed class FanMinuteLog
         fan.CurveDecided += d =>
         {
             if (d.Step is double step)
-                Diag.Info(DiagCategory.Fan, CurveLearned.Message, new CurveLearned(d.Activity.ToString(), step, Math.Round(d.AvgC, 2), d.TargetC,
+                Diag.Info(DiagCategory.Fan, CurveLearned.Message, new CurveLearned(CurveName.Of(d.Activity, d.Game), step, Math.Round(d.AvgC, 2), d.TargetC,
                                                                                  d.Before.Select(p => Math.Round(p, 2)).ToArray(),
                                                                                  d.After.Select(p => Math.Round(p, 2)).ToArray()));
-            else Diag.Info(DiagCategory.Fan, CurveKept.Message, new CurveKept(d.Activity.ToString(), Math.Round(d.AvgC, 2), d.TargetC));
+            else Diag.Info(DiagCategory.Fan, CurveKept.Message, new CurveKept(CurveName.Of(d.Activity, d.Game), Math.Round(d.AvgC, 2), d.TargetC));
         };
     }
 

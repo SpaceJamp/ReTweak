@@ -90,7 +90,7 @@ public sealed record FanChartState(FanOptions Options, string AxisTitle, double?
             // Auto's learned curve for the activity now (Curve style). Another copy's curve isn't in effect.
             learned = o.SmartStyle == SmartStyle.Curve && inControl && st.Curve is { Percents.Count: > 0 } curve ? curve : null;
             string input = o.SmartInput == SmartInput.Average ? "core/hotspot average" : "hotspot";
-            string prefix = activity == ActivityKind.Unknown ? "" : $"{activity}: ";
+            string prefix = st.CurveGame is { } game ? $"{game}: " : activity == ActivityKind.Unknown ? "" : $"{activity}: ";
             caption = learned is not null
                 ? prefix + $"Auto's learned curve, aiming the {input} at {targetC:F0} °C " +
                   "(dashed line). It lowers itself while the card stays cooler and rises while it runs warmer" +

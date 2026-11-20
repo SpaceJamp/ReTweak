@@ -604,9 +604,54 @@ static class Simulate
             for (int t = 0; t < 600; t++) { lobbyFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(44, 50, null, 50.5, 0.05, Activity: new ActivitySample(10, 5, 0, 0, 0.05, false, "RobloxPlayerBeta"))); }
             bool gamingKept = fc.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(LearnedCurve.StartPercents);
             bool desktopLearned = !fc.CurveFor(ActivityKind.Desktop).Percents.SequenceEqual(LearnedCurve.StartPercents);
-            Check("Curve: a light lobby (Desktop's profile) teaches Desktop's curve and leaves Gaming's alone",
-                  gamingKept && desktopLearned, $"Gaming untouched {gamingKept}, Desktop learned {desktopLearned}");
+            bool gameKept = fc.CurveFor(ActivityKind.Gaming, "RobloxPlayerBeta").Percents.SequenceEqual(LearnedCurve.StartPercents);
+            Check("Curve: a light lobby (Desktop's profile) teaches Desktop's curve and leaves Gaming's and the game's own alone",
+                  gamingKept && desktopLearned && gameKept, $"Gaming untouched {gamingKept}, Desktop learned {desktopLearned}, game's own untouched {gameKept}");
         }
+        // A recognised game learns its own curve from the default; other games share Gaming's (asked for 2026-11-20).
+        var ownFans = new FakeFans();
+        using (var fc = ownFans.Make(gamingOpts with { Games = ["RobloxPlayerBeta"] }, range: (30, 100)))
+        {
+            var robloxBusy = new ActivitySample(95, 50, 0, 0, 0.65, true, "RobloxPlayerBeta");
+            for (int t = 0; t < 400; t++) { ownFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(52, 60, null, 60.5, 0.65, Activity: robloxBusy)); }
+            bool own = !fc.CurveFor(ActivityKind.Gaming, "robloxplayerbeta").Percents.SequenceEqual(LearnedCurve.StartPercents);
+            bool gamingKept = fc.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(LearnedCurve.StartPercents);
+            bool named = fc.Status.CurveGame == "RobloxPlayerBeta" && fc.LearnedCopy().GameCurves!.ContainsKey("RobloxPlayerBeta");
+            Check("Curve: a busy listed game learns its own curve (named in the status and the save), Gaming's stays at the start",
+                  own && gamingKept && named, $"own learned {own}, Gaming untouched {gamingKept}, named {named} ({fc.Status.CurveGame ?? "none"})");
+            var gameCurve = fc.CurveCopy(ActivityKind.Gaming, "RobloxPlayerBeta");
+            for (int t = 0; t < 400; t++) { ownFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(52, 60, null, 60.5, 0.65, Activity: Game(t))); }
+            bool shared = fc.Status.CurveGame is null && !fc.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(LearnedCurve.StartPercents);
+            bool gameSame = fc.CurveCopy(ActivityKind.Gaming, "RobloxPlayerBeta").SequenceEqual(gameCurve);
+            Check("Curve: an unlisted game after it learns Gaming's shared curve and leaves the listed game's as it was",
+                  shared && gameSame, $"on Gaming's {shared}, listed game's kept {gameSame}");
+            fc.ResetLearning();
+            Check("Curve: Reset learning starts the games' own curves over too",
+                  fc.CurveFor(ActivityKind.Gaming, "RobloxPlayerBeta").Percents.SequenceEqual(LearnedCurve.StartPercents),
+                  $"game {Show(Deltas(fc.CurveFor(ActivityKind.Gaming, "RobloxPlayerBeta")))}");
+        }
+        string gameDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), $"retweak-game-curves-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(gameDir);
+            double[] gamePts = [30, 32, 35, 40, 46, 53, 61, 70, 84, 100];
+            var acts = new Dictionary<ActivityKind, double[]> { [ActivityKind.Gaming] = LearnedCurve.StartPercents.ToArray() };
+            string? why = AirflowStore.Save("Sim GPU", new LearnedState(null, null, null, acts, SmartInput.Hotspot,
+                                                                     new Dictionary<string, double[]> { ["RobloxPlayerBeta"] = gamePts }), DiagLevel.Debug, gameDir);
+            var back = AirflowStore.Load("Sim GPU", gameDir);
+            string file = File.ReadAllText(Path.Combine(gameDir, "fan-curves.json"));
+            using var fromFile = new FakeFans().Make(new FanOptions { Mode = FanMode.Smart }, range: (30, 100), learned: back);
+            bool ok = why is null && file.Contains("\"game:RobloxPlayerBeta\"") && back.Curves is { Count: 1 }
+                      && back.GameCurves is { Count: 1 } g && g["robloxplayerbeta"].SequenceEqual(gamePts)
+                      && fromFile.CurveFor(ActivityKind.Gaming, "RobloxPlayerBeta").Percents.SequenceEqual(gamePts);
+            Check("Curve: a game's own curve saves as \"game:<name>\" beside the activities (which an older build skips) and loads back",
+                  ok, $"{why ?? "saved"}; activities {back.Curves?.Count}, games {back.GameCurves?.Count}");
+        }
+        finally { Directory.Delete(gameDir, true); }
+        Check("Tray number: whole degrees of the reading, three digits too, and none for no reading or an implausible one",
+              TrayNumber.Of(64.6) == "65" && TrayNumber.Of(104.2) == "104" && TrayNumber.Of(null) is null && TrayNumber.Of(double.NaN) is null
+              && TrayNumber.Of(-3) is null && TrayNumber.Of(400) is null,
+              $"64.6 -> {TrayNumber.Of(64.6)}, 104.2 -> {TrayNumber.Of(104.2)}, NaN -> {TrayNumber.Of(double.NaN) ?? "none"}");
         // 0 RPM ends on power averaged over a few seconds, not one second's: a 121 W spike started the fans at 39 °C (2026-11-19).
         var spikeFans = new FakeFans();
         using (var fc = spikeFans.Make(gamingOpts with { SmartIdleStop = true, SmartIdleStopBelowC = 40, SmartIdleStopGapC = 3 }, range: (30, 100)))

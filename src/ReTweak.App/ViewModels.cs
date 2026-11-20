@@ -96,6 +96,8 @@ public sealed class MainViewModel : Observable, IDisposable
     public AppSettings Settings => _settings;
     public AlertSeverity WorstSeverity => _worst;
     /// <summary>Short status line for the tray tooltip.</summary>
+    /// <summary>The tray icon's temperature: Auto's input (what the fans follow), else the hotspot, else the core.</summary>
+    public double? TrayTempC { get; private set; }
     public string TrayText => $"ReTweak · {Status}" + (HasConnector && ConnectorWatts != "-" ? $" · connector {ConnectorWatts}" : "");
     /// <summary>Raised on the UI thread when the worst alert or the connector reading changes.</summary>
     public event Action? StatusChanged;
@@ -466,6 +468,7 @@ public sealed class MainViewModel : Observable, IDisposable
 
     private void UpdateFans(GpuSnapshot s, FanStatus? status, ServiceStatus? svc)
     {
+        TrayTempC = status?.SourceTempC ?? s.HotspotC ?? s.CoreTempC;
         // No fans: the tray's refresh still (it came after an early return once, review 2026-11-03).
         if (_fan is null || status is not { } st)
         {
