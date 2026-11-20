@@ -54,6 +54,7 @@ public sealed partial class MainWindow : Window
         FanChart.SizeChanged += (_, _) => DrawFanCurve();
         PowerChart.SizeChanged += (_, _) => RedrawCharts();
         VoltChart.SizeChanged += (_, _) => RedrawCharts();
+        FanHistoryChart.SizeChanged += (_, _) => RedrawCharts();
 
         if (OperatingSystem.IsWindows())
         {
@@ -550,20 +551,23 @@ public sealed partial class MainWindow : Window
         if (!IsVisible) return; // nothing to draw while hidden in the tray
         var o = ViewModel.AlertOptions;
         double peak = ViewModel.PowerHistory.Count > 0 ? ViewModel.PowerHistory.Max(p => p.V) : 0;
-        Draw(PowerChart, ViewModel.PowerHistory, 0, Math.Max(50, peak * 1.2), []);
+        Draw(PowerChart, [(ViewModel.PowerHistory, Palette.Info)], 0, Math.Max(50, peak * 1.2), [], MainViewModel.HistorySeconds);
         // Never an empty or upside-down scale: a critical-low threshold at 12.4 V or more made min reach max (divide by zero).
-        Draw(VoltChart, ViewModel.VoltHistory, o.CriticalLowVolts - 0.2, Math.Max(12.4, o.WarnLowVolts + 0.2), [o.WarnLowVolts, o.CriticalLowVolts]);
+        Draw(VoltChart, [(ViewModel.VoltHistory, Palette.Info)], o.CriticalLowVolts - 0.2, Math.Max(12.4, o.WarnLowVolts + 0.2),
+             [o.WarnLowVolts, o.CriticalLowVolts], MainViewModel.HistorySeconds);
+        // °C and % share one scale from 0: 100 fits the fans and a normal card, and a hotter peak raises it (clamped, the
+        // very peak the chart is for drew flat along the top, review 2026-11-20).
+        double hottest = ViewModel.HotspotHistory.Concat(ViewModel.CoreHistory).Select(p => p.V).DefaultIfEmpty(0).Max();
+        Draw(FanHistoryChart, [(ViewModel.HotspotHistory, Palette.Warn), (ViewModel.CoreHistory, Palette.Ok), (ViewModel.FanHistory, Palette.Info)],
+             0, Math.Max(100, hottest * 1.1), [], MainViewModel.FanHistorySeconds, gapSeconds: 2.5 * MainViewModel.FanHistoryStepSeconds);
     }
 
     /// <summary>Elements of a history chart, created once per canvas and then only moved.</summary>
-    private sealed class HistoryChart(Line[] thresholds, Polyline line)
-    {
-        public Line[] Thresholds { get; } = thresholds;
-        public Polyline Line { get; } = line;
-    }
+    private sealed record HistoryChart(Line[] Thresholds, Avalonia.Controls.Shapes.Path[] Lines);
     private readonly Dictionary<Canvas, HistoryChart> _historyCharts = [];
 
-    private void Draw(Canvas canvas, IReadOnlyList<(double T, double V)> data, double min, double max, double[] thresholds)
+    private void Draw(Canvas canvas, IReadOnlyList<(IReadOnlyList<(double T, double V)> Data, IBrush Brush)> series, double min, double max,
+                      double[] thresholds, double spanSeconds, double gapSeconds = double.PositiveInfinity)
     {
         double w = canvas.Bounds.Width, h = canvas.Bounds.Height;
         if (w <= 0 || h <= 0) return;
@@ -572,10 +576,10 @@ public sealed partial class MainWindow : Window
         {
             canvas.Children.Clear();
             var lines = thresholds.Select((_, i) => Rule(0, 0, 0, 0, i == 0 ? Palette.Warn : Palette.Critical, 1, 4, 4)).ToArray();
-            var poly = new Polyline { Stroke = Palette.Info, StrokeThickness = 2, StrokeJoin = PenLineJoin.Round };
+            var polys = series.Select(x => new Avalonia.Controls.Shapes.Path { Stroke = x.Brush, StrokeThickness = 2, StrokeJoin = PenLineJoin.Round }).ToArray();
             foreach (var l in lines) canvas.Children.Add(l);
-            canvas.Children.Add(poly);
-            _historyCharts[canvas] = chart = new HistoryChart(lines, poly);
+            foreach (var p in polys) canvas.Children.Add(p);
+            _historyCharts[canvas] = chart = new HistoryChart(lines, polys);
         }
 
         double Y(double v) => h - Math.Clamp((v - min) / (max - min), 0, 1) * h;
@@ -586,13 +590,27 @@ public sealed partial class MainWindow : Window
             chart.Thresholds[i].EndPoint = new Point(w, Y(thresholds[i]));
         }
 
-        var points = new List<Point>();
-        if (data.Count >= 2)
+        // Now on the right edge, the same for every line: a sensor that stopped kept its last trace pinned there (review).
+        double now = Environment.TickCount64 / 1000.0;
+        for (int s = 0; s < series.Count; s++)
         {
-            double newest = data[^1].T; // on the right edge; the left edge is HistorySeconds before it
-            foreach (var (t, v) in data)
-                points.Add(new Point(w - (newest - t) / MainViewModel.HistorySeconds * w, Y(v)));
+            var geometry = new StreamGeometry();
+            using (var g = geometry.Open())
+            {
+                double? last = null;
+                bool open = false;
+                foreach (var (t, v) in series[s].Data)
+                {
+                    if (now - t > spanSeconds) continue;
+                    var at = new Point(w - (now - t) / spanSeconds * w, Y(v));
+                    // A gap in the readings (a sensor out, sleep) breaks the line instead of drawing across it.
+                    if (last is not double lt || t - lt > gapSeconds) { if (open) g.EndFigure(false); g.BeginFigure(at, false); open = true; }
+                    else g.LineTo(at);
+                    last = t;
+                }
+                if (open) g.EndFigure(false);
+            }
+            chart.Lines[s].Data = geometry; // one property change instead of a new element
         }
-        chart.Line.Points = points; // one property change instead of a new element
     }
 }

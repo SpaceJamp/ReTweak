@@ -181,6 +181,16 @@
                         <Canvas x:Name="FanChart" Height="230" Background="Transparent" IsHitTestVisible="{Binding FanControlsEnabled}"
                                 PointerPressed="FanChart_PointerPressed" PointerMoved="FanChart_PointerMoved"
                                 PointerReleased="FanChart_PointerReleased" PointerCaptureLost="FanChart_PointerCaptureLost" />
+                        <TextBlock Classes="label">
+                            <Run Text="Last 30 min · " />
+                            <Run Text="hotspot" Foreground="{x:Static local:Palette.Warn}" />
+                            <Run Text=" and " />
+                            <Run Text="core" Foreground="{x:Static local:Palette.Ok}" />
+                            <Run Text=" °C, " />
+                            <Run Text="fans" Foreground="{x:Static local:Palette.Info}" />
+                            <Run Text=" % (0-100)" />
+                        </TextBlock>
+                        <Canvas x:Name="FanHistoryChart" Height="90" Background="Transparent" />
                     </StackPanel>
                 </Grid>
             </Border>
