@@ -21,7 +21,8 @@ const string Usage = """
     ReTweak.Cli --import-settings <file>   settings from such a file (this PC's own are kept), alone
     ReTweak.Cli --import-gputweak <profile.xml>   a GPU Tweak III profile's fan curve into the Curve, alone
     add --debug to any of these for a full diagnostic log
-    ReTweak.Cli --version          build number and commit
+    ReTweak.Cli --version          build number and commit, and the license notice
+    ReTweak.Cli --license          the full license (PNC-1.2)
     ReTweak.Cli --security-check   audit ReTweak's files, autostart, PawnIO, data folders and Windows protections
     ReTweak.Cli --diagnostics-bundle [folder]   zip the logs, settings, connector CSVs and an environment summary
                                             (to the Desktop, or your home folder without one), as the app's "Save diagnostics"
@@ -67,6 +68,8 @@ if (args.Contains("--disclaimer"))
     Console.WriteLine(DisclaimerTerms.Title);
     Console.WriteLine();
     foreach (var (heading, body) in DisclaimerTerms.Sections) Console.WriteLine($"{heading}\n{body}\n");
+    // Accepting here agrees to the license too: say where to read it (the window has a button for it).
+    Console.WriteLine($"{License.Notice}\nThe full license: ReTweak.Cli --license (or the LICENSE file).\n");
     var current = AppSettings.Load().Settings;
     if (DisclaimerTerms.Accepted(current)) { Console.WriteLine("Already accepted."); return 0; }
     // Typed, at a terminal: never accepted by a script or a pipe.
@@ -83,6 +86,13 @@ if (args.Contains("--disclaimer"))
 if (args.Contains("--version"))
 {
     Console.WriteLine($"ReTweak {BuildInfo.Display}");
+    Console.WriteLine(License.Notice);
+    return 0;
+}
+if (args.Contains("--license"))
+{
+    Console.WriteLine(License.Text);
+    Console.WriteLine(License.Exceptions);
     return 0;
 }
 
@@ -369,8 +379,9 @@ static int RunFan(GpuMonitor monitor, string mode, string[] args, RunStart? run 
     bool followsWindow = follower?.FollowedPath is not null;
     if (!followsWindow && !DisclaimerTerms.Accepted(mine ?? settings))
     {
-        Console.WriteLine("The disclaimer hasn't been accepted: open ReTweak, or run ReTweak.Cli --disclaimer at a terminal. " +
-                          "The service then needs: sudo systemctl restart retweak");
+        // The service runs as root on root's own settings: its acceptance is root's (review, 2026-11-19).
+        Console.WriteLine("The disclaimer hasn't been accepted: open ReTweak, or run ReTweak.Cli --disclaimer at a terminal " +
+                          "(for the service on its own settings: sudo -H ReTweak.Cli --disclaimer). Then: sudo systemctl restart retweak");
         // Its own code: linux/retweak.service won't restart on it (RestartPreventExitStatus=3). With 1, Restart=on-failure
         // tried again every 5 s for good, systemd never gave up (review, 2026-11-09).
         return 3;
@@ -550,7 +561,7 @@ static class Args
     public static readonly string[] Known =
     [
         "--watch", "--alerts", "--log", "--duration", "--bench", "--simulate", "--replay", "--fans", "--fan", "--run", "--disclaimer",
-        "--settings", "--set", "--export-settings", "--import-settings", "--import-gputweak", "--debug", "--version", "--security-check",
+        "--settings", "--set", "--export-settings", "--import-settings", "--import-gputweak", "--debug", "--version", "--license", "--security-check",
         "--diagnostics-bundle", "--curve-report", "--hold-test",
     ];
 

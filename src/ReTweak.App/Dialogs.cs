@@ -22,6 +22,24 @@ internal static class Dialogs
         return w.ShowDialog(owner);
     }
 
+    /// <summary>A long text (the license) in a scrolling window with Close; the text can be selected and copied.</summary>
+    public static Task Document(Window owner, string title, string text)
+    {
+        var close = new Button { Content = "Close", IsDefault = true, IsCancel = true, MinWidth = 90, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+        DockPanel.SetDock(close, Dock.Bottom);
+        var w = new Window
+        {
+            Title = title, Width = 760, Height = 640, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new DockPanel
+            {
+                Margin = new Thickness(20),
+                Children = { close, new ScrollViewer { Content = new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap } } },
+            },
+        };
+        close.Click += (_, _) => w.Close();
+        return w.ShowDialog(owner);
+    }
+
     /// <summary>A small question window with two buttons; true for <paramref name="yes"/>, false for the other or closing it.</summary>
     public static async Task<bool> Ask(Window owner, string title, string text, string yes, string no)
     {

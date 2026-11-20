@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="using:ReTweak.App"
+        xmlns:core="using:ReTweak.Core"
         x:Class="ReTweak.App.MainWindow"
         x:DataType="local:MainViewModel"
         Width="1180" Height="900" MinWidth="960" MinHeight="560">
@@ -27,6 +28,12 @@
                     <Button Content="Settings" Click="Settings_Click" ToolTip.Tip="Settings" />
                 </StackPanel>
             </Grid>
+
+            <!-- The license, in plain view (PNC-1.2, 2026-11-19). -->
+            <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Text="{x:Static core:License.Notice}" Classes="caption" TextWrapping="Wrap" VerticalAlignment="Center" />
+                <HyperlinkButton Content="View license" Padding="0" Click="License_Click" VerticalAlignment="Center" />
+            </StackPanel>
 
             <!-- Active alerts -->
             <ItemsControl ItemsSource="{Binding Alerts}">

@@ -8,10 +8,11 @@ namespace ReTweak.Core;
 public static class DisclaimerTerms
 {
     public const string Title = "Disclaimer of Warranty and Limitation of Liability";
-    /// <summary>Raise when the terms change: everyone who accepted an older version is asked again.</summary>
-    public const int Version = 1;
+    /// <summary>Raise when the terms change: everyone who accepted an older version is asked again. 2: the PNC-1.2 license
+    /// (2026-11-19).</summary>
+    public const int Version = 2;
 
-    /// <summary>Numbered sections, shown in order. Sections 2 and 3 follow GNU GPL v3 sections 15 and 16.</summary>
+    /// <summary>Numbered sections, shown in order. Sections 2 and 3 follow the license's sections 11 and 12 (LICENSE).</summary>
     public static readonly (string Heading, string Body)[] Sections =
     [
         ("1. Nature of the software",
@@ -22,19 +23,23 @@ public static class DisclaimerTerms
          "ReTweak is provided \"AS IS\", without warranty of any kind, either expressed or implied, including, but not " +
          "limited to, the implied warranties of merchantability and fitness for a particular purpose, to the extent " +
          "permitted by applicable law. The entire risk as to the quality and performance of ReTweak is with you " +
-         "(GNU General Public License v3, Section 15)."),
+         "(the PNC-1.2 license, Section 11)."),
         ("3. Limitation of liability",
          "In no event, unless required by applicable law, shall the author or any contributor be liable to you for " +
          "damages, including any general, special, incidental or consequential damages arising out of the use of or " +
          "inability to use ReTweak, including but not limited to loss of data, damage to hardware, or loss of profits, " +
-         "even if advised of the possibility of such damages (GNU General Public License v3, Section 16)."),
+         "even if advised of the possibility of such damages (the PNC-1.2 license, Section 12)."),
         ("4. Assumption of risk",
          "You assume full responsibility for your use of ReTweak and for every setting you choose, including verifying " +
          "that it is safe for your hardware. Changing these settings may void your hardware warranty. ReTweak is not " +
          "affiliated with, or endorsed by, NVIDIA, ASUS or any other hardware manufacturer."),
-        ("5. Acceptance",
-         "By selecting \"I Agree\", you confirm that you have read and understood this notice and agree to be bound by " +
-         "its terms. If you do not agree, select \"Decline\": ReTweak will close without reading from or making any " +
+        ("5. License",
+         "ReTweak is © 2026 SpaceJamp and licensed for personal and non-commercial use only, under the Personal and " +
+         "Non-Commercial Use License (PNC-1.2), shown in full under Settings → License, by ReTweak.Cli --license and in the LICENSE file. Selling it, " +
+         "using it in or for a business, or using it to make money needs written permission from the author."),
+        ("6. Acceptance",
+         "By selecting \"I Agree\", you confirm that you have read and understood this notice and the license and agree " +
+         "to be bound by their terms. If you do not agree, select \"Decline\": ReTweak will close without reading from or making any " +
          "change to your hardware."),
     ];
 

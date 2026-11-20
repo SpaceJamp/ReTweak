@@ -20,6 +20,7 @@ internal static class Disclaimer
         var read = new CheckBox { Content = "I have read and understand this notice." };
         var accept = new Button { Content = "I Agree", IsDefault = true, IsEnabled = false, MinWidth = 110, HorizontalContentAlignment = HorizontalAlignment.Center };
         var quit = new Button { Content = "Decline", IsCancel = true, MinWidth = 110, HorizontalContentAlignment = HorizontalAlignment.Center };
+        var viewLicense = new HyperlinkButton { Content = "View license (PNC-1.2)", VerticalAlignment = VerticalAlignment.Center };
         read.IsCheckedChanged += (_, _) => accept.IsEnabled = read.IsChecked == true;
         var terms = new StackPanel { Spacing = 12 };
         foreach (var (heading, text) in DisclaimerTerms.Sections)
@@ -50,7 +51,15 @@ internal static class Disclaimer
                         Child = new ScrollViewer { MaxHeight = 380, Content = terms },
                     },
                     read,
-                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { quit, accept } },
+                    new Grid
+                    {
+                        ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+                        Children =
+                        {
+                            viewLicense,
+                            new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, [Grid.ColumnProperty] = 1, Children = { quit, accept } },
+                        },
+                    },
                 },
             },
         };
@@ -62,6 +71,7 @@ internal static class Disclaimer
             w.Close();
         }
         accept.Click += (_, _) => Answer(true);
+        viewLicense.Click += async (_, _) => await Dialogs.Document(w, "ReTweak license (PNC-1.2)", Core.License.Text);
         quit.Click += (_, _) => Answer(false);
         w.Closing += (_, _) => Answer(false); // the window's X is a no
         return w;

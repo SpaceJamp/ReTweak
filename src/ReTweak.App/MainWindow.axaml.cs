@@ -250,6 +250,9 @@ public sealed partial class MainWindow : Window
         _tray?.SetStatus(sev, text);
     }
 
+    private async void License_Click(object? sender, RoutedEventArgs e) =>
+        await Dialogs.Document(this, "ReTweak license (PNC-1.2)", Core.License.Text);
+
     private async void Settings_Click(object? sender, RoutedEventArgs e)
     {
         var saved = await new SettingsWindow(ViewModel.Settings, ViewModel.LogPath, ViewModel.SaveDiagnostics, ViewModel.PowerLimitInfo, ViewModel.ClockOffsetInfo, ViewModel.ResetLearning)

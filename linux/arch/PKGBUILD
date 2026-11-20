@@ -13,7 +13,7 @@ pkgrel=1
 pkgdesc="GPU monitoring, connector safety and fan control for NVIDIA cards"
 arch=(x86_64)
 url="https://github.com/SpaceJamp/ReTweak"
-license=(GPL-3.0-only)
+license=('LicenseRef-PNC-1.2' 'LGPL-2.1-or-later') # LGPL: PawnIO's NVIDIA module, embedded in ReTweak.Core
 # The libraries the self-contained build loads (NVML, then the window's Skia, Wayland and EGL); .NET itself is bundled.
 depends=(glibc gcc-libs icu nvidia-utils fontconfig wayland libxkbcommon libglvnd libdrm mesa glib2 polkit) # polkit: pkexec, which the window turns the service on with
 makedepends=(dotnet-sdk-10.0 git)

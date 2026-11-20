@@ -459,6 +459,8 @@ internal sealed class SettingsWindow : Window
                               assistNote, assist, Pairs((assistHot, assistMem), (assistGap, assistBoost), (assistHold, assistMargin)));
         var exportSettings = new Button { Content = "Export…" };
         var importSettings = new Button { Content = "Import…" };
+        var viewLicense = new Button { Content = "View license…" };
+        viewLicense.Click += async (_, _) => await Dialogs.Document(this, "ReTweak license (PNC-1.2)", Core.License.Text);
         var settingsFileButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { exportSettings, importSettings } };
         var settingsFileTypes = new[] { new FilePickerFileType("ReTweak settings") { Patterns = ["*.json"] } };
         exportSettings.Click += async (_, _) =>
@@ -501,6 +503,7 @@ internal sealed class SettingsWindow : Window
             Caption("Export saves your saved settings to a file: a backup, or to bring them to another PC (Windows or Linux). " +
                     "Import replaces them with a file's, checked first; this PC's disclaimer, log folder, diagnostics level and game folders stay."),
             Section("About"), Caption($"ReTweak {BuildInfo.Display}"),
+            Section("License"), Caption(Core.License.Notice), Caption(Core.License.Exceptions), viewLicense,
         ]);
         if (windows)
             items.AddRange([Section("Security"), Caption("Checks ReTweak's files, autostart, the PawnIO driver, data folders, known UAC-bypass entries, " +

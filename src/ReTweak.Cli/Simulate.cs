@@ -3427,6 +3427,15 @@ static class Simulate
     /// </summary>
     private static void SettingRulesCheck()
     {
+        // The license the app and the CLI show is the real one, filled in, and the disclaimer asks for it (2026-11-19).
+        string license = License.Text;
+        bool licenseShipped = license.Contains("Personal and Non-Commercial Use License (PNC-1.2)") && license.Contains("Copyright (c) 2026 SpaceJamp")
+                              && license.Contains("## 18. Acceptance") && !license.Contains("PLACEHOLDER") && !license.Contains("[INSERT")
+                              && !license.Contains("[STATE]");
+        string disclaimer = string.Join(" ", DisclaimerTerms.Sections.Select(x => x.Body));
+        bool disclaimerNamesIt = disclaimer.Contains("PNC-1.2") && !disclaimer.Contains("GNU General Public License") && DisclaimerTerms.Version >= 2;
+        Check("License: the full PNC-1.2 text ships in the build, filled in, and the disclaimer asks for it",
+              licenseShipped && disclaimerNamesIt, $"full text shipped {licenseShipped} ({license.Length} chars); disclaimer names it {disclaimerNamesIt}");
         bool flagNotValue = Args.Value(["--replay", "--debug"], "--replay") is null && Args.Value(["--replay", "run.csv"], "--replay") == "run.csv"
                             && Args.Value(["--set", "CoreClockOffsetMhz", "-100"], "--set", 2) == "-100";
         bool unknownCaught = Args.Unknown(["--fna", "50"]) == "--fna" && Args.Unknown(["--set", "CoreClockOffsetMhz", "-100", "--debug"]) is null;
