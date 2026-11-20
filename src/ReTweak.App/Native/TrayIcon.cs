@@ -80,6 +80,7 @@ internal sealed partial class TrayIcon : IDisposable
     /// show instead (the temperature, coloured by the alert); null or unreadable, the alert's logo.</summary>
     public void SetStatus(AlertSeverity worst, string tooltip, byte[]? badgePng = null)
     {
+        if (_disposed) return; // a late status after Dispose freed the badge twice (review)
         nint old = _badge;
         // A PNG icon resource: Windows Vista and up read PNG data here.
         _badge = badgePng is { Length: > 0 } png ? CreateIconFromResourceEx(png, (uint)png.Length, true, IconVersion, IconSize, IconSize, 0) : 0;

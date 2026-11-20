@@ -468,7 +468,9 @@ public sealed class MainViewModel : Observable, IDisposable
 
     private void UpdateFans(GpuSnapshot s, FanStatus? status, ServiceStatus? svc)
     {
-        TrayTempC = status?.SourceTempC ?? s.HotspotC ?? s.CoreTempC;
+        // Auto's input only as a real reading: in Curve style without a hotspot it's the core moved onto the curve's scale
+        // (+4 or +8 °C), which read hotter than any sensor (review, 2026-11-20).
+        TrayTempC = status is { SourceTempC: double src } && status.Axis == status.Input ? src : s.HotspotC ?? s.CoreTempC;
         // No fans: the tray's refresh still (it came after an early return once, review 2026-11-03).
         if (_fan is null || status is not { } st)
         {

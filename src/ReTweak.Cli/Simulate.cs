@@ -619,6 +619,11 @@ static class Simulate
             bool named = fc.Status.CurveGame == "RobloxPlayerBeta" && fc.LearnedCopy().GameCurves!.ContainsKey("RobloxPlayerBeta");
             Check("Curve: a busy listed game learns its own curve (named in the status and the save), Gaming's stays at the start",
                   own && gamingKept && named, $"own learned {own}, Gaming untouched {gamingKept}, named {named} ({fc.Status.CurveGame ?? "none"})");
+            // Still rendering with a browser in front (a second monitor): its own curve, not Gaming's (review, 2026-11-20).
+            for (int t = 0; t < 5; t++) { ownFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(52, 60, null, 60.5, 0.65, Activity: robloxBusy with { Fullscreen = false, ProcessName = "chrome" })); }
+            bool behind = fc.Status.CurveGame == "RobloxPlayerBeta";
+            Check("Curve: a listed game still busy behind another window keeps its own curve", behind, $"curve {fc.Status.CurveGame ?? "Gaming's"}");
+            for (int t = 0; t < 60; t++) { ownFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(52, 60, null, 60.5, 0.65, Activity: Game(t))); }
             var gameCurve = fc.CurveCopy(ActivityKind.Gaming, "RobloxPlayerBeta");
             for (int t = 0; t < 400; t++) { ownFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(52, 60, null, 60.5, 0.65, Activity: Game(t))); }
             bool shared = fc.Status.CurveGame is null && !fc.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(LearnedCurve.StartPercents);
