@@ -1,8 +1,10 @@
 # ReTweak
 
+> **Free for personal, non-commercial use** under the [PNC-1.2 license](LICENSE). Commercial use needs written permission.
+
 <img src="docs/icon.png" alt="ReTweak icon" width="96" align="right">
 
-A lightweight, open-source successor to ASUS GPU Tweak III for NVIDIA cards, for Windows and Linux. It watches the
+A lightweight, source-available successor to ASUS GPU Tweak III for NVIDIA cards, for Windows and Linux. It watches the
 **12V-2x6 power connector** pin by pin and warns early when something is going wrong, shows every temperature the card
 has (the RTX 50 hotspot included), and runs **Auto**, its own fan controller.
 
@@ -43,10 +45,10 @@ has (the RTX 50 hotspot included), and runs **Auto**, its own fan controller.
 ## Install
 
 > **Use at your own risk.** ReTweak changes fan speeds, the power limit and clock offsets, and can cut the power on its
-> own. It comes with no warranty (GPL v3), and its author isn't responsible for any damage or other harm. The first time
+> own. It comes with no warranty (see its [license](LICENSE)), and its author isn't responsible for any damage or other harm. The first time
 > the window opens (and again if these terms change), it asks you to accept this, and ReTweak doesn't start until you do.
 > The CLI's `--run` and `--fan` need it accepted too: in the window, or with `ReTweak.Cli --disclaimer` at a terminal
-> (type `I AGREE`). Until then the Linux service stops instead of restarting every 5 s: after accepting, `sudo systemctl restart retweak`.
+> (type `I AGREE`; `sudo -H ReTweak.Cli --disclaimer` for a service on its own settings). Until then the Linux service stops instead of restarting every 5 s: after accepting, `sudo systemctl restart retweak`.
 > Every answer is recorded in `disclaimer.log` next to `settings.json`, whatever the diagnostic log is set to.
 
 ### Windows
@@ -484,13 +486,18 @@ modified), the diagnostics zip is named `ReTweak-diagnostics-b<commits>-<date>.z
 
 ## License
 
-Copyright (C) 2026 SpaceJamp
+Copyright (c) 2026 SpaceJamp
 
-ReTweak is free software: you can redistribute it and/or modify it under the
-terms of the GNU General Public License as published by the Free Software
-Foundation, either version 3 of the License, or (at your option) any later
-version. It is distributed in the hope that it will be useful, but WITHOUT ANY
-WARRANTY; see [LICENSE](LICENSE) for the full terms.
+ReTweak is licensed under the **Personal and Non-Commercial Use License (PNC-1.2)**: free to use, study, change and
+share for personal, non-commercial use. Selling it, using it in or for a business, or using it to make money needs
+written permission. Modified versions you share must stay under the same license, with their source and a credit:
+"Based on software by SpaceJamp, licensed under PNC-1.2." Full terms: [LICENSE](LICENSE). For commercial licensing,
+open an issue at https://github.com/SpaceJamp/ReTweak/issues. The app shows the license on the dashboard, in Settings →
+License and in the first-run disclaimer; `ReTweak.Cli --license` prints it.
+
+Not under PNC-1.2: the Linux kernel module (`linux/retweak-hotspot`) stays GPL-2.0, as the kernel requires, and PawnIO's
+NVIDIA module (`src/ReTweak.Core/PawnIo`) is LGPL-2.1 ([its COPYING](src/ReTweak.Core/PawnIo/COPYING)). Releases
+published before this license stay under GPL-3.0.
 
 ReTweak is an independent project and is not affiliated with or endorsed by
 ASUS or NVIDIA. "GPU Tweak", "ROG" and "Astral" are trademarks of ASUSTeK

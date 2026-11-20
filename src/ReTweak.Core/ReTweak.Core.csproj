@@ -11,6 +11,8 @@
   <ItemGroup>
     <!-- Signed PawnIO module (LGPL-2.1); see PawnIo/README.md -->
     <EmbeddedResource Include="PawnIo\Nvidia.bin" LogicalName="ReTweak.Core.PawnIo.Nvidia.bin" />
+    <!-- The license the app and the CLI show (License.cs). -->
+    <EmbeddedResource Include="..\..\LICENSE" LogicalName="ReTweak.Core.LICENSE" />
   </ItemGroup>
 
 </Project>
