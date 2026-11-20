@@ -653,10 +653,6 @@ static class Simulate
                   ok, $"{why ?? "saved"}; activities {back.Curves?.Count}, games {back.GameCurves?.Count}");
         }
         finally { Directory.Delete(gameDir, true); }
-        Check("Tray number: whole degrees of the reading, three digits too, and none for no reading or an implausible one",
-              TrayNumber.Of(64.6) == "65" && TrayNumber.Of(104.2) == "104" && TrayNumber.Of(null) is null && TrayNumber.Of(double.NaN) is null
-              && TrayNumber.Of(-3) is null && TrayNumber.Of(400) is null,
-              $"64.6 -> {TrayNumber.Of(64.6)}, 104.2 -> {TrayNumber.Of(104.2)}, NaN -> {TrayNumber.Of(double.NaN) ?? "none"}");
         // 0 RPM ends on power averaged over a few seconds, not one second's: a 121 W spike started the fans at 39 °C (2026-11-19).
         var spikeFans = new FakeFans();
         using (var fc = spikeFans.Make(gamingOpts with { SmartIdleStop = true, SmartIdleStopBelowC = 40, SmartIdleStopGapC = 3 }, range: (30, 100)))

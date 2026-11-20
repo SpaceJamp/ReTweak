@@ -32,9 +32,6 @@ internal sealed partial class TrayIcon : IDisposable
     private nint _icon;
     // ReTweak's own tray icons (Assets/tray*.ico); 0 falls back to the stock Windows icons.
     private readonly nint _iconNormal, _iconWarning, _iconCritical;
-    private nint _badge; // the temperature icon made from PNG bytes, ours to free
-    /// <summary>The notification area's icon size in pixels (it depends on DPI).</summary>
-    public static int IconSize => GetSystemMetrics(SmCxSmIcon);
     private string _tip = "ReTweak";
     private bool _added, _disposed;
 
@@ -76,15 +73,10 @@ internal sealed partial class TrayIcon : IDisposable
         return LoadImage(0, path, ImageIcon, size, size, LrLoadFromFile);
     }
 
-    /// <summary>Updates the icon and tooltip to reflect the worst active alert. <paramref name="badgePng"/>: a picture to
-    /// show instead (the temperature, coloured by the alert); null or unreadable, the alert's logo.</summary>
-    public void SetStatus(AlertSeverity worst, string tooltip, byte[]? badgePng = null)
+    /// <summary>Updates the icon and tooltip to reflect the worst active alert.</summary>
+    public void SetStatus(AlertSeverity worst, string tooltip)
     {
-        if (_disposed) return; // a late status after Dispose freed the badge twice (review)
-        nint old = _badge;
-        // A PNG icon resource: Windows Vista and up read PNG data here.
-        _badge = badgePng is { Length: > 0 } png ? CreateIconFromResourceEx(png, (uint)png.Length, true, IconVersion, IconSize, IconSize, 0) : 0;
-        _icon = _badge != 0 ? _badge : worst switch
+        _icon = worst switch
         {
             AlertSeverity.Critical => _iconCritical != 0 ? _iconCritical : LoadIcon(0, IdiError),
             AlertSeverity.Warning => _iconWarning != 0 ? _iconWarning : LoadIcon(0, IdiWarning),
@@ -92,7 +84,6 @@ internal sealed partial class TrayIcon : IDisposable
         };
         _tip = tooltip.Length > 127 ? tooltip[..127] : tooltip;
         Notify(NimModify);
-        if (old != 0) DestroyIcon(old); // after the shell has the new one
     }
 
     /// <summary>A notification from the tray icon (a toast on Windows 10/11). Never throws.</summary>
@@ -179,7 +170,7 @@ internal sealed partial class TrayIcon : IDisposable
         if (_added) Notify(NimDelete);
         _disposed = true;
         DestroyWindow(_hwnd);
-        foreach (var icon in new[] { _iconNormal, _iconWarning, _iconCritical, _badge })
+        foreach (var icon in new[] { _iconNormal, _iconWarning, _iconCritical })
             if (icon != 0) DestroyIcon(icon); // LoadImage(LR_LOADFROMFILE) icons are ours to free
     }
 
@@ -237,9 +228,6 @@ internal sealed partial class TrayIcon : IDisposable
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern nint LoadImage(nint instance, string name, uint type, int cx, int cy, uint flags);
     [DllImport("user32.dll")] private static extern bool DestroyIcon(nint icon);
-    private const uint IconVersion = 0x00030000;
-    [DllImport("user32.dll")]
-    private static extern nint CreateIconFromResourceEx(byte[] bits, uint size, bool icon, uint version, int cx, int cy, uint flags);
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point pt);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint hwnd);
