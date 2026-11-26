@@ -3473,7 +3473,7 @@ static class Simulate
         Check("Readings: the junk from a driver reload (1,166,757 W, 251,721,853 %, 3,170,924 MHz) is refused, real ones kept",
               !Plausible.Watts(1166757.072) && !Plausible.Percent(251721853) && !Plausible.Mhz(3170924)
               && Plausible.Watts(0) && Plausible.Watts(575) && Plausible.Percent(0) && Plausible.Percent(100) && !Plausible.Percent(101)
-              && Plausible.Mhz(3090) && Plausible.Mhz(15001),
+              && Plausible.Mhz(3090) && Plausible.Mhz(15001) && !Plausible.Mhz(20000),
               $"1166757 W: {Plausible.Watts(1166757.072)}, 575 W: {Plausible.Watts(575)}, 101 %: {Plausible.Percent(101)}, 15001 MHz: {Plausible.Mhz(15001)}");
 
         // Curve style's input: a sudden rise (FurMark, 42 -> 67 °C in a second) jumps the average to the reading; a Roblox-sized
