@@ -2723,6 +2723,11 @@ static class Simulate
               FeedGame(11, "RobloxPlayerBeta", robloxPath) == ActivityKind.Gaming, $"{FeedGame(11, "RobloxPlayerBeta", robloxPath)}");
         Check("Games: anything from a Steam library is Gaming, even at 12% load",
               FeedGame(12, "cs2", steamPath) == ActivityKind.Gaming, $"{FeedGame(12, "cs2", steamPath)}");
+        const string wallpaperPath = @"C:\Program Files (x86)\Steam\steamapps\common\wallpaper_engine\wallpaper64.exe";
+        Check("Games: Wallpaper Engine from a Steam library isn't a game (its window is the desktop)",
+              FeedGame(12, "wallpaper64", wallpaperPath) != ActivityKind.Gaming
+              && ActivityClassifier.GameSource(["wallpaper64"], [], "wallpaper64", wallpaperPath) == "game list",
+              $"{FeedGame(12, "wallpaper64", wallpaperPath)}; listed: {ActivityClassifier.GameSource(["wallpaper64"], [], "wallpaper64", wallpaperPath)}");
 
         // Linux: no foreground window to ask about; a running process from a Steam library counts instead. A fake /proc with
         // command lines shaped like Steam's: its launcher (reaper) names the runtime and Proton before the game, and a Proton

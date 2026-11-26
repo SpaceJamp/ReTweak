@@ -14,8 +14,9 @@ internal static class Notifications
 
     /// <summary>User setting; in-app alerts are shown either way.</summary>
     public static bool Enabled { get; set; } = true;
-    private static readonly Dictionary<string, DateTime> _lastShown = [];
-    private static readonly TimeSpan Cooldown = TimeSpan.FromSeconds(30);
+    // Environment.TickCount64, not the wall clock: a clock set back (DST ending, a time sync) silenced alerts for up to an hour.
+    private static readonly Dictionary<string, long> _lastShown = [];
+    private const long CooldownMs = 30_000;
 
     /// <summary>A plain informational notification (e.g. "still running in the tray").</summary>
     public static void ShowInfo(string title, string text)
@@ -28,8 +29,9 @@ internal static class Notifications
     {
         if (!Enabled || (Tray is null && !OperatingSystem.IsLinux()) || a.Severity < AlertSeverity.Warning) return;
         string key = $"{a.Key}:{a.Severity}";
-        if (_lastShown.TryGetValue(key, out var last) && DateTime.Now - last < Cooldown) return;
-        _lastShown[key] = DateTime.Now;
+        long now = Environment.TickCount64;
+        if (_lastShown.TryGetValue(key, out long last) && now - last < CooldownMs) return;
+        _lastShown[key] = now;
         Send(a.Severity == AlertSeverity.Critical ? $"⚠ {a.Title}" : a.Title, a.Detail, a.Severity);
     }
 

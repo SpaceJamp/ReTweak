@@ -75,6 +75,9 @@ public sealed class ActivityClassifier
         "msrdc", // Remote Desktop and WSL's Linux windows: counted as Gaming when fullscreen (log, 2026-10-24)
     ];
 
+    /// <summary>Programs from a Steam library (or a game folder) that aren't games; the game list still overrides this.</summary>
+    private static readonly string[] SteamNotGames = ["wallpaper32", "wallpaper64"];
+
     private readonly Queue<ActivitySample> _recent = new();
     private ActivityKind _current = ActivityKind.Unknown, _candidate = ActivityKind.Unknown;
     private int _candidateFor;
@@ -102,6 +105,8 @@ public sealed class ActivityClassifier
     {
         if (IsListedGame(games, app)) return "game list";
         if (string.IsNullOrEmpty(path)) return null;
+        // Steam apps that aren't games: Wallpaper Engine's window is the desktop, so a click on it read as a game (2026-11-25).
+        if (SteamNotGames.Any(n => n.Equals(app, StringComparison.OrdinalIgnoreCase))) return null;
         // Every Steam library, on any drive, keeps its games in steamapps\common (steamapps/common on Linux).
         if (path.Replace('\\', '/').Contains("/steamapps/common/", StringComparison.OrdinalIgnoreCase)) return "Steam library";
         // A whole drive (Add folder can pick C:\) would make every program a game, a browser on YouTube included.

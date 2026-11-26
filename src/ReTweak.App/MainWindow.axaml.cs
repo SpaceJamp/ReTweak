@@ -18,7 +18,7 @@ public sealed partial class MainWindow : Window
     private bool _exiting, _toldAboutTray, _minimizedForNoTray;
     private AlertSeverity _traySeverity = (AlertSeverity)(-1);
     private string _trayText = "";
-    private DateTime _trayUpdated;
+    private long _trayUpdatedMs; // Environment.TickCount64: the wall clock can go back (DST, a time sync)
 
     public MainViewModel ViewModel { get; }
 
@@ -244,10 +244,10 @@ public sealed partial class MainWindow : Window
         // Severity changes go through immediately; tooltip-only changes at most every 2 s.
         var sev = ViewModel.WorstSeverity;
         string text = ViewModel.TrayText;
-        if (sev == _traySeverity && (text == _trayText || DateTime.Now - _trayUpdated < TimeSpan.FromSeconds(2))) return;
+        if (sev == _traySeverity && (text == _trayText || Environment.TickCount64 - _trayUpdatedMs < 2000)) return;
         _traySeverity = sev;
         _trayText = text;
-        _trayUpdated = DateTime.Now;
+        _trayUpdatedMs = Environment.TickCount64;
         _tray?.SetStatus(sev, text);
     }
 
