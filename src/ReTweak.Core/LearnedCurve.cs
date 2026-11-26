@@ -131,8 +131,19 @@ public sealed class CurveTuner
     private void ResetWindow(ActivityKind? activity, string? game = null) =>
         (_activity, _game, _ticks, _seconds, _tempSum, _powerSum) = (activity, game, 0, 0, 0, 0);
 
-    /// <summary>This tick's input averaged over <see cref="SmoothSeconds"/>; a non-number drops the average (null).</summary>
-    public double? Smooth(double rawC, double dt) => _inputC = double.IsFinite(rawC) ? Ema.Next(_inputC, rawC, dt, SmoothSeconds) : null;
+    /// <summary>
+    /// A rise this far above the average jumps it to the reading: FurMark took the hotspot 42 -> 67 °C in a second while the
+    /// average read 47, and the fans took 20 s to reach 59 % with the card over its target (log, 2026-11-25 21:03). Roblox's
+    /// bursts move it ~6 °C and stay smoothed; a fall always does.
+    /// </summary>
+    public const double SnapUpC = 8;
+
+    /// <summary>This tick's input averaged over <see cref="SmoothSeconds"/> (or the reading, on a rise of <see cref="SnapUpC"/>);
+    /// a non-number drops the average (null).</summary>
+    public double? Smooth(double rawC, double dt) =>
+        _inputC = !double.IsFinite(rawC) ? null
+                : _inputC is double avg && rawC - avg >= SnapUpC ? rawC
+                : Ema.Next(_inputC, rawC, dt, SmoothSeconds);
 
     /// <summary>
     /// One tick of <paramref name="activity"/>'s window. <paramref name="why"/>: what keeps this tick from counting (null: it

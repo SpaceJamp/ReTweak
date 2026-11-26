@@ -3469,6 +3469,24 @@ static class Simulate
               Plausible.Celsius(140) && Plausible.Celsius(0.5) && !Plausible.Celsius(0) && !Plausible.Celsius(-5) && !Plausible.Celsius(150)
               && NvidiaHotspot.Decode(0x40000000 | 140 * 256) == 140,
               $"140 °C: {Plausible.Celsius(140)}, 0 °C: {Plausible.Celsius(0)}, -5 °C: {Plausible.Celsius(-5)}, 150 °C: {Plausible.Celsius(150)}");
+        // The junk NVML returned with "success" during a driver update (log, 2026-11-24 21:02) is refused; real readings pass.
+        Check("Readings: the junk from a driver reload (1,166,757 W, 251,721,853 %, 3,170,924 MHz) is refused, real ones kept",
+              !Plausible.Watts(1166757.072) && !Plausible.Percent(251721853) && !Plausible.Mhz(3170924)
+              && Plausible.Watts(0) && Plausible.Watts(575) && Plausible.Percent(0) && Plausible.Percent(100) && !Plausible.Percent(101)
+              && Plausible.Mhz(3090) && Plausible.Mhz(15001),
+              $"1166757 W: {Plausible.Watts(1166757.072)}, 575 W: {Plausible.Watts(575)}, 101 %: {Plausible.Percent(101)}, 15001 MHz: {Plausible.Mhz(15001)}");
+
+        // Curve style's input: a sudden rise (FurMark, 42 -> 67 °C in a second) jumps the average to the reading; a Roblox-sized
+        // burst (+6 °C) and a fall stay smoothed over 15 s.
+        var jump = new CurveTuner(); for (int i = 0; i < 60; i++) jump.Smooth(42, 1);
+        double afterJump = jump.Smooth(67, 1) ?? 0;
+        var burst = new CurveTuner(); for (int i = 0; i < 60; i++) burst.Smooth(42, 1);
+        double afterBurst = burst.Smooth(48, 1) ?? 0;
+        var fall = new CurveTuner(); for (int i = 0; i < 60; i++) fall.Smooth(67, 1);
+        double afterFall = fall.Smooth(42, 1) ?? 0;
+        Check("Curve input: a jump of 8 °C or more is followed at once, a smaller burst and a fall stay smoothed",
+              afterJump == 67 && afterBurst is > 42 and < 44 && afterFall is > 64 and < 67,
+              $"42 -> 67: {afterJump:F1}, 42 -> 48: {afterBurst:F1}, 67 -> 42: {afterFall:F1}");
     }
 
     /// <summary>

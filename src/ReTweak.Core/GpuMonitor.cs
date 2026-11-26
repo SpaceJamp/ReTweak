@@ -168,8 +168,8 @@ public sealed class GpuMonitor : IDisposable
         Nvml.Utilization util = default;
         Nvml.Memory vram = default;
         uint? temp = Get(Timed("nvml.temperature", () => Nvml.DeviceGetTemperature(h, 0, out t)), t);
-        uint? core = Get(Timed("nvml.clock.graphics", () => Nvml.DeviceGetClockInfo(h, Nvml.ClockType.Graphics, out c)), c);
-        uint? mem = Get(Timed("nvml.clock.memory", () => Nvml.DeviceGetClockInfo(h, Nvml.ClockType.Memory, out m)), m);
+        uint? core = Get(Timed("nvml.clock.graphics", () => Nvml.DeviceGetClockInfo(h, Nvml.ClockType.Graphics, out c)), c) is uint cc && Plausible.Mhz(cc) ? cc : null;
+        uint? mem = Get(Timed("nvml.clock.memory", () => Nvml.DeviceGetClockInfo(h, Nvml.ClockType.Memory, out m)), m) is uint mc && Plausible.Mhz(mc) ? mc : null;
         int utilRc = Timed("nvml.utilization", () => Nvml.DeviceGetUtilizationRates(h, out util));
         int powerRc = Timed("nvml.power", () => Nvml.DeviceGetPowerUsage(h, out mw));
         int limitRc = Timed("nvml.power_limit", () => Nvml.DeviceGetEnforcedPowerLimit(h, out limitMw));
@@ -225,10 +225,10 @@ public sealed class GpuMonitor : IDisposable
             temp,
             core,
             mem,
-            utilRc == Nvml.Success ? util.Gpu : null,
-            utilRc == Nvml.Success ? util.Memory : null,
-            powerRc == Nvml.Success ? mw / 1000.0 : null,
-            limitRc == Nvml.Success ? limitMw / 1000.0 : null,
+            utilRc == Nvml.Success && Plausible.Percent(util.Gpu) ? util.Gpu : null,
+            utilRc == Nvml.Success && Plausible.Percent(util.Memory) ? util.Memory : null,
+            powerRc == Nvml.Success && Plausible.Watts(mw / 1000.0) ? mw / 1000.0 : null,
+            limitRc == Nvml.Success && Plausible.Watts(limitMw / 1000.0) ? limitMw / 1000.0 : null,
             fans.Count == d.FanCount ? fans : [], // all or none, as the RPMs: a failed read would shift fan 2's % to fan 1
             vramRc == Nvml.Success ? vram.Used : null,
             vramRc == Nvml.Success ? vram.Total : null,

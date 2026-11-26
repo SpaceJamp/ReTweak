@@ -38,6 +38,16 @@ public static class Plausible
 {
     /// <summary>Above 0 °C and below 150 °C (no GPU sensor reads 0 or less on a running card, and 150 is past any limit).</summary>
     public static bool Celsius(double c) => c is > 0 and < 150;
+
+    // While a driver update reloads it, NVML answered "success" with junk for ~15 s: 1,166,757 W, 251,721,853 % load,
+    // 3,170,924 MHz, and Auto took them as real (log, 2026-11-24 21:02). No card draws 2 kW, and no clock nears 50 GHz
+    // (GDDR7's memory clock reads 15,001 MHz in NVML).
+    /// <summary>A load from 0 to 100 %.</summary>
+    public static bool Percent(uint p) => p <= 100;
+    /// <summary>Power from 0 W to under 2,000 W.</summary>
+    public static bool Watts(double w) => w is >= 0 and < 2000;
+    /// <summary>A core or memory clock under 50,000 MHz.</summary>
+    public static bool Mhz(uint mhz) => mhz < 50_000;
 }
 
 /// <summary>One ASUS board temperature sensor; <see cref="Celsius"/> is null when absent or implausible.</summary>
