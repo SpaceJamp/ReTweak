@@ -45,10 +45,23 @@ public sealed record FanPoint(double TempC, int Percent);
 /// <param name="VrmMaxC">Hottest VRM board sensor (ASUS cards).</param>
 /// <param name="Activity">Load and foreground-app readings for activity detection (null: don't adapt).</param>
 /// <param name="FansStopped">Every fan reads 0 RPM and 0 %: at Auto's 0 RPM the fan speed is known (0 %) though the driver has them.</param>
+/// <param name="FanRpm">The fastest fan's RPM, or null without a reading: what the 0 RPM status says the driver is doing.</param>
 public readonly record struct FanTemps(double? CoreC, double? HotspotC = null, double? MemoryC = null, double? HotspotMaxC = null,
                                        double? PowerFraction = null, double? MemoryChipMaxC = null, double? VrmMaxC = null,
-                                       ActivitySample? Activity = null, bool FansStopped = false)
+                                       ActivitySample? Activity = null, bool FansStopped = false, int? FanRpm = null)
 {
+    /// <summary>
+    /// What the fans are doing while 0 RPM has handed them to the driver, which decides when they stop: it kept them at
+    /// ~500 RPM for minutes after a handover, and once spun them up to ~790 RPM at idle, under "driver can stop the fans"
+    /// (logs, 2026-11-23 and 11-26).
+    /// </summary>
+    public string DriverFans => FanRpm switch
+    {
+        > 0 and var rpm => $"the driver is still running the fans at {rpm} RPM",
+        0 => "fans stopped by the driver",
+        _ => "driver can stop the fans",
+    };
+
     /// <summary>The hotspot to make safety decisions on: the peak when known, else the average.</summary>
     public double? HotspotPeakC => HotspotMaxC ?? HotspotC;
 
@@ -58,7 +71,7 @@ public readonly record struct FanTemps(double? CoreC, double? HotspotC = null, d
             new ActivitySample(s.GpuUtilization, s.MemoryUtilization, s.DecoderUtilization, s.EncoderUtilization,
                                s.LoadFraction, fg.Fullscreen, fg.ProcessName, fg.ProcessPath),
             // Both readings must agree: a fan whose tach wire is loose reads 0 RPM while it spins (audit, 2026-10-29).
-            FansStopped: Stopped(s));
+            FansStopped: Stopped(s), FanRpm: s.FanRpms is { Count: > 0 } rpms ? (int)rpms.Max() : null);
 
     /// <summary>Every fan reads 0 RPM and 0 %: stopped (0 RPM). The driver's target still says its minimum (30 %) then.</summary>
     public static bool Stopped(GpuSnapshot s) =>

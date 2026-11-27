@@ -448,7 +448,7 @@ public sealed partial class FanController
                 // Stopped fans are a fan speed too (0 %): without these the model never saw its "no fan" end and read light
                 // loads 3-5 °C too cool (log, 2026-10-29). While they spin down after the handover, no lesson.
                 LearnModel(c, c.T.FansStopped ? 0 : null);
-                return Status = new(FanMode.Smart, null, $"Auto · 0 RPM, driver can stop the fans ({c.Input.Name} {c.Temp:F0} °C, back on at {c.BackOnC:F0} °C)", SourceTempC: c.Temp + c.ChartShiftC,
+                return Status = new(FanMode.Smart, null, $"Auto · 0 RPM, {c.T.DriverFans} ({c.Input.Name} {c.Temp:F0} °C, back on at {c.BackOnC:F0} °C)", SourceTempC: c.Temp + c.ChartShiftC,
                                     Activity: c.Activity, Why: FanWhy.ZeroRpm);
             }
         }

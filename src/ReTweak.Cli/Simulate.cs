@@ -689,6 +689,20 @@ static class Simulate
             Check("0 RPM: power the card won't report ends it at once (counted as moderate load), not after the average catches up",
                   stopped && !fc.ZeroRpmStopped, $"stopped {stopped}; after one tick without power still stopped {fc.ZeroRpmStopped}");
         }
+        // 0 RPM hands the fans to the driver, which decides when they stop: the status says what they're doing, not "can stop"
+        // while they audibly run (logs, 2026-11-23 and 11-26).
+        var spinFans = new FakeFans();
+        using (var fc = spinFans.Make(gamingOpts with { SmartIdleStop = true, SmartIdleStopBelowC = 40, SmartIdleStopGapC = 3 }, range: (30, 100)))
+        {
+            var idleNow = new ActivitySample(1, 2, 0, 0, 0.05, false, "explorer");
+            string At(int? rpm) { spinFans.Now += TimeSpan.FromSeconds(1); return fc.Tick(new FanTemps(34, 38, null, 38.5, 0.05, Activity: idleNow, FanRpm: rpm)).Text; }
+            for (int t = 0; t < 30; t++) At(500);
+            string spinning = At(790), stopped = At(0), unknown = At(null);
+            Check("0 RPM: the status says the driver is still running the fans while they spin, and when it has stopped them",
+                  fc.ZeroRpmStopped && spinning.Contains("still running the fans at 790 RPM") && stopped.Contains("fans stopped by the driver")
+                  && unknown.Contains("driver can stop the fans"),
+                  $"spinning: {spinning} | stopped: {stopped} | no reading: {unknown}");
+        }
         var sleepFans = new FakeFans();
         using (var fc = sleepFans.Make(gamingOpts with { SmartIdleStop = true, SmartIdleStopBelowC = 40, SmartIdleStopGapC = 3 }, range: (30, 100)))
         {
