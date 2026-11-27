@@ -703,6 +703,29 @@ static class Simulate
                   && unknown.Contains("driver can stop the fans"),
                   $"spinning: {spinning} | stopped: {stopped} | no reading: {unknown}");
         }
+        // The card's own fan stop keeps the fans at ~530 RPM from ~60 W (log, 2026-11-27): Auto takes them back after
+        // DriverStopWait, and hands over again only well under that power, where the driver does stop them.
+        var keptFans = new FakeFans();
+        using (var fc = keptFans.Make(gamingOpts with { SmartIdleStop = true, SmartIdleStopBelowC = 43, SmartIdleStopGapC = 2 }, range: (30, 100)))
+        {
+            var desk = new ActivitySample(10, 5, 0, 0, 0.15, false, "explorer");
+            void At(double power, int rpm) { keptFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(36, 39, null, 39.5, power, Activity: desk with { PowerFraction = power }, FanRpm: rpm)); }
+            At(0.15, 530);
+            bool handedOver = fc.ZeroRpmStopped;
+            int tookBackAfter = 0;
+            for (; tookBackAfter < 120 && fc.ZeroRpmStopped; tookBackAfter++) At(0.15, 530);
+            int? tookBackAt = fc.Status.Percent;
+            bool ours = !fc.ZeroRpmStopped && tookBackAt >= 30;
+            for (int t = 0; t < 180; t++) At(0.15, 530); // the same power, minutes on: not handed over again
+            bool keptAtSamePower = !fc.ZeroRpmStopped;
+            int toIdle = 0;
+            for (; toIdle < 60 && !fc.ZeroRpmStopped; toIdle++) At(0.09, 0); // ~36 W: the driver stops them here
+            for (int t = 0; t < 120; t++) At(0.09, 0);
+            Check("0 RPM: fans the driver keeps running after a handover are taken back, and handed over again only at lower power",
+                  handedOver && tookBackAfter is >= 44 and <= 47 && ours && keptAtSamePower && toIdle <= 15 && fc.ZeroRpmStopped,
+                  $"handed over {handedOver}; taken back after {tookBackAfter} s at {tookBackAt}%; same power 3 min later still ours {keptAtSamePower}; " +
+                  $"at lower power handed over after {toIdle} s, still stopped {fc.ZeroRpmStopped}");
+        }
         var sleepFans = new FakeFans();
         using (var fc = sleepFans.Make(gamingOpts with { SmartIdleStop = true, SmartIdleStopBelowC = 40, SmartIdleStopGapC = 3 }, range: (30, 100)))
         {

@@ -60,6 +60,15 @@ public sealed partial class FanController
     /// seconds (the light profiles' 20 s average took ~30 s at 35 % of the limit, review 2026-11-19).</summary>
     public const double ZeroRpmPowerSeconds = 5;
     private double? _zeroRpmPower;
+    /// <summary>
+    /// 0 RPM hands the fans to the driver, but the card's own fan stop decides: an RTX 5080 Astral stopped them under ~50 W
+    /// and kept them at ~530 RPM from ~60 W, under a "0 RPM" status (logs, 2026-11-23 to 11-27). Still turning this long
+    /// after a handover, Auto takes them back, and hands over again only under <see cref="DriverStopMargin"/> of that power.
+    /// </summary>
+    public static readonly TimeSpan DriverStopWait = TimeSpan.FromSeconds(45);
+    public const double DriverStopMargin = 0.85;
+    private TimeSpan? _handedOverAt;                     // the last handover, until the driver stops the fans
+    private double _driverRunsFrom = double.MaxValue;   // power (share of the limit) the driver kept the fans running at
     private int _ceilingTicks;       // + seconds over the ceiling at full fans, - seconds under it
     private bool _ceilingWarning;
 
@@ -438,7 +447,20 @@ public sealed partial class FanController
             double power = _zeroRpmPower ?? c.Power;
             _smartIdle = _smartIdle
                 ? c.Temp < c.BackOnC && power < 0.30 && others < -5
-                : c.Temp < c.StopBelowC && power < 0.25 && others < -10 && !(c.Now - _idleExitAt < TimeSpan.FromSeconds(60));
+                : c.Temp < c.StopBelowC && power < 0.25 && power < _driverRunsFrom * DriverStopMargin && others < -10
+                  && !(c.Now - _idleExitAt < TimeSpan.FromSeconds(60));
+            if (_smartIdle && !wasIdle) _handedOverAt = c.Now;
+            if (_smartIdle && _handedOverAt is TimeSpan handedAt)
+            {
+                if (c.T.FanRpm == 0) _handedOverAt = null; // stopped: the handover worked
+                else if (c.T.FanRpm > 0 && c.Now - handedAt >= DriverStopWait)
+                {
+                    _driverRunsFrom = Math.Min(_driverRunsFrom, power);
+                    (_smartIdle, _handedOverAt) = (false, null);
+                    Diag.Info(DiagCategory.Fan, "0 RPM: the driver kept the fans running; Auto takes them back",
+                              new { rpm = c.T.FanRpm, power = Math.Round(power, 3), handOverBelow = Math.Round(_driverRunsFrom * DriverStopMargin, 3) });
+                }
+            }
             if (wasIdle && !_smartIdle) _idleExitAt = c.Now;
             if (_smartIdle)
             {
