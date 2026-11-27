@@ -272,6 +272,9 @@ public sealed class ClockKnobs
     private readonly bool _inControl;
     private readonly Func<long> _ticks;
     private long _nextRetry;
+    // Until then a refusal is retried every 10 s, not 5 min: just after a wake the driver doesn't report the clock range yet,
+    // and the rated-boost cap stayed off for 5 minutes (log, 2026-11-26 14:03-14:08).
+    private long _fastRetryUntil;
     public ClockCapKnob Cap { get; }
     public ClockOffsetKnob Core { get; }
     public ClockOffsetKnob Memory { get; }
@@ -340,8 +343,10 @@ public sealed class ClockKnobs
         else if (capLeft) HoldCap(0, true, capSource, settings);
         // A positive offset held back while the cap was missing (after sleep, a driver reset) goes back on with it.
         if ((offsetHeldBack && Cap.Applied > 0) || offsetLeft) reapply();
-        // Refused (no clock range, or the driver says no): every 5 minutes, not 10 s, now that it's on by default.
-        if ((want is int asked && Cap.Applied != asked) || (want is null && Cap.Applied > 0)) _nextRetry = _ticks() + 300_000;
+        // Refused (no clock range, or the driver says no): every 5 minutes, not 10 s, now that it's on by default; every 10 s
+        // for the first minute after a wake.
+        if (((want is int asked && Cap.Applied != asked) || (want is null && Cap.Applied > 0)) && _ticks() >= _fastRetryUntil)
+            _nextRetry = _ticks() + 300_000;
     }
 
     /// <summary>After sleep the driver may have put the offsets and the cap back to its defaults: all written again.</summary>
@@ -350,6 +355,7 @@ public sealed class ClockKnobs
         Core.Forget();
         Memory.Forget();
         Cap.Forget();
+        (_nextRetry, _fastRetryUntil) = (0, _ticks() + 60_000);
     }
 
     private void HoldCap(int mhz, bool changed, string? source, AppSettings s) =>

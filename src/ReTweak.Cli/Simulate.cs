@@ -1386,6 +1386,28 @@ static class Simulate
                       $"cap writes before sleep {capRetries} (1 at start + 1 retry), after sleep {(reapplied ? "written again" : "not written")}; " +
                       $"driver error notice {notice ?? "none"}, event log read {logReads}x");
             }
+
+            // Waking from sleep, the driver refuses the cap for a few seconds (no clock range yet): it's back within 10 s of the
+            // driver answering, not 5 minutes later (log, 2026-11-26 14:03-14:08).
+            DateTime wakeWall = new(2026, 11, 26, 13, 59, 0, DateTimeKind.Utc);
+            var woke = new FakeCard(10) { RatedBoost = 2760 };
+            using (var control = new GpuControl(woke, new HeldClaim(), null, folder, () => wakeWall, () => ms, _ => []))
+            {
+                control.Apply(new AppSettings { CapAtRatedBoost = true });
+                var snap = new GpuSnapshot(DateTime.Now, new GpuInfo(10, "Simulated card", 0, 0, 0, 0), 40, null, null, null, null, 30, 360, [], null, null, null);
+                control.Tick(snap);
+                woke.RefuseCap = true;
+                wakeWall += TimeSpan.FromMinutes(4); // asleep
+                int backAfter = -1;
+                for (int t = 1; t <= 60 && backAfter < 0; t++)
+                {
+                    if (t == 6) woke.RefuseCap = false; // the driver answers again 5 s after the wake
+                    wakeWall += TimeSpan.FromSeconds(1); ms += 1000; control.Tick(snap);
+                    if (woke.Cap == 2760 && control.CoreClockCap == 2760) backAfter = t;
+                }
+                Check("Clocks: a cap refused just after waking from sleep is back within 10 s of the driver answering, not 5 minutes",
+                      backAfter is > 0 and <= 16, $"cap back {(backAfter > 0 ? $"{backAfter} s after the wake" : "not within 60 s")}");
+            }
         }
         finally { Directory.Delete(folder, recursive: true); }
     }
