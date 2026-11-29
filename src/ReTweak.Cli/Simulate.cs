@@ -703,6 +703,28 @@ static class Simulate
                   && unknown.Contains("driver can stop the fans"),
                   $"spinning: {spinning} | stopped: {stopped} | no reading: {unknown}");
         }
+        // A desktop burst takes the hotspot past back-on for a few seconds (1-9 s in the logs, 2026-11-23 to 11-28): the fans
+        // stay stopped. Over it for 10 s they come back, and 8 °C over it at once.
+        bool StaysStopped(double[] hotspots)
+        {
+            var burstFans = new FakeFans();
+            using var fc = burstFans.Make(gamingOpts with { SmartIdleStop = true, SmartIdleStopBelowC = 43, SmartIdleStopGapC = 2 }, range: (30, 100));
+            var desk = new ActivitySample(5, 3, 0, 0, 0.09, false, "explorer");
+            void At(double hot) { burstFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(hot - 4, hot, null, hot + 0.5, 0.09, Activity: desk, FanRpm: 0)); }
+            for (int t = 0; t < 30; t++) At(41);
+            if (!fc.ZeroRpmStopped) return false;
+            foreach (double h in hotspots) At(h);
+            return fc.ZeroRpmStopped;
+        }
+        // Auto's input is smoothed (~4 s at idle), so a reading reaches it a few seconds late: 25 s at 46 °C puts it over 45 °C
+        // for well over 10 s, 5 s at 60 °C takes it past 53 °C.
+        double[] burst8s = [.. Enumerable.Repeat(48.0, 8), .. Enumerable.Repeat(42.0, 20)];
+        double[] lasting = [.. Enumerable.Repeat(46.0, 25)];
+        double[] bigJump = [.. Enumerable.Repeat(60.0, 5)];
+        bool burstKept = StaysStopped(burst8s), lastingKept = StaysStopped(lasting), jumpKept = StaysStopped(bigJump);
+        Check("0 RPM: an 8 s burst past back-on keeps the fans stopped; 10 s over it brings them back, 8 °C over it at once",
+              burstKept && !lastingKept && !jumpKept,
+              $"8 s at 48 °C: {(burstKept ? "stopped" : "restarted")}; 25 s at 46 °C: {(lastingKept ? "stopped" : "restarted")}; 5 s at 60 °C: {(jumpKept ? "stopped" : "restarted")}");
         // The card's own fan stop keeps the fans at ~530 RPM from ~60 W (log, 2026-11-27): Auto takes them back after
         // DriverStopWait, and hands over again only well under that power, where the driver does stop them.
         var keptFans = new FakeFans();

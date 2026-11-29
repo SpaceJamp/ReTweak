@@ -67,6 +67,15 @@ public sealed partial class FanController
     /// </summary>
     public static readonly TimeSpan DriverStopWait = TimeSpan.FromSeconds(45);
     public const double DriverStopMargin = 0.85;
+    /// <summary>
+    /// 0 RPM brings the fans back once the input has been at the back-on temperature this long, not on the first second: a
+    /// desktop burst (30 -> 100 W for a few seconds) took the hotspot from ~42 to 45-51 °C and restarted the fans after 1-9 s
+    /// above it, 5.4 restarts an hour at idle (logs, 2026-11-23 to 11-28). A lasting load still ends 0 RPM by power.
+    /// </summary>
+    public const double BackOnAfterSeconds = 10;
+    /// <summary>This far over the back-on temperature, the fans come back at once.</summary>
+    public const double BackOnAtOnceC = 8;
+    private double _overBackOnSeconds;
     private TimeSpan? _handedOverAt;                     // the last handover, until the driver stops the fans
     private double _driverRunsFrom = double.MaxValue;   // power (share of the limit) the driver kept the fans running at
     private int _ceilingTicks;       // + seconds over the ceiling at full fans, - seconds under it
@@ -445,8 +454,10 @@ public sealed partial class FanController
             // Power averaged over ZeroRpmPowerSeconds: a one-second 121 W spike from a video started the fans at a 39 °C
             // average three times in 10 minutes (log, 2026-11-19).
             double power = _zeroRpmPower ?? c.Power;
+            _overBackOnSeconds = _smartIdle && c.Temp >= c.BackOnC ? _overBackOnSeconds + c.Dt : 0;
+            bool backOn = c.Temp >= c.BackOnC + BackOnAtOnceC || _overBackOnSeconds >= BackOnAfterSeconds;
             _smartIdle = _smartIdle
-                ? c.Temp < c.BackOnC && power < 0.30 && others < -5
+                ? !backOn && power < 0.30 && others < -5
                 : c.Temp < c.StopBelowC && power < 0.25 && power < _driverRunsFrom * DriverStopMargin && others < -10
                   && !(c.Now - _idleExitAt < TimeSpan.FromSeconds(60));
             if (_smartIdle && !wasIdle) _handedOverAt = c.Now;
