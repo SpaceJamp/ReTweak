@@ -2805,10 +2805,11 @@ static class Simulate
         Check("Games: anything from a Steam library is Gaming, even at 12% load",
               FeedGame(12, "cs2", steamPath) == ActivityKind.Gaming, $"{FeedGame(12, "cs2", steamPath)}");
         const string wallpaperPath = @"C:\Program Files (x86)\Steam\steamapps\common\wallpaper_engine\wallpaper64.exe";
-        Check("Games: Wallpaper Engine from a Steam library isn't a game (its window is the desktop)",
-              FeedGame(12, "wallpaper64", wallpaperPath) != ActivityKind.Gaming
+        const string wallpaperUiPath = @"C:\Program Files (x86)\Steam\steamapps\common\wallpaper_engine\bin\ui\wallpaperui.exe";
+        Check("Games: Wallpaper Engine from a Steam library isn't a game (its window is the desktop), nor its settings window",
+              FeedGame(12, "wallpaper64", wallpaperPath) != ActivityKind.Gaming && FeedGame(14, "wallpaperui", wallpaperUiPath) != ActivityKind.Gaming
               && ActivityClassifier.GameSource(["wallpaper64"], [], "wallpaper64", wallpaperPath) == "game list",
-              $"{FeedGame(12, "wallpaper64", wallpaperPath)}; listed: {ActivityClassifier.GameSource(["wallpaper64"], [], "wallpaper64", wallpaperPath)}");
+              $"{FeedGame(12, "wallpaper64", wallpaperPath)}; ui {FeedGame(14, "wallpaperui", wallpaperUiPath)}; listed: {ActivityClassifier.GameSource(["wallpaper64"], [], "wallpaper64", wallpaperPath)}");
 
         // Linux: no foreground window to ask about; a running process from a Steam library counts instead. A fake /proc with
         // command lines shaped like Steam's: its launcher (reaper) names the runtime and Proton before the game, and a Proton
@@ -3000,19 +3001,23 @@ static class Simulate
               $"after loading screen: {afterLoading}; after a 40 s alt-tab: {afterAltTab}; after 80 s on the desktop: {cls.Current}");
 
         // The hold counts from when a game was last seen, not its last busy second (review, 2026-11-03): a calm 2-minute lobby
-        // then an alt-tab still holds; a video right after a game is Video at once; a render after a game is Compute in 3 s.
+        // then an alt-tab still holds; a glance at a video during a game holds too, a minute of video is Video; a render after a
+        // game is Compute in 3 s.
         var calmLobby = new ActivityClassifier { Games = ["robloxplayerbeta"] };
         foreach (var s in Repeat(120, _ => S(15, 0.15, app: "RobloxPlayerBeta"))) calmLobby.Update(s);
         foreach (var s in Repeat(40, _ => S(10, 0.1, app: "chrome"))) calmLobby.Update(s);
         var toVideo = new ActivityClassifier();
         foreach (var s in Repeat(30, _ => S(80, 0.7, fs: true, app: "game"))) toVideo.Update(s);
-        foreach (var s in Repeat(20, _ => S(20, 0.35, dec: 5, app: "chrome"))) toVideo.Update(s);   // a video at 35 % power
+        foreach (var s in Repeat(20, _ => S(20, 0.35, dec: 5, app: "chrome"))) toVideo.Update(s);   // a video at 35 % power, 20 s
+        var afterGlance = toVideo.Current;
+        foreach (var s in Repeat(80, _ => S(20, 0.35, dec: 5, app: "chrome"))) toVideo.Update(s);   // on past the hold and the 15 s
         var toRender = new ActivityClassifier();
         foreach (var s in Repeat(30, _ => S(80, 0.7, fs: true, app: "game"))) toRender.Update(s);
         foreach (var s in Repeat(5, _ => S(97, 0.9, app: "blender"))) toRender.Update(s);
-        Check("Activity hold: a calm lobby then a 40 s alt-tab holds; a video after a game is Video; a render after a game is Compute in 5 s",
-              calmLobby.Current == ActivityKind.Gaming && toVideo.Current == ActivityKind.Video && toRender.Current == ActivityKind.Compute,
-              $"lobby then alt-tab: {calmLobby.Current}; game then video: {toVideo.Current}; game then render: {toRender.Current}");
+        Check("Activity hold: a calm lobby then a 40 s alt-tab holds; 20 s of video during a game holds, 100 s is Video; a render after a game is Compute in 5 s",
+              calmLobby.Current == ActivityKind.Gaming && afterGlance == ActivityKind.Gaming && toVideo.Current == ActivityKind.Video
+              && toRender.Current == ActivityKind.Compute,
+              $"lobby then alt-tab: {calmLobby.Current}; game then 20 s of video: {afterGlance}, 100 s: {toVideo.Current}; game then render: {toRender.Current}");
 
         // ---- strategy per activity ----
         var auto = new FanOptions { Mode = FanMode.Smart, SmartStyle = SmartStyle.Target };

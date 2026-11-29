@@ -78,7 +78,7 @@ public sealed class ActivityClassifier
     ];
 
     /// <summary>Programs from a Steam library (or a game folder) that aren't games; the game list still overrides this.</summary>
-    private static readonly string[] SteamNotGames = ["wallpaper32", "wallpaper64"];
+    private static readonly string[] SteamNotGames = ["wallpaper32", "wallpaper64", "wallpaperui"]; // ui: its settings window (2026-11-27)
 
     private readonly Queue<ActivitySample> _recent = new();
     private ActivityKind _current = ActivityKind.Unknown, _candidate = ActivityKind.Unknown;
@@ -212,7 +212,10 @@ public sealed class ActivityClassifier
         // only), and reads exactly 0 with nothing playing. A 1 % average fell short in 82 of 111 ten-second windows of a
         // real recording (2026-10-24), flipping to Desktop 13 times in 27 min; the fewest active seconds was 5 of 10.
         int decActive = _recent.Count(x => x.DecoderLoad >= 1);
-        if (decActive >= 3 && load < 50) return (ActivityKind.Video, $"video decoder active {decActive} of the last {_recent.Count} s");
+        // Not within a game's hold: playing Roblox beside a video, a glance at the video flipped Gaming -> Video -> Gaming 20
+        // times in 2 days, back within a minute each time (logs, 2026-11-26 to 11-28). A minute of video alone is Video.
+        bool gameHeld = _current == ActivityKind.Gaming && _sinceGame < GameHoldSeconds;
+        if (decActive >= 3 && load < 50 && !gameHeld) return (ActivityKind.Video, $"video decoder active {decActive} of the last {_recent.Count} s");
         // Short names (arc, vlc, mpv, kodi, plex) whole, longer ones as a prefix: matching anywhere in the name took
         // "arc" for StarCraft and Warcraft III. A prefix still catches mpc-hc64 and PotPlayerMini64.
         bool notGame = FullscreenNotGames.Any(a => a.Length <= 4
@@ -231,8 +234,8 @@ public sealed class ActivityClassifier
         // A game stays a game through loading screens, menus and alt-tabs until a minute after it was last seen: 37 of 63
         // drops to Desktop or Video lasted under 15 s, each swinging the target 65 -> 45 °C and back (log, 2026-10-31 to
         // 11-03). From when a game rule last matched (10 s averages), not the last busy second: that never held after a
-        // calm lobby, and a power spike a minute held it forever. After the video rule, so a video still wins, and
-        // after the rules that find a game, or holding would hide that it is still running.
+        // calm lobby, and a power spike a minute held it forever. After the rules that find a game, or holding would hide
+        // that it is still running; the video rule above gives way to it.
         if (_current == ActivityKind.Gaming && _sinceGame < GameHoldSeconds)
             return (ActivityKind.Gaming, $"{HeldWhy}{_sinceGame} s ago");
         // Held a minute after the decoder's last active second: steady playback (17 % load, 60 W throughout) read 0 % for
