@@ -419,6 +419,7 @@ public sealed partial class FanController : IDisposable
         if (_set(write) is { Result: not CardWriteResult.Ok } failed)
         {
             string error = failed.Text ?? "fan write failed";
+            bool held = _applied is not null; // before ResetHeld clears it
             _blocked = error;
             _blockedByPermission = failed.Result == CardWriteResult.NoPermission;
             _blockedAt = _clock();
@@ -427,7 +428,9 @@ public sealed partial class FanController : IDisposable
             _assisting = false;
             // A multi-fan write can fail halfway; undo the fans that did change. Here only (SetFanSpeed doesn't): an error with
             // fan 1 held at the new speed and fan 2 not left the caller thinking nothing was held (review, 2026-11-09).
-            _restorePending = _restore() is not null;
+            // Only fans ReTweak held "may still be at its speed": going to sleep, every write and restore fails with the fans
+            // the driver's already (0 RPM), and that warning showed until the wake (log, 2026-11-28 18:58-19:14).
+            _restorePending = _restore() is not null && held;
             if (_restorePending) _restoreRefusedAt = _clock();
             return Status = BlockedStatus(o, error);
         }

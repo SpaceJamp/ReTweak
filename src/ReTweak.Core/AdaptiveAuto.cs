@@ -60,6 +60,8 @@ public sealed class ActivityClassifier
         "blender", "python", "ffmpeg", "handbrake", "resolve", "comfyui", "ollama", "lmstudio", "stable",
         "octane", "redshift", "vray", "keyshot", "unreal", "furmark", "cinebench", "octanebench", "tensor",
         "topaz", "premiere", "afterfx", "mediaencoder", "obs64", "kdenlive", "whisper",
+        // Local AI and benchmarks: llama-server, trtexec and Bionic ran as "Gaming" by load, in 45-300 W bursts (log, 2026-11-26).
+        "llama", "koboldcpp", "vllm", "trtexec", "bionic",
     ];
 
     /// <summary>

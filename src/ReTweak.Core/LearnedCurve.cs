@@ -126,24 +126,33 @@ public sealed class CurveTuner
     public int Seconds => (int)_seconds;
 
     /// <summary>The curve's input and window start again: after a gap, a reset, a new scale or another mode.</summary>
-    public void Restart() { (_inputC, _powerSmooth) = (null, null); ResetWindow(null); }
+    public void Restart() { (_inputC, _powerSmooth, _riseSeconds) = (null, null, 0); ResetWindow(null); }
 
     private void ResetWindow(ActivityKind? activity, string? game = null) =>
         (_activity, _game, _ticks, _seconds, _tempSum, _powerSum) = (activity, game, 0, 0, 0, 0);
 
     /// <summary>
-    /// A rise this far above the average jumps it to the reading: FurMark took the hotspot 42 -> 67 °C in a second while the
-    /// average read 47, and the fans took 20 s to reach 59 % with the card over its target (log, 2026-11-25 21:03). Roblox's
-    /// bursts move it ~6 °C and stay smoothed; a fall always does.
+    /// A rise this far above the average, lasting <see cref="SnapAfterSeconds"/>, jumps it to the reading: FurMark took the
+    /// hotspot 42 -> 67 °C in a second while the average read 47, and the fans took 20 s to reach 59 % with the card over its
+    /// target (log, 2026-11-25 21:03). Roblox's bursts move it ~6 °C and stay smoothed; a fall always does.
     /// </summary>
     public const double SnapUpC = 8;
+    /// <summary>
+    /// How long a <see cref="SnapUpC"/> rise must last: snapping at once, local AI's few-second 45-300 W bursts (llama-server)
+    /// jumped the fans up and let them ramp down, 9 changes a minute and up to 42 (log, 2026-11-26).
+    /// </summary>
+    public const double SnapAfterSeconds = 5;
+    private double _riseSeconds;
 
-    /// <summary>This tick's input averaged over <see cref="SmoothSeconds"/> (or the reading, on a rise of <see cref="SnapUpC"/>);
-    /// a non-number drops the average (null).</summary>
-    public double? Smooth(double rawC, double dt) =>
-        _inputC = !double.IsFinite(rawC) ? null
-                : _inputC is double avg && rawC - avg >= SnapUpC ? rawC
-                : Ema.Next(_inputC, rawC, dt, SmoothSeconds);
+    /// <summary>This tick's input averaged over <see cref="SmoothSeconds"/> (or the reading, on a lasting rise of
+    /// <see cref="SnapUpC"/>); a non-number drops the average (null).</summary>
+    public double? Smooth(double rawC, double dt)
+    {
+        if (!double.IsFinite(rawC)) { _riseSeconds = 0; return _inputC = null; }
+        _riseSeconds = _inputC is double avg && rawC - avg >= SnapUpC ? _riseSeconds + dt : 0;
+        if (_riseSeconds >= SnapAfterSeconds) { _riseSeconds = 0; return _inputC = rawC; }
+        return _inputC = Ema.Next(_inputC, rawC, dt, SmoothSeconds);
+    }
 
     /// <summary>
     /// One tick of <paramref name="activity"/>'s window. <paramref name="why"/>: what keeps this tick from counting (null: it

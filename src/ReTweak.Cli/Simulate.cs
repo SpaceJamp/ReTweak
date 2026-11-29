@@ -3535,17 +3535,65 @@ static class Simulate
               && Plausible.Mhz(3090) && Plausible.Mhz(15001) && !Plausible.Mhz(20000),
               $"1166757 W: {Plausible.Watts(1166757.072)}, 575 W: {Plausible.Watts(575)}, 101 %: {Plausible.Percent(101)}, 15001 MHz: {Plausible.Mhz(15001)}");
 
-        // Curve style's input: a sudden rise (FurMark, 42 -> 67 °C in a second) jumps the average to the reading; a Roblox-sized
-        // burst (+6 °C) and a fall stay smoothed over 15 s.
+        // Curve style's input: a lasting rise (FurMark, 42 -> 67 °C and staying) jumps the average to the reading after 5 s; a
+        // few-second AI burst (+15 °C for 3 s), a Roblox-sized one (+6 °C) and a fall stay smoothed over 15 s.
         var jump = new CurveTuner(); for (int i = 0; i < 60; i++) jump.Smooth(42, 1);
-        double afterJump = jump.Smooth(67, 1) ?? 0;
+        double firstSecond = jump.Smooth(67, 1) ?? 0, afterJump = firstSecond;
+        for (int i = 1; i < 5; i++) afterJump = jump.Smooth(67, 1) ?? 0;
+        var aiBurst = new CurveTuner(); for (int i = 0; i < 60; i++) aiBurst.Smooth(42, 1);
+        double afterAi = 0;
+        for (int i = 0; i < 3; i++) afterAi = aiBurst.Smooth(57, 1) ?? 0;
+        afterAi = aiBurst.Smooth(42, 1) ?? 0;
         var burst = new CurveTuner(); for (int i = 0; i < 60; i++) burst.Smooth(42, 1);
         double afterBurst = burst.Smooth(48, 1) ?? 0;
         var fall = new CurveTuner(); for (int i = 0; i < 60; i++) fall.Smooth(67, 1);
         double afterFall = fall.Smooth(42, 1) ?? 0;
-        Check("Curve input: a jump of 8 °C or more is followed at once, a smaller burst and a fall stay smoothed",
-              afterJump == 67 && afterBurst is > 42 and < 44 && afterFall is > 64 and < 67,
-              $"42 -> 67: {afterJump:F1}, 42 -> 48: {afterBurst:F1}, 67 -> 42: {afterFall:F1}");
+        Check("Curve input: a rise of 8 °C or more lasting 5 s is followed, a 3 s burst, a smaller one and a fall stay smoothed",
+              firstSecond < 45 && afterJump == 67 && afterAi < 47 && afterBurst is > 42 and < 44 && afterFall is > 64 and < 67,
+              $"42 -> 67: {firstSecond:F1} after 1 s, {afterJump:F1} after 5 s; 3 s at 57: {afterAi:F1}; 42 -> 48: {afterBurst:F1}; 67 -> 42: {afterFall:F1}");
+
+        // Local AI and benchmarks count as Compute, not Gaming (llama-server, trtexec, Bionic in 45-300 W bursts, 2026-11-26).
+        ActivityKind KindOf(string app)
+        {
+            var c = new ActivityClassifier();
+            var last = ActivityKind.Unknown;
+            for (int i = 0; i < 20; i++) last = c.Update(new ActivitySample(60, 20, 0, 0, 0.5, false, app, null));
+            return last;
+        }
+        Check("Activity: local AI and benchmark programs (llama-server, trtexec, Bionic) are Compute",
+              KindOf("llama-server") == ActivityKind.Compute && KindOf("trtexec") == ActivityKind.Compute && KindOf("Bionic") == ActivityKind.Compute,
+              $"llama-server {KindOf("llama-server")}, trtexec {KindOf("trtexec")}, Bionic {KindOf("Bionic")}");
+
+        // Connector reads that fail as the PC goes to sleep and once after waking aren't "10 in a row" (2026-11-26/28); 10
+        // failures a moment apart still are.
+        var napAlerts = new AlertEngine();
+        var asleepAt = new DateTime(2026, 11, 28, 23, 58, 1, DateTimeKind.Utc);
+        for (int i = 0; i < 9; i++) napAlerts.Connector.ReadFailed(asleepAt.AddMilliseconds(100 * i));
+        napAlerts.Connector.ReadFailed(asleepAt.AddMinutes(16));
+        bool napQuiet = napAlerts.Active.Count == 0;
+        for (int i = 1; i < 10; i++) napAlerts.Connector.ReadFailed(asleepAt.AddMinutes(16).AddMilliseconds(100 * i));
+        Check("Connector: failed reads either side of sleep don't raise \"not responding\"; 10 in a row still do",
+              napQuiet && napAlerts.Active.Any(a => a.Key == "sensor"),
+              $"after sleep {(napQuiet ? "quiet" : "alert")}; 10 in a row then {(napAlerts.Active.Any(a => a.Key == "sensor") ? "alert" : "quiet")}");
+
+        // Going to sleep every write and restore fails with the fans already the driver's (0 RPM): no "may still be at
+        // ReTweak's last speed" (2026-11-28). Fans ReTweak held still get it.
+        var clockNow = TimeSpan.Zero;
+        bool fail = false;
+        var sleepy = new FanController(p => fail ? CardWrite.Failed("NVML error 999") : CardWrite.Ok, () => fail ? "NVML error 999" : null,
+                                       () => null, (30, 100), () => clockNow) { Options = new FanOptions { Mode = FanMode.Fixed, FixedPercent = 40 } };
+        FanStatus Step() { clockNow += TimeSpan.FromSeconds(1); return sleepy.Tick(new FanTemps(35)); }
+        Step();                                                     // ReTweak holds them at 40 %
+        fail = true;
+        sleepy.Options = new FanOptions { Mode = FanMode.Fixed, FixedPercent = 60 };
+        string whileHeld = Step().Text;                             // a write fails with the fans at ReTweak's speed
+        var released = new FanController(p => CardWrite.Failed("NVML error 999"), () => "NVML error 999", () => null, (30, 100), () => clockNow)
+                       { Options = new FanOptions { Mode = FanMode.Fixed, FixedPercent = 40 } };
+        clockNow += TimeSpan.FromSeconds(1);
+        string notHeld = released.Tick(new FanTemps(35)).Text;     // never held: the driver has them
+        Check("Fans: \"may still be at ReTweak's last speed\" only when ReTweak held them before the failed write",
+              whileHeld.Contains("may still be at ReTweak's last speed") && !notHeld.Contains("may still be") && notHeld.Contains("Fans are on automatic"),
+              $"held: {whileHeld} | not held: {notHeld}");
     }
 
     /// <summary>

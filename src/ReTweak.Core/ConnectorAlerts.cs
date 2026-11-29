@@ -11,6 +11,7 @@ public sealed class ConnectorAlerts
     private readonly AlertEngine _board;
     private readonly Queue<(TimeSpan T, double MinV, double MaxA)> _trend = new();
     private int _readFailures;
+    private DateTime _lastFailureUtc = DateTime.MinValue;
 
     internal ConnectorAlerts(AlertEngine board) => _board = board;
 
@@ -59,11 +60,17 @@ public sealed class ConnectorAlerts
         return (AlertSeverity)Math.Max((int)amps, Math.Max((int)low, (int)high));
     }
 
-    public void ReadFailed()
+    /// <param name="utcNow">The time of this failure (the wall clock by default, which runs on through sleep).</param>
+    public void ReadFailed(DateTime? utcNow = null)
     {
         lock (_board.Lock)
         {
             var o = _board.Options;
+            // Failures with sleep between them aren't "in a row": the chip stops answering as the PC goes to sleep and for a
+            // read after waking, which raised "not responding" at each wake and cleared it 2 s later (logs, 2026-11-26/28).
+            var now = utcNow ?? DateTime.UtcNow;
+            if (now - _lastFailureUtc > GpuControl.SleepGap) _readFailures = 0;
+            _lastFailureUtc = now;
             _readFailures++;
             var sev = _readFailures >= o.ReadFailuresForAlert ? AlertSeverity.Warning : AlertSeverity.None;
             // A connector alert in force can't clear without readings, so a power cut holds: said, not left to guess.
