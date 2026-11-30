@@ -3579,6 +3579,20 @@ static class Simulate
               firstSecond < 45 && afterJump == 67 && afterAi < 47 && afterBurst is > 42 and < 44 && afterFall is > 64 and < 67,
               $"42 -> 67: {firstSecond:F1} after 1 s, {afterJump:F1} after 5 s; 3 s at 57: {afterAi:F1}; 42 -> 48: {afterBurst:F1}; 67 -> 42: {afterFall:F1}");
 
+        // A 40 %+ load counts as a game only when the program in front makes it: dwm at 25 % plus a browser read as Gaming
+        // with no game running (2026-11-30). A windowed game doing the work still does, and an unknown share keeps the old rule.
+        ActivityKind AtLoad(string app, double? own)
+        {
+            var c = new ActivityClassifier();
+            var last = ActivityKind.Unknown;
+            for (int i = 0; i < 30; i++) last = c.Update(new ActivitySample(52, 20, 0, 0, 0.3, false, app, null, own));
+            return last;
+        }
+        Check("Activity: 52 % load is a game only when the program in front makes it (not dwm behind a browser or ReTweak)",
+              AtLoad("chrome", 8) != ActivityKind.Gaming && AtLoad("", 2) != ActivityKind.Gaming
+              && AtLoad("SomeGame", 50) == ActivityKind.Gaming && AtLoad("SomeGame", null) == ActivityKind.Gaming,
+              $"chrome at 8 %: {AtLoad("chrome", 8)}; ReTweak in front: {AtLoad("", 2)}; a windowed game at 50 %: {AtLoad("SomeGame", 50)}; share unknown: {AtLoad("SomeGame", null)}");
+
         // Local AI and benchmarks count as Compute, not Gaming (llama-server, trtexec, Bionic in 45-300 W bursts, 2026-11-26).
         ActivityKind KindOf(string app)
         {

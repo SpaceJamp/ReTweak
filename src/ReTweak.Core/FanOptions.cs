@@ -69,7 +69,9 @@ public readonly record struct FanTemps(double? CoreC, double? HotspotC = null, d
     public static FanTemps From(GpuSnapshot s, Interop.ForegroundApp fg) =>
         new(s.CoreTempC, s.HotspotC, s.MemoryTempC, s.HotspotMaxC, s.LoadFraction, s.MemoryChipMaxC, s.VrmMaxC,
             new ActivitySample(s.GpuUtilization, s.MemoryUtilization, s.DecoderUtilization, s.EncoderUtilization,
-                               s.LoadFraction, fg.Fullscreen, fg.ProcessName, fg.ProcessPath),
+                               s.LoadFraction, fg.Fullscreen, fg.ProcessName, fg.ProcessPath,
+                               // A program missing from the per-program loads used no GPU since the last snapshot.
+                               fg.Pid is int pid && s.ProgramLoads is { } loads ? (loads.TryGetValue(pid, out uint own) ? own : 0) : null),
             // Both readings must agree: a fan whose tach wire is loose reads 0 RPM while it spins (audit, 2026-10-29).
             FansStopped: Stopped(s), FanRpm: s.FanRpms is { Count: > 0 } rpms ? (int)rpms.Max() : null);
 

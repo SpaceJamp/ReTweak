@@ -4,8 +4,9 @@ using System.Runtime.InteropServices;
 namespace ReTweak.Core.Interop;
 
 /// <summary>The program in front: its process name and whether its window fills its monitor.</summary>
-/// <summary><paramref name="ProcessPath"/>: the program's full path, for game folders and Steam libraries; null if Windows won't say.</summary>
-public readonly record struct ForegroundApp(string? ProcessName, bool Fullscreen, string? ProcessPath = null)
+/// <summary><paramref name="ProcessPath"/>: the program's full path, for game folders and Steam libraries; null if Windows won't say.
+/// <paramref name="Pid"/>: its process id, to find its own share of the GPU (ReTweak's own window too, with no name).</summary>
+public readonly record struct ForegroundApp(string? ProcessName, bool Fullscreen, string? ProcessPath = null, int? Pid = null)
 {
     public static readonly ForegroundApp None = new(null, false);
 }
@@ -28,13 +29,14 @@ public static unsafe partial class Foreground
             nint hwnd = GetForegroundWindow();
             if (hwnd == 0) return ForegroundApp.None;
             GetWindowThreadProcessId(hwnd, out uint pid);
-            if (pid == 0 || pid == Environment.ProcessId) return ForegroundApp.None;
+            if (pid == 0) return ForegroundApp.None;
+            if (pid == Environment.ProcessId) return ForegroundApp.None with { Pid = (int)pid }; // ReTweak's own window: no app
             if (pid != _cachedPid)
             {
                 using var p = Process.GetProcessById((int)pid);
                 (_cachedPid, _cachedName, _cachedPath) = ((int)pid, p.ProcessName, ImagePath(pid));
             }
-            return new ForegroundApp(_cachedName, IsFullscreen(hwnd), _cachedPath);
+            return new ForegroundApp(_cachedName, IsFullscreen(hwnd), _cachedPath, (int)pid);
         }
         catch (Exception) { return ForegroundApp.None; } // process exited, access denied: not worth failing a tick
     }

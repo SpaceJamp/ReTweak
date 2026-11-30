@@ -21,8 +21,10 @@ public sealed record ActivityProfile(double TargetHotspotC, SmartPriority Priori
                                      int? CoreClockCapMhz = null);
 
 /// <summary>One second of the readings activity detection uses; any may be missing.</summary>
+/// <param name="ForegroundLoad">The program in front's own GPU share (%), or null when unknown.</param>
 public readonly record struct ActivitySample(double? GpuLoad, double? MemoryLoad, double? DecoderLoad, double? EncoderLoad,
-                                             double? PowerFraction, bool Fullscreen, string? ProcessName, string? ProcessPath = null);
+                                             double? PowerFraction, bool Fullscreen, string? ProcessName, string? ProcessPath = null,
+                                             double? ForegroundLoad = null);
 
 /// <summary>
 /// Works out what the user is doing from the last ~10 s of GPU readings and the foreground app.
@@ -79,6 +81,10 @@ public sealed class ActivityClassifier
 
     /// <summary>Programs from a Steam library (or a game folder) that aren't games; the game list still overrides this.</summary>
     private static readonly string[] SteamNotGames = ["wallpaper32", "wallpaper64", "wallpaperui"]; // ui: its settings window (2026-11-27)
+
+    /// <summary>A 40 %+ load counts as a game only if the program in front uses at least this much of the GPU itself (%):
+    /// a windowed Roblox used ~65 %.</summary>
+    public const double MinForegroundLoad = 15;
 
     private readonly Queue<ActivitySample> _recent = new();
     private ActivityKind _current = ActivityKind.Unknown, _candidate = ActivityKind.Unknown;
@@ -226,7 +232,10 @@ public sealed class ActivityClassifier
         // Any 40 %+ load left after Compute and Video is a game, steady or not. Requiring the power to swing dropped a
         // windowed game running steady at ~240 W to Desktop 13 times (log, 2026-10-26), and the Desktop target sent
         // the fans to 100 % for 10 minutes. Steady compute work is caught by the rules above.
-        if (load >= 40)
+        // Only when the program in front makes the load: the desktop compositor (dwm) at 25 % plus a browser and a video took
+        // the card to 52 % and read as a game with no game running (log, 2026-11-30 08:30). Its share unknown: as before.
+        double? ownLoad = _recent.Select(x => x.ForegroundLoad).OfType<double>().DefaultIfEmpty(double.NaN).Average() is var own && !double.IsNaN(own) ? own : null;
+        if (load >= 40 && !(ownLoad < MinForegroundLoad))
         {
             (LightListedGame, ListedGame) = (false, keptGame);
             return (ActivityKind.Gaming, swing >= 0.03 ? $"{load:F0}% load, power swinging ±{swing * 100:F0}%" : $"{load:F0}% load, steady");
