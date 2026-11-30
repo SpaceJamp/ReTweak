@@ -532,6 +532,9 @@ public sealed class MainViewModel : Observable, IDisposable
         bool autoUnelevated = st.Mode == FanMode.Driver && !TrustedPaths.IsElevated;
         FanStatus = autoUnelevated && _fan.Options.AutoAssist ? $"Automatic (driver). The safety net works with {AdminWord}." : st.Text;
         FanModel = ModelText(s, st);
+        // Why Auto picked this activity, so a wrong label shows at a glance instead of in the logs.
+        FanReason = st.Mode == FanMode.Smart && st.Activity != ActivityKind.Unknown && !string.IsNullOrEmpty(st.ActivityReason)
+            ? $"Why {st.Activity}: {st.ActivityReason}" : "";
         var inputs = new List<string> { "core" };
         if (s.HotspotC is not null) inputs.Add("hotspot + 4 sensors");
         if (s.MemoryChipsC is { Count: > 0 } chips) inputs.Add($"{chips.Count} memory chips");
@@ -564,6 +567,10 @@ public sealed class MainViewModel : Observable, IDisposable
         }
         FanChanged?.Invoke();
     }
+
+    private string _fanReason = "";
+    /// <summary>Auto's reason for the activity it picked ("Why Gaming: RobloxPlayerBeta (game list) at 17% load"); empty otherwise.</summary>
+    public string FanReason { get => _fanReason; private set => Set(ref _fanReason, value); }
 
     private string _fanModel = "";
     /// <summary>What the learned thermal model says the fans need, at this load, for the target and 5 °C above it; empty when off or not trusted yet.</summary>

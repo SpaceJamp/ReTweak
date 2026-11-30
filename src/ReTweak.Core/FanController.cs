@@ -254,7 +254,7 @@ public sealed partial class FanController : IDisposable
         {
             ZeroRpmZone = ZeroRpmZone, ZeroRpmStopped = ZeroRpmStopped, FailsafeActive = FailsafeActive,
             Input = _tickInput, Axis = _tickAxis, SmartTargetC = SmartTargetC, ChartTargetC = ChartTargetC, ChartCeilingC = ChartCeilingC,
-            CurveActivity = CurveActivity, CurveGame = CurveGame, Profile = SmartProfile,
+            CurveActivity = CurveActivity, CurveGame = CurveGame, Profile = SmartProfile, ActivityReason = _activity.Reason,
             // Also after a refused write or at 0 RPM: the curve Auto holds for the activity, not none (review, 2026-11-09).
             Curve = _options is { Mode: FanMode.Smart, SmartStyle: SmartStyle.Curve } ? CurveNow(CurveActivity, CurveGame) : null,
         };

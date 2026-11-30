@@ -473,4 +473,4 @@ public sealed record FanStatus(FanMode Mode, int? Percent, string Text, AlertSev
                                FanWhy Why = FanWhy.Driver, FanSensor? Sensor = null, FanInput? Input = null, FanInput? Axis = null,
                                double? SmartTargetC = null, double? ChartTargetC = null, double? ChartCeilingC = null,
                                ActivityKind CurveActivity = ActivityKind.Unknown, ActivityProfile? Profile = null, bool FailsafeActive = false,
-                               string? CurveGame = null);
+                               string? CurveGame = null, string? ActivityReason = null);

@@ -165,6 +165,8 @@
                             <Ellipse Width="10" Height="10" Fill="{Binding FanStatusBrush}" VerticalAlignment="Top" Margin="0,5,0,0" />
                             <TextBlock Grid.Column="1" Text="{Binding FanStatus}" TextWrapping="Wrap" />
                         </Grid>
+                        <TextBlock Text="{Binding FanReason}" Classes="caption" TextWrapping="Wrap"
+                                   IsVisible="{Binding FanReason, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                         <TextBlock Text="{Binding FanModel}" Classes="caption" TextWrapping="Wrap"
                                    IsVisible="{Binding FanModel, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                         <Button Content="Restart as administrator" Click="RestartElevated_Click" Classes="accent"

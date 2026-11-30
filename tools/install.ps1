@@ -221,7 +221,11 @@ try {
     $lnk.Save()
 
     Write-Host "Starting ReTweak from $target..."
-    Start-Process (Join-Path $target 'ReTweak.exe') -ArgumentList '--minimized'
+    # Through Start with Windows' task when it runs this copy: started here, it inherits the caller's environment, and from a
+    # sandboxed or packaged shell that was a stale %LocalAppData% (old settings, connector cut off) until a restart (2026-11-23).
+    $task = Get-ScheduledTask -TaskName ReTweak -TaskPath '\' -ErrorAction SilentlyContinue
+    if ($task -and $task.Actions[0].Execute -eq $exe) { Start-ScheduledTask -TaskName ReTweak -TaskPath '\' }
+    else { Start-Process $exe -ArgumentList '--minimized' }
     exit 0
 }
 catch {
