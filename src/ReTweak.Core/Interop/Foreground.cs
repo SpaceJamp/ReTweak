@@ -41,6 +41,30 @@ public static unsafe partial class Foreground
         catch (Exception) { return ForegroundApp.None; } // process exited, access denied: not worth failing a tick
     }
 
+    private static readonly Lock NameLock = new();
+    private static readonly Dictionary<int, (string? Name, long At)> Names = [];
+
+    /// <summary>
+    /// A process's name by id, or null if it's gone or not ours to read. Cached for a minute: the activity rules ask for every
+    /// program using the GPU each second. shortcut: a reused process id can show the old name for up to a minute, harmless
+    /// for telling a game from a render; key on the start time too if a name ever decides anything risky.
+    /// </summary>
+    public static string? NameOf(int pid)
+    {
+        long now = Environment.TickCount64;
+        lock (NameLock)
+            if (Names.TryGetValue(pid, out var hit) && now - hit.At < 60_000) return hit.Name;
+        string? name;
+        try { using var p = Process.GetProcessById(pid); name = p.ProcessName; }
+        catch (Exception) { name = null; } // exited, or not ours to read
+        lock (NameLock)
+        {
+            if (Names.Count > 256) Names.Clear();
+            Names[pid] = (name, now);
+        }
+        return name;
+    }
+
     private static readonly Lock ProcLock = new();
     private static readonly Dictionary<int, string?> ProcGames = []; // pid -> the Steam game path in its command line, or null
     private static string? _procRoot;

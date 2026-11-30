@@ -22,9 +22,10 @@ public sealed record ActivityProfile(double TargetHotspotC, SmartPriority Priori
 
 /// <summary>One second of the readings activity detection uses; any may be missing.</summary>
 /// <param name="ForegroundLoad">The program in front's own GPU share (%), or null when unknown.</param>
+/// <param name="Programs">Every program using the GPU, by name, with its share (%); null when unknown.</param>
 public readonly record struct ActivitySample(double? GpuLoad, double? MemoryLoad, double? DecoderLoad, double? EncoderLoad,
                                              double? PowerFraction, bool Fullscreen, string? ProcessName, string? ProcessPath = null,
-                                             double? ForegroundLoad = null);
+                                             double? ForegroundLoad = null, IReadOnlyDictionary<string, double>? Programs = null);
 
 /// <summary>
 /// Works out what the user is doing from the last ~10 s of GPU readings and the foreground app.
@@ -179,6 +180,19 @@ public sealed class ActivityClassifier
         string app = latest.ProcessName ?? "";
         bool fullscreen = latest.Fullscreen;
         string? computeApp = ComputeApps.FirstOrDefault(a => app.Contains(a, StringComparison.OrdinalIgnoreCase));
+        // The program in front's own GPU share over the window, null when unknown: the load and fullscreen rules count a game
+        // only when it makes the load (dwm at 25 % plus a browser read as Gaming with none running, log 2026-11-30 08:30).
+        double? ownLoad = Avg(x => x.ForegroundLoad);
+        bool frontIsWorking = !(ownLoad < MinForegroundLoad);
+        // A program on the compute list working in the background, by its own GPU share averaged over the window (missing
+        // seconds count as 0): llama-server behind a browser drew up to 290 W as Idle and Desktop (log, 2026-11-26).
+        var (bgCompute, bgLoad) = _recent.Any(x => x.Programs is not null)
+            ? _recent.SelectMany(x => x.Programs ?? new Dictionary<string, double>())
+                     .Where(kv => ComputeApps.Any(a => kv.Key.Contains(a, StringComparison.OrdinalIgnoreCase)))
+                     .GroupBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+                     .Select(g => (Name: g.Key, Load: g.Sum(kv => kv.Value) / _recent.Count))
+                     .OrderByDescending(x => x.Load).FirstOrDefault()
+            : default;
 
         // Busy by load or by power: Roblox drew 100-165 W at only 19-32 % GPU load, stayed "light" on Desktop's 40 °C
         // target and pinned the fans at 100 % (log, 2026-10-27 19:54-19:57).
@@ -209,6 +223,8 @@ public sealed class ActivityClassifier
             (ListedGame, _sinceListed) = (app, 0);
             return (ActivityKind.Gaming, $"{app} ({source}) at {load:F0}% load");
         }
+        // After the game list: a game in front stays Gaming while an AI tool idles or works beside it.
+        if (bgCompute is not null && bgLoad >= MinForegroundLoad) return (ActivityKind.Compute, $"{bgCompute} using {bgLoad:F0}% of the GPU");
         if (enc >= 20 && !fullscreen) return (ActivityKind.Compute, $"video encoder at {enc:F0}%");
         // Not from Gaming: a game still rendering at 99 % with another window in front turned into Compute after 15 s
         // and took Compute's settings (Hogwarts Legacy, 2026-10-27). Renders are still caught by name above.
@@ -228,14 +244,12 @@ public sealed class ActivityClassifier
             ? app.Equals(a, StringComparison.OrdinalIgnoreCase)
             : app.StartsWith(a, StringComparison.OrdinalIgnoreCase));
         // Not the listed game any more: a lobby's "light" stayed on another app at 40-44 % and gave it Desktop's profile (review).
-        if (fullscreen && load >= 25 && !notGame) { (LightListedGame, ListedGame) = (false, keptGame); return (ActivityKind.Gaming, $"fullscreen {app} at {load:F0}% load"); }
+        if (fullscreen && load >= 25 && !notGame && frontIsWorking) { (LightListedGame, ListedGame) = (false, keptGame); return (ActivityKind.Gaming, $"fullscreen {app} at {load:F0}% load"); }
         // Any 40 %+ load left after Compute and Video is a game, steady or not. Requiring the power to swing dropped a
         // windowed game running steady at ~240 W to Desktop 13 times (log, 2026-10-26), and the Desktop target sent
         // the fans to 100 % for 10 minutes. Steady compute work is caught by the rules above.
-        // Only when the program in front makes the load: the desktop compositor (dwm) at 25 % plus a browser and a video took
-        // the card to 52 % and read as a game with no game running (log, 2026-11-30 08:30). Its share unknown: as before.
-        double? ownLoad = _recent.Select(x => x.ForegroundLoad).OfType<double>().DefaultIfEmpty(double.NaN).Average() is var own && !double.IsNaN(own) ? own : null;
-        if (load >= 40 && !(ownLoad < MinForegroundLoad))
+        // Only when the program in front makes the load (frontIsWorking): dwm and a browser at 52 % weren't a game.
+        if (load >= 40 && frontIsWorking)
         {
             (LightListedGame, ListedGame) = (false, keptGame);
             return (ActivityKind.Gaming, swing >= 0.03 ? $"{load:F0}% load, power swinging ±{swing * 100:F0}%" : $"{load:F0}% load, steady");

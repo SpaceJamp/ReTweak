@@ -42,11 +42,7 @@ public sealed class FanMinute
     private readonly Dictionary<int, double> _programs = [];
     private int _programTicks;
     /// <summary>Looks up a program's name by process id (null if gone). Replaceable for the simulation.</summary>
-    public Func<int, string?> ProgramName { get; init; } = pid =>
-    {
-        try { using var p = System.Diagnostics.Process.GetProcessById(pid); return p.ProcessName; }
-        catch (Exception) { return null; } // exited, or not ours to read
-    };
+    public Func<int, string?> ProgramName { get; init; } = Interop.Foreground.NameOf;
 
     /// <summary>Adds one tick; returns the summary when a minute has passed since the first tick of this one.</summary>
     public FanMinuteSummary? Add(TimeSpan now, GpuSnapshot s, FanStatus st, bool failsafe, double? targetC)

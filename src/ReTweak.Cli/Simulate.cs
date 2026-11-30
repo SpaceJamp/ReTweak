@@ -3593,6 +3593,28 @@ static class Simulate
               && AtLoad("SomeGame", 50) == ActivityKind.Gaming && AtLoad("SomeGame", null) == ActivityKind.Gaming,
               $"chrome at 8 %: {AtLoad("chrome", 8)}; ReTweak in front: {AtLoad("", 2)}; a windowed game at 50 %: {AtLoad("SomeGame", 50)}; share unknown: {AtLoad("SomeGame", null)}");
 
+        // By process too: a compute program working in the background is Compute (llama-server behind a browser read as Idle,
+        // 2026-11-26), but not while it idles or with a listed game in front; a fullscreen window counts as a game only if it
+        // does the GPU work itself.
+        ActivityKind With(string app, double load, double? own, Dictionary<string, double>? programs, bool fullscreen = false)
+        {
+            var c = new ActivityClassifier { Games = ["robloxplayerbeta"] };
+            var last = ActivityKind.Unknown;
+            for (int i = 0; i < 30; i++) last = c.Update(new ActivitySample(load, 10, 0, 0, load / 150, fullscreen, app, null, own, programs));
+            return last;
+        }
+        var llamaBusy = new Dictionary<string, double> { ["llama-server"] = 30, ["chrome"] = 3 };
+        var llamaIdle = new Dictionary<string, double> { ["llama-server"] = 1, ["chrome"] = 3 };
+        ActivityKind behindChrome = With("chrome", 35, 3, llamaBusy), idleBehind = With("chrome", 8, 3, llamaIdle),
+                     withRoblox = With("RobloxPlayerBeta", 60, 40, llamaBusy),
+                     fsNoWork = With("SomeViewer", 30, 2, new() { ["dwm"] = 25 }, fullscreen: true),
+                     fsGame = With("SomeGame", 30, 28, new() { ["SomeGame"] = 28 }, fullscreen: true);
+        Check("Activity by process: background AI is Compute (not idle, not over a listed game); fullscreen counts only if it does the work",
+              behindChrome == ActivityKind.Compute && idleBehind != ActivityKind.Compute && withRoblox == ActivityKind.Gaming
+              && fsNoWork != ActivityKind.Gaming && fsGame == ActivityKind.Gaming,
+              $"llama-server at 30 % behind chrome: {behindChrome}; idle: {idleBehind}; with Roblox in front: {withRoblox}; " +
+              $"fullscreen at 2 % own: {fsNoWork}; fullscreen game at 28 %: {fsGame}");
+
         // Local AI and benchmarks count as Compute, not Gaming (llama-server, trtexec, Bionic in 45-300 W bursts, 2026-11-26).
         ActivityKind KindOf(string app)
         {
