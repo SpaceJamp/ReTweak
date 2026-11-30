@@ -152,6 +152,14 @@
                                 </ItemsPanelTemplate>
                             </ListBox.ItemsPanel>
                         </ListBox>
+                        <!-- Manual: Fixed mode with a live speed; off goes back to the mode before. -->
+                        <Grid ColumnDefinitions="Auto,*,40" ColumnSpacing="10" IsEnabled="{Binding FanControlsEnabled}">
+                            <ToggleSwitch IsChecked="{Binding ManualFans}" OnContent="Manual" OffContent="Manual"
+                                          AutomationProperties.Name="Manual fan control" />
+                            <Slider Grid.Column="1" Minimum="{Binding ManualMin}" Maximum="100" Value="{Binding ManualPercent}"
+                                    IsEnabled="{Binding ManualFans}" VerticalAlignment="Center" AutomationProperties.Name="Manual fan speed" />
+                            <TextBlock Grid.Column="2" Text="{Binding ManualPercent, StringFormat={}{0:F0} %}" VerticalAlignment="Center" />
+                        </Grid>
                         <!-- A Grid, not a horizontal StackPanel: the text wraps at the column's width, keeping "46 °C" together. -->
                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
                             <Ellipse Width="10" Height="10" Fill="{Binding FanStatusBrush}" VerticalAlignment="Top" Margin="0,5,0,0" />

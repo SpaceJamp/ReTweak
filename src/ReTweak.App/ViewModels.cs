@@ -17,6 +17,9 @@ public abstract class Observable : INotifyPropertyChanged
         field = value;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     }
+
+    /// <summary>Says a computed property changed.</summary>
+    protected void Raise(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
 public sealed class PinViewModel(int pin) : Observable
@@ -220,8 +223,56 @@ public sealed class MainViewModel : Observable, IDisposable
         {
             if (value < 0 || value == _fanModeIndex) return;
             Set(ref _fanModeIndex, value);
+            Raise(nameof(ManualFans));
             QuickChange(s => s with { Fans = s.Fans with { Mode = FanModeOrder[value] } });
             PollGpu(); // react now rather than in up to a second
+        }
+    }
+
+    // shortcut: the mode to go back to lives in memory; switched off after a restart in Manual, it goes to Auto.
+    private FanMode _manualFrom = FanMode.Smart;
+    private int _manualPercent;
+    private DispatcherTimer? _manualSave;
+
+    /// <summary>
+    /// Manual fan control (the dashboard's and the tray's switch): Fixed mode at <see cref="ManualPercent"/>, which still goes to
+    /// 100 % at a failsafe. Off goes back to the mode it was switched on from.
+    /// </summary>
+    public bool ManualFans
+    {
+        get => FanModeOrder[_fanModeIndex] == FanMode.Fixed;
+        set
+        {
+            if (value == ManualFans) return;
+            if (value) _manualFrom = FanModeOrder[_fanModeIndex];
+            FanModeIndex = Array.IndexOf(FanModeOrder, value ? FanMode.Fixed : _manualFrom == FanMode.Fixed ? FanMode.Smart : _manualFrom);
+        }
+    }
+
+    /// <summary>The slider's lowest speed: what the driver allows.</summary>
+    public int ManualMin => _fan?.Range.Min ?? 0;
+
+    /// <summary>Manual's speed (%): on the fans at once, saved once the slider has rested 0.4 s (not on every step of a drag).</summary>
+    public double ManualPercent
+    {
+        get => _manualPercent;
+        set
+        {
+            int percent = (int)Math.Round(Math.Clamp(value, ManualMin, 100));
+            if (percent == _manualPercent) return;
+            Set(ref _manualPercent, percent);
+            if (_fan is not null && ManualFans) _fan.Options = _fan.Options with { FixedPercent = percent };
+            if (_manualSave is null)
+            {
+                _manualSave = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+                _manualSave.Tick += (_, _) =>
+                {
+                    _manualSave.Stop();
+                    QuickChange(s => s with { Fans = s.Fans with { FixedPercent = _manualPercent } });
+                };
+            }
+            _manualSave.Stop();
+            _manualSave.Start();
         }
     }
     private string _fanChartLabel = "";
@@ -332,6 +383,8 @@ public sealed class MainViewModel : Observable, IDisposable
         if (_fan is not null)
         {
             Set(ref _fanModeIndex, Math.Max(0, Array.IndexOf(FanModeOrder, settings.Fans.Mode)), nameof(FanModeIndex));
+            Raise(nameof(ManualFans));
+            Set(ref _manualPercent, settings.Fans.FixedPercent, nameof(ManualPercent));
             FanChartLabel = settings.Fans.Mode switch
             {
                 FanMode.Smart => "Auto holds the target · the dot is now",
@@ -344,7 +397,7 @@ public sealed class MainViewModel : Observable, IDisposable
             {
                 FanMode.Smart => "Targets per activity, the ceiling and 0 RPM are in Settings.",
                 FanMode.Driver => "The safety net's thresholds are in Settings.",
-                FanMode.Fixed => "Set the speed in Settings.",
+                FanMode.Fixed => "Manual: set the speed with the slider. Failsafes still take the fans to 100 %.",
                 _ => "Drag the points on the chart. Input, ramping, 0 RPM and failsafes are in Settings.",
             };
         }

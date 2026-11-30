@@ -66,6 +66,13 @@
                         </Style>
                     </ListBox.Styles>
                 </ListBox>
+                <Grid ColumnDefinitions="Auto,*,40" ColumnSpacing="8" IsEnabled="{Binding FanControlsEnabled}">
+                    <ToggleSwitch IsChecked="{Binding ManualFans}" OnContent="Manual" OffContent="Manual"
+                                  AutomationProperties.Name="Manual fan control" />
+                    <Slider Grid.Column="1" Minimum="{Binding ManualMin}" Maximum="100" Value="{Binding ManualPercent}"
+                            IsEnabled="{Binding ManualFans}" VerticalAlignment="Center" AutomationProperties.Name="Manual fan speed" />
+                    <TextBlock Grid.Column="2" Text="{Binding ManualPercent, StringFormat={}{0:F0} %}" VerticalAlignment="Center" />
+                </Grid>
             </StackPanel>
 
             <ToggleSwitch x:Name="PowerCut" Content="{x:Static local:MainViewModel.CutLabel}" IsVisible="{Binding HasConnector}"
