@@ -3593,6 +3593,18 @@ static class Simulate
               && AtLoad("SomeGame", 50) == ActivityKind.Gaming && AtLoad("SomeGame", null) == ActivityKind.Gaming,
               $"chrome at 8 %: {AtLoad("chrome", 8)}; ReTweak in front: {AtLoad("", 2)}; a windowed game at 50 %: {AtLoad("SomeGame", 50)}; share unknown: {AtLoad("SomeGame", null)}");
 
+        // The front program's share is by name: Chrome's window process (pid 100) renders nothing, its GPU process (pid 200)
+        // does; a Store game's window belongs to ApplicationFrameHost (unknown); ReTweak's own window (no name) by pid.
+        var byPid = new Dictionary<int, uint> { [200] = 60, [300] = 4 };
+        var byName = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) { ["chrome"] = 60, ["ReTweak"] = 4 };
+        double? chromeShare = FanTemps.ForegroundShare(new("chrome", false, null, 100), byPid, byName);
+        double? storeShare = FanTemps.ForegroundShare(new("ApplicationFrameHost", false, null, 400), byPid, byName);
+        double? ownShare = FanTemps.ForegroundShare(new(null, false, null, 300), byPid, byName);
+        double? quietShare = FanTemps.ForegroundShare(new("explorer", false, null, 500), byPid, byName);
+        Check("Front program's GPU share: a browser's by name (window and GPU process differ), a Store app unknown, ReTweak by pid",
+              chromeShare == 60 && storeShare is null && ownShare == 4 && quietShare == 0,
+              $"chrome {chromeShare}, Store app {storeShare?.ToString() ?? "unknown"}, ReTweak {ownShare}, explorer {quietShare}");
+
         // By process too: a compute program working in the background is Compute (llama-server behind a browser read as Idle,
         // 2026-11-26), but not while it idles or with a listed game in front; a fullscreen window counts as a game only if it
         // does the GPU work itself.

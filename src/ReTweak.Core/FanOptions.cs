@@ -66,18 +66,33 @@ public readonly record struct FanTemps(double? CoreC, double? HotspotC = null, d
     public double? HotspotPeakC => HotspotMaxC ?? HotspotC;
 
     /// <summary>Everything fan control reads from one snapshot (the app and the CLI both use this).</summary>
-    public static FanTemps From(GpuSnapshot s, Interop.ForegroundApp fg) =>
-        new(s.CoreTempC, s.HotspotC, s.MemoryTempC, s.HotspotMaxC, s.LoadFraction, s.MemoryChipMaxC, s.VrmMaxC,
+    public static FanTemps From(GpuSnapshot s, Interop.ForegroundApp fg)
+    {
+        var programs = s.ProgramLoads?.Where(kv => kv.Value > 0)
+            .Select(kv => (Name: Interop.Foreground.NameOf(kv.Key), Load: (double)kv.Value)).Where(x => x.Name is not null)
+            .GroupBy(x => x.Name!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Sum(x => x.Load), StringComparer.OrdinalIgnoreCase);
+        return new(s.CoreTempC, s.HotspotC, s.MemoryTempC, s.HotspotMaxC, s.LoadFraction, s.MemoryChipMaxC, s.VrmMaxC,
             new ActivitySample(s.GpuUtilization, s.MemoryUtilization, s.DecoderUtilization, s.EncoderUtilization,
                                s.LoadFraction, fg.Fullscreen, fg.ProcessName, fg.ProcessPath,
-                               // A program missing from the per-program loads used no GPU since the last snapshot.
-                               fg.Pid is int pid && s.ProgramLoads is { } loads ? (loads.TryGetValue(pid, out uint own) ? own : 0) : null,
-                               s.ProgramLoads?.Where(kv => kv.Value > 0)
-                                   .Select(kv => (Name: Interop.Foreground.NameOf(kv.Key), Load: (double)kv.Value)).Where(x => x.Name is not null)
-                                   .GroupBy(x => x.Name!, StringComparer.OrdinalIgnoreCase)
-                                   .ToDictionary(g => g.Key, g => g.Sum(x => x.Load), StringComparer.OrdinalIgnoreCase)),
+                               ForegroundShare(fg, s.ProgramLoads, programs), programs),
             // Both readings must agree: a fan whose tach wire is loose reads 0 RPM while it spins (audit, 2026-10-29).
             FansStopped: Stopped(s), FanRpm: s.FanRpms is { Count: > 0 } rpms ? (int)rpms.Max() : null);
+    }
+
+    /// <summary>
+    /// The program in front's own GPU share (%), or null when unknown. By name, every process of it: a browser draws its window
+    /// in one process and the GPU work in another of the same name. A Store app's window belongs to ApplicationFrameHost,
+    /// which renders nothing: unknown. ReTweak's own window has no name: by its process id. A program missing from the loads
+    /// used no GPU since the last snapshot.
+    /// </summary>
+    public static double? ForegroundShare(Interop.ForegroundApp fg, IReadOnlyDictionary<int, uint>? byPid, IReadOnlyDictionary<string, double>? byName)
+    {
+        if (byPid is null || byName is null) return null;
+        if (fg.ProcessName is { } name)
+            return name.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase) ? null : byName.GetValueOrDefault(name);
+        return fg.Pid is int pid ? byPid.GetValueOrDefault(pid) : null;
+    }
 
     /// <summary>Every fan reads 0 RPM and 0 %: stopped (0 RPM). The driver's target still says its minimum (30 %) then.</summary>
     public static bool Stopped(GpuSnapshot s) =>

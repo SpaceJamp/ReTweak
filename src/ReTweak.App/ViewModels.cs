@@ -222,6 +222,8 @@ public sealed class MainViewModel : Observable, IDisposable
         set
         {
             if (value < 0 || value == _fanModeIndex) return;
+            // Into Fixed from any control (the Manual switch or the Fixed button): Manual off comes back here.
+            if (FanModeOrder[value] == FanMode.Fixed) _manualFrom = FanModeOrder[_fanModeIndex];
             Set(ref _fanModeIndex, value);
             Raise(nameof(ManualFans));
             QuickChange(s => s with { Fans = s.Fans with { Mode = FanModeOrder[value] } });
@@ -244,7 +246,6 @@ public sealed class MainViewModel : Observable, IDisposable
         set
         {
             if (value == ManualFans) return;
-            if (value) _manualFrom = FanModeOrder[_fanModeIndex];
             FanModeIndex = Array.IndexOf(FanModeOrder, value ? FanMode.Fixed : _manualFrom == FanMode.Fixed ? FanMode.Smart : _manualFrom);
         }
     }
