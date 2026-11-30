@@ -86,6 +86,16 @@ public sealed class ActivityClassifier
     /// <summary>A 40 %+ load counts as a game only if the program in front uses at least this much of the GPU itself (%):
     /// a windowed Roblox used ~65 %.</summary>
     public const double MinForegroundLoad = 15;
+    /// <summary>The desktop itself: its GPU use is never a game's.</summary>
+    private static readonly string[] DesktopPrograms = ["dwm", "explorer", "ReTweak"];
+
+    /// <summary>The program using the GPU most over the last ~10 s ("chrome using 30% of the GPU"), or null; for the reason.</summary>
+    public string? Busiest { get; private set; }
+    private string? _busiestName;
+
+    /// <summary><see cref="Reason"/>, naming the program busiest on the GPU when the reason doesn't already: what's doing it,
+    /// clicked into or not (the dashboard's "Why" line).</summary>
+    public string Explained => _busiestName is { } name && !Reason.Contains(name, StringComparison.OrdinalIgnoreCase) ? $"{Reason} · {Busiest}" : Reason;
 
     private readonly Queue<ActivitySample> _recent = new();
     private ActivityKind _current = ActivityKind.Unknown, _candidate = ActivityKind.Unknown;
@@ -184,15 +194,21 @@ public sealed class ActivityClassifier
         // only when it makes the load (dwm at 25 % plus a browser read as Gaming with none running, log 2026-11-30 08:30).
         double? ownLoad = Avg(x => x.ForegroundLoad);
         bool frontIsWorking = !(ownLoad < MinForegroundLoad);
-        // A program on the compute list working in the background, by its own GPU share averaged over the window (missing
-        // seconds count as 0): llama-server behind a browser drew up to 290 W as Idle and Desktop (log, 2026-11-26).
-        var (bgCompute, bgLoad) = _recent.Any(x => x.Programs is not null)
-            ? _recent.SelectMany(x => x.Programs ?? new Dictionary<string, double>())
-                     .Where(kv => ComputeApps.Any(a => kv.Key.Contains(a, StringComparison.OrdinalIgnoreCase)))
-                     .GroupBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
-                     .Select(g => (Name: g.Key, Load: g.Sum(kv => kv.Value) / _recent.Count))
-                     .OrderByDescending(x => x.Load).FirstOrDefault()
-            : default;
+        // Every program's own GPU share averaged over the window (missing seconds count as 0), busiest first.
+        var shares = _recent.SelectMany(x => x.Programs ?? new Dictionary<string, double>())
+                            .GroupBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+                            .Select(g => (Name: g.Key, Load: g.Sum(kv => kv.Value) / _recent.Count))
+                            .OrderByDescending(x => x.Load).ToList();
+        (_busiestName, Busiest) = shares.FirstOrDefault(x => x.Load >= 5).Name is { } top
+            ? (top, $"{top} using {shares[0].Load:F0}% of the GPU") : (null, null);
+        // A program on the compute list working in the background: llama-server behind a browser drew up to 290 W as Idle and
+        // Desktop (log, 2026-11-26).
+        var (bgCompute, bgLoad) = shares.FirstOrDefault(x => ComputeApps.Any(a => x.Name.Contains(a, StringComparison.OrdinalIgnoreCase)));
+        // The busiest program that isn't the desktop, a browser or a player: a game rendering behind another window (a second
+        // monitor, a click into Discord) still makes the load a game; dwm and a browser alone don't.
+        var (worker, workerLoad) = shares.FirstOrDefault(x => !DesktopPrograms.Contains(x.Name, StringComparer.OrdinalIgnoreCase)
+                                                              && !FullscreenNotGames.Any(n => x.Name.StartsWith(n, StringComparison.OrdinalIgnoreCase)));
+        bool loadIsAGame = frontIsWorking || workerLoad >= MinForegroundLoad;
 
         // Busy by load or by power: Roblox drew 100-165 W at only 19-32 % GPU load, stayed "light" on Desktop's 40 °C
         // target and pinned the fans at 100 % (log, 2026-10-27 19:54-19:57).
@@ -248,10 +264,11 @@ public sealed class ActivityClassifier
         // Any 40 %+ load left after Compute and Video is a game, steady or not. Requiring the power to swing dropped a
         // windowed game running steady at ~240 W to Desktop 13 times (log, 2026-10-26), and the Desktop target sent
         // the fans to 100 % for 10 minutes. Steady compute work is caught by the rules above.
-        // Only when the program in front makes the load (frontIsWorking): dwm and a browser at 52 % weren't a game.
-        if (load >= 40 && frontIsWorking)
+        // Only when a program that isn't the desktop makes the load (loadIsAGame): dwm and a browser at 52 % weren't a game.
+        if (load >= 40 && loadIsAGame)
         {
             (LightListedGame, ListedGame) = (false, keptGame);
+            if (!frontIsWorking && worker is not null) return (ActivityKind.Gaming, $"{worker} using {workerLoad:F0}% of the GPU, not in front");
             return (ActivityKind.Gaming, swing >= 0.03 ? $"{load:F0}% load, power swinging ±{swing * 100:F0}%" : $"{load:F0}% load, steady");
         }
         // A game stays a game through loading screens, menus and alt-tabs until a minute after it was last seen: 37 of 63

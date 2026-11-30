@@ -3593,6 +3593,21 @@ static class Simulate
               && AtLoad("SomeGame", 50) == ActivityKind.Gaming && AtLoad("SomeGame", null) == ActivityKind.Gaming,
               $"chrome at 8 %: {AtLoad("chrome", 8)}; ReTweak in front: {AtLoad("", 2)}; a windowed game at 50 %: {AtLoad("SomeGame", 50)}; share unknown: {AtLoad("SomeGame", null)}");
 
+        // A game rendering behind another window (clicked into chrome) still makes the load a game, and the reason names it;
+        // dwm and chrome alone at the same load don't. The busiest program is named even when the rule didn't need it.
+        ActivityClassifier Behind(Dictionary<string, double> programs, double load)
+        {
+            var c = new ActivityClassifier();
+            for (int i = 0; i < 30; i++) c.Update(new ActivitySample(load, 10, 0, 0, load / 150, false, "chrome", null, 2, programs));
+            return c;
+        }
+        var gameBehind = Behind(new() { ["SomeGame"] = 60, ["chrome"] = 2 }, 62);
+        var desktopOnly = Behind(new() { ["dwm"] = 25, ["chrome"] = 8 }, 52);
+        Check("Activity: a game busy behind another window is Gaming and named; dwm and chrome alone aren't, and the busiest is named",
+              gameBehind.Current == ActivityKind.Gaming && gameBehind.Explained.Contains("SomeGame")
+              && desktopOnly.Current != ActivityKind.Gaming && desktopOnly.Explained.Contains("dwm using 25% of the GPU"),
+              $"game behind chrome: {gameBehind.Current} ({gameBehind.Explained}); dwm + chrome: {desktopOnly.Current} ({desktopOnly.Explained})");
+
         // The front program's share is by name: Chrome's window process (pid 100) renders nothing, its GPU process (pid 200)
         // does; a Store game's window belongs to ApplicationFrameHost (unknown); ReTweak's own window (no name) by pid.
         var byPid = new Dictionary<int, uint> { [200] = 60, [300] = 4 };
