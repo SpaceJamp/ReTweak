@@ -50,7 +50,7 @@ public partial class App : Application
             if (Autostart.StartThroughTask())
             {
                 for (int i = 0; i < 60 && !TrayIcon.SignalRunningInstance(); i++) Thread.Sleep(250); // its window, up to 15 s
-                desktop.Shutdown();
+                ExitOnceRunning(desktop);
                 return;
             }
             _singleInstance = new Mutex(initiallyOwned: true, InstanceName, out first); // no task: run as you, as before
@@ -60,7 +60,7 @@ public partial class App : Application
         {
             if (OperatingSystem.IsWindows()) TrayIcon.SignalRunningInstance(); // bring the running copy to the front instead
             else AskToShow();
-            desktop.Shutdown();
+            ExitOnceRunning(desktop);
             return;
         }
 
@@ -90,6 +90,14 @@ public partial class App : Application
             if (notSaved is not null) MainViewModel.TellNotSaved(notSaved);
         }).Show();
     }
+
+    /// <summary>
+    /// Exits from startup once the main loop runs: shut down before it, the loop threw "the Dispatcher shut down" and every
+    /// second copy (another ReTweak running, or the admin copy started through the task) ended as a crash (Windows Error
+    /// Reporting, 2026-11-23 to 12-03).
+    /// </summary>
+    private static void ExitOnceRunning(IClassicDesktopStyleApplicationLifetime desktop) =>
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => desktop.Shutdown());
 
     private void Start(IClassicDesktopStyleApplicationLifetime desktop, AppSettings settings, bool minimized)
     {
