@@ -254,6 +254,12 @@ public sealed partial class MainWindow : Window
     private async void License_Click(object? sender, RoutedEventArgs e) =>
         await Dialogs.Document(this, "ReTweak license (PNC-1.2)", Core.License.Text);
 
+    // The release page in the browser (through Explorer, unelevated); UpdateCheck only ever gives one of this repo's.
+    private void Update_Click(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.UpdateUrl is { } url) TrustedPaths.OpenLink(new Uri(url));
+    }
+
     private async void Settings_Click(object? sender, RoutedEventArgs e)
     {
         var saved = await new SettingsWindow(ViewModel.Settings, ViewModel.LogPath, ViewModel.SaveDiagnostics, ViewModel.PowerLimitInfo, ViewModel.ClockOffsetInfo, ViewModel.ResetLearning)

@@ -3593,6 +3593,18 @@ static class Simulate
               && AtLoad("SomeGame", 50) == ActivityKind.Gaming && AtLoad("SomeGame", null) == ActivityKind.Gaming,
               $"chrome at 8 %: {AtLoad("chrome", 8)}; ReTweak in front: {AtLoad("", 2)}; a windowed game at 50 %: {AtLoad("SomeGame", 50)}; share unknown: {AtLoad("SomeGame", null)}");
 
+        // Update check: a newer "bNNN" release of this repo is reported with its page; the same or older build, a tag that
+        // isn't a build, a page elsewhere, or a build without a number (0) isn't.
+        static string Release(string tag, string url) => $$"""{"tag_name":"{{tag}}","html_url":"{{url}}","assets":[]}""";
+        const string page = "https://github.com/SpaceJamp/ReTweak/releases/tag/b400";
+        var newer = UpdateCheck.Newer(Release("b400", page), 386);
+        Check("Update check: a newer build's release is reported; the same build, a non-build tag, another site and build 0 aren't",
+              newer == (400, page) && UpdateCheck.Newer(Release("b386", page), 386) is null
+              && UpdateCheck.Newer(Release("v0.9.0-b203", page), 386) is null
+              && UpdateCheck.Newer(Release("b400", "https://evil.example/b400"), 386) is null
+              && UpdateCheck.Newer(Release("b400", page), 0) is null,
+              $"b400 over 386: {newer?.ToString() ?? "none"}");
+
         // A game rendering behind another window (clicked into chrome) still makes the load a game, and the reason names it;
         // dwm and chrome alone at the same load don't. The busiest program is named even when the rule didn't need it.
         ActivityClassifier Behind(Dictionary<string, double> programs, double load)

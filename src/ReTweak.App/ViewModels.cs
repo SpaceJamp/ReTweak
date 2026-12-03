@@ -357,6 +357,13 @@ public sealed class MainViewModel : Observable, IDisposable
         _timer.Tick += (_, _) => PollGpu();
         PollGpu(); // before the timer: a throw here left it polling a disposed monitor behind the error window (review)
         _timer.Start();
+        // A minute after start, then daily: is a newer build released? Windows only (the installer is).
+        if (OperatingSystem.IsWindows())
+        {
+            var updates = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+            updates.Tick += async (_, _) => { updates.Interval = TimeSpan.FromDays(1); await CheckForUpdate(); };
+            updates.Start();
+        }
         // Last: started before the control and Apply, a throw there left its thread reading a disposed monitor (review).
         _session.Start();
     }
@@ -566,6 +573,21 @@ public sealed class MainViewModel : Observable, IDisposable
             FanNeedsAdmin = false;
         }
         FanChanged?.Invoke();
+    }
+
+    private string _updateText = "";
+    /// <summary>"Build 400 available" once a newer release is found (the header's button); empty otherwise.</summary>
+    public string UpdateText { get => _updateText; private set => Set(ref _updateText, value); }
+    /// <summary>That release's page on GitHub, where its installer is attached.</summary>
+    public string? UpdateUrl { get; private set; }
+
+    private async Task CheckForUpdate()
+    {
+        if (await UpdateCheck.CheckAsync() is not var (build, url) || url == UpdateUrl) return;
+        UpdateUrl = url;
+        UpdateText = $"Build {build} available";
+        Diag.Info(DiagCategory.App, "update available", new { build, url });
+        Notifications.ShowInfo($"ReTweak build {build} is available", "Open ReTweak and click \"Build " + build + " available\" to download the installer.");
     }
 
     private string _fanReason = "";

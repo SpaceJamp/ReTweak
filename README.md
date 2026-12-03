@@ -53,8 +53,12 @@ has (the RTX 50 hotspot included), and runs **Auto**, its own fan controller.
 
 ### Windows
 
-ReTweak runs as administrator, so install it where only administrators can change it. You need the .NET 10 SDK and an
-NVIDIA driver:
+**Installer:** download `ReTweak-setup-b<build>.exe` from the [latest release](https://github.com/SpaceJamp/ReTweak/releases/latest)
+(its `.sha256` is beside it) and run it. It installs to `C:\Program Files\ReTweak`, and running a newer one updates. ReTweak
+checks for a newer release once a day and shows a "Build N available" button; it never downloads or runs anything itself.
+
+**From source:** ReTweak runs as administrator, so install it where only administrators can change it. You need the .NET
+10 SDK and an NVIDIA driver:
 
 ```bash
 powershell -ExecutionPolicy Bypass -File tools/install.ps1

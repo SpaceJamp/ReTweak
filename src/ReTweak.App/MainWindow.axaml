@@ -25,6 +25,9 @@
                             <TextBlock Text="{Binding Status}" />
                         </StackPanel>
                     </Border>
+                    <Button Content="{Binding UpdateText}" Click="Update_Click" Classes="accent"
+                            IsVisible="{Binding UpdateText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                            ToolTip.Tip="Opens the release page on GitHub; its installer is attached there" />
                     <Button Content="Settings" Click="Settings_Click" ToolTip.Tip="Settings" />
                 </StackPanel>
             </Grid>

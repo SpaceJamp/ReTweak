@@ -1,0 +1,41 @@
+# Builds the Windows installer (tools/installer/ReTweak.iss) for each published release and attaches it, with its SHA-256.
+name: Release installer
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write # to attach the installer to the release
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the build number counts commits (Directory.Build.props)
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish the app and the CLI (self-contained)
+        shell: pwsh
+        run: |
+          foreach ($p in 'ReTweak.App', 'ReTweak.Cli') {
+            dotnet publish "src/$p" -c Release -r win-x64 --self-contained true -o artifacts/publish -nologo
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
+          & $iscc "/DBuild=$(git rev-list --count HEAD)" tools/installer/ReTweak.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = Get-Item artifacts/installer/ReTweak-setup-b*.exe
+          "$((Get-FileHash $exe -Algorithm SHA256).Hash.ToLower())  $($exe.Name)" | Out-File -Encoding ascii "$($exe.FullName).sha256"
+      - name: Attach to the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" (Get-Item artifacts/installer/ReTweak-setup-b*) --clobber
