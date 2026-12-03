@@ -1467,6 +1467,42 @@ static class Simulate
                 Check("Clocks: a cap refused just after waking from sleep is back within 10 s of the driver answering, not 5 minutes",
                       backAfter is > 0 and <= 16, $"cap back {(backAfter > 0 ? $"{backAfter} s after the wake" : "not within 60 s")}");
             }
+
+            // A failing fan (fan 1 at 0 RPM while set to 40 %): the power goes to the driver's minimum and the core clock to
+            // 1,500 MHz. The readings alone never shut down; a failsafe held 30 s during that cut shuts Windows down, once.
+            var hotCard = new FakeCard(11);
+            var engine = new AlertEngine();
+            var cutFans = new FakeFans();
+            int shutdowns = 0;
+            DateTime fanWall = new(2026, 12, 3, 12, 0, 0, DateTimeKind.Utc);
+            using (var fc = cutFans.Make(new FanOptions { Mode = FanMode.Fixed, FixedPercent = 40 }, range: (30, 100)))
+            using (var control = new GpuControl(hotCard, new HeldClaim(), fc, folder, () => fanWall, () => ms, _ => [], () => { shutdowns++; return true; })
+                   { Connector = engine })
+            {
+                control.Apply(new AppSettings { CapAtRatedBoost = false });
+                GpuSnapshot At(double coreC, uint fan1Rpm) => new(DateTime.Now, new GpuInfo(11, "Simulated card", 0, 0, 0, 0), (uint)coreC, null, null, 50, 10,
+                                                                  200, 360, [40, 40], null, null, null, FanRpms: [fan1Rpm, 1000]);
+                void Run(int seconds, double coreC, uint fan1Rpm = 0)
+                {
+                    for (int t = 0; t < seconds; t++)
+                    {
+                        (ms, fanWall, cutFans.Now) = (ms + 1000, fanWall.AddSeconds(1), cutFans.Now + TimeSpan.FromSeconds(1));
+                        var snap = At(coreC, fan1Rpm);
+                        engine.Gpu.Process(snap);
+                        control.Tick(snap);
+                    }
+                }
+                Run(40, 60); // the fan's dead, the card's fine
+                bool cutDone = hotCard.Count("power 0") == 1 && hotCard.Cap == PowerCuts.FanCutCapMhz;
+                int shutdownsWhileCool = shutdowns;
+                Run(40, 95); // and now it overheats with the power cut
+                Run(120, 60, fan1Rpm: 1000); // the fan reads normally again (and the card cools): all back after a minute
+                bool undone = !control.EmergencyActive && hotCard.Count("power 100") >= 1 && hotCard.Cap is null;
+                Check("Fan failing: power to the minimum and the clock capped at 1,500 MHz; a failsafe held 30 s during that cut shuts down, once; all back after",
+                      cutDone && shutdownsWhileCool == 0 && shutdowns == 1 && undone,
+                      $"cut {(cutDone ? "in place" : "missing")}; shutdowns while cool {shutdownsWhileCool}, after 40 s at a failsafe {shutdowns}; " +
+                      $"fan normal again: power {(hotCard.Count("power 100") >= 1 ? "back" : "still cut")}, cap {hotCard.Cap?.ToString() ?? "off"}");
+            }
         }
         finally { Directory.Delete(folder, recursive: true); }
     }

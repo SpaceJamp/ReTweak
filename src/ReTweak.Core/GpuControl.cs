@@ -19,6 +19,7 @@ public sealed class GpuControl : IDisposable
     private readonly DriverErrorWatch _driverErrors;
     private readonly Func<DateTime> _utcNow;
     private readonly Func<long> _ticks;
+    private readonly Func<bool> _shutdown; // the last resort's Windows shutdown; the simulation's own
     /// <summary>Energy the card used since ReTweak started (Wh), from its own counter; null when it has none.</summary>
     public double? SessionEnergyWh => _energy.Wh;
     /// <summary>The learned model against the real temperature, from the model minutes (shown on the dashboard).</summary>
@@ -47,7 +48,7 @@ public sealed class GpuControl : IDisposable
     /// <summary>False when another ReTweak already controls the fans and power: this one only reads.</summary>
     public bool InControl => _claim is not null;
     public bool EmergencyActive => _cuts.HailMary.Active;
-    /// <summary>The connector's alerts, for <see cref="AppSettings.ConnectorPowerCut"/>; null on cards without the pin sensor.</summary>
+    /// <summary>The card's alerts: the connector's, for <see cref="AppSettings.ConnectorPowerCut"/>, and the fans', for the fan cut.</summary>
     public AlertEngine? Connector { get; set; }
     public bool ConnectorCutActive => _cuts.Connector.Active;
     /// <summary>The undervolt's core clock cap this ReTweak has set (MHz), or null: NVML can't read the cap back.</summary>
@@ -71,9 +72,11 @@ public sealed class GpuControl : IDisposable
     /// for the marker files and the learned data (null: <see cref="AppSettings.Folder"/>), and clocks of its own.
     /// </summary>
     public GpuControl(ICard card, IDisposable? claim, FanController? fan, string? folder = null,
-                      Func<DateTime>? utcNow = null, Func<long>? ticks = null, Func<DateTime, List<DriverError>>? eventLog = null)
+                      Func<DateTime>? utcNow = null, Func<long>? ticks = null, Func<DateTime, List<DriverError>>? eventLog = null,
+                      Func<bool>? shutdown = null)
     {
         _card = card;
+        _shutdown = shutdown ?? ShutDownWindows;
         _claim = claim;
         Fan = fan;
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
@@ -188,7 +191,9 @@ public sealed class GpuControl : IDisposable
         return cap;
     }
 
-    private int? WantedCapNow => WantedCap(_settings, Fan?.SmartProfile, RatedBoost);
+    // During the fan cut, capped at PowerCuts.FanCutCapMhz too; Retry writes a changed cap within 10 s, and the usual one back after.
+    private int? WantedCapNow => WantedCap(_settings, Fan?.SmartProfile, RatedBoost) is var cap && _cuts.Fan.Active
+        ? Math.Min(cap ?? PowerCuts.FanCutCapMhz, PowerCuts.FanCutCapMhz) : cap;
 
     /// <summary>
     /// Which cap holds the clock, for the dashboard: "undervolt" when the undervolt's (or an activity's) is the lower one,
@@ -223,8 +228,12 @@ public sealed class GpuControl : IDisposable
     {
         var alert = _settings.ConnectorPowerCut
             ? Connector?.Active.FirstOrDefault(a => a.Severity == AlertSeverity.Critical && a.CutsPower) : null;
+        // A fan stopped or far behind the other: worn bearings went on two of an RTX 5080 Astral's fans (2026-12-03).
+        var fanAlert = Connector?.Active.FirstOrDefault(a => a.Source == AlertSource.Fan);
+        var now = TimeSpan.FromMilliseconds(_ticks());
         var step = _cuts.Update(Fan?.FailsafeActive == true, Fan is not null && st?.Percent >= Fan.Range.Max, alert is not null,
-                                TimeSpan.FromMilliseconds(_ticks()));
+                                now, fanFailing: fanAlert is not null);
+        LastResort(now);
         // A restore that failed (the driver refused, or no limits for a tick) is tried again each tick, not just once.
         if (!_cuts.Active && !step.Restore && _power.CutOnCard) HoldPower(WantedPowerLimit);
         if (_power.Cut(step.Cut, _cuts.Active) is { } cut)
@@ -252,6 +261,14 @@ public sealed class GpuControl : IDisposable
                     cut.IsOk ? $"{alert?.Title}: {alert?.Detail} Power is limited to {watts:F0} W until the pins are normal again. Check the cable is fully seated."
                              : $"{alert?.Title}, and the power limit couldn't be lowered: {error}. Stop the load and check the cable.");
             }
+            if (step.Fan == PowerEmergency.Action.Cut)
+            {
+                Diag.Warn(DiagCategory.Fan, "fan failure power cut", new { watts = Math.Round(watts), error, alert = fanAlert?.Title, capMhz = PowerCuts.FanCutCapMhz });
+                Notice?.Invoke("ReTweak: power cut, a fan is failing",
+                    $"{fanAlert?.Title}. " + (cut.IsOk ? $"Power is limited to {watts:F0} W and the core clock to {PowerCuts.FanCutCapMhz} MHz until it reads normally."
+                                                      : $"The power limit couldn't be lowered ({error}); the core clock is capped at {PowerCuts.FanCutCapMhz} MHz.") +
+                    " Check the fans.");
+            }
         }
         // A cut that never landed (refused, or no rights) left your limit where it was: it's back, not "couldn't be put back".
         bool restored = step.Restore && (!_power.CutOnCard || HoldPower(WantedPowerLimit));
@@ -260,6 +277,7 @@ public sealed class GpuControl : IDisposable
         string after = restored ? "your power limit is back."
                      : step.Restore ? "your power limit couldn't be put back yet; ReTweak keeps trying."
                      : _cuts.HailMary.Active ? "the power stays cut until the card cools."
+                     : _cuts.Fan.Active ? "the power stays cut until the fans read normally."
                      : "the power stays cut until the connector is normal.";
         if (step.HailMary == PowerEmergency.Action.Restore)
         {
@@ -271,7 +289,51 @@ public sealed class GpuControl : IDisposable
             Diag.Info(DiagCategory.Alert, "connector power cut over", new { percent = WantedPowerLimit, restored });
             Notice?.Invoke("ReTweak: connector back to normal", $"The pins were normal for {PowerEmergency.ReleaseAfter.TotalSeconds:F0} s; {after}");
         }
-        if (step.HailMary != PowerEmergency.Action.None || step.Connector != PowerEmergency.Action.None) EmergencyChanged?.Invoke();
+        if (step.Fan == PowerEmergency.Action.Restore)
+        {
+            Diag.Info(DiagCategory.Fan, "fan failure power cut over", new { percent = WantedPowerLimit, restored });
+            Notice?.Invoke("ReTweak: fans reading normally", $"The fans read normally for {PowerEmergency.ReleaseAfter.TotalSeconds:F0} s; {after} The clock cap goes back too.");
+        }
+        if (step.HailMary != PowerEmergency.Action.None || step.Connector != PowerEmergency.Action.None || step.Fan != PowerEmergency.Action.None)
+            EmergencyChanged?.Invoke();
+    }
+
+    /// <summary>How long a sensor may stay at its failsafe during the fan cut (power and clocks already down) before Windows is
+    /// shut down, with <see cref="ShutdownWarning"/> to cancel it (shutdown /a).</summary>
+    public static readonly TimeSpan LastResortAfter = TimeSpan.FromSeconds(30), ShutdownWarning = TimeSpan.FromSeconds(60);
+    private TimeSpan? _hotDuringFanCut;
+    private bool _shutdownStarted;
+
+    /// <summary>
+    /// The last resort, asked for (2026-12-03): a fan is failing, the power and clocks are cut, and a sensor still holds its
+    /// failsafe for <see cref="LastResortAfter"/>: shut Windows down rather than keep cooking the card. Started once; the
+    /// fan readings alone never shut down (a loose RPM wire reads 0 too).
+    /// </summary>
+    private void LastResort(TimeSpan now)
+    {
+        _hotDuringFanCut = _cuts.Fan.Active && Fan?.FailsafeActive == true ? _hotDuringFanCut ?? now : null;
+        if (_shutdownStarted || _hotDuringFanCut is not TimeSpan since || now - since < LastResortAfter) return;
+        _shutdownStarted = true;
+        bool started = _shutdown();
+        Diag.Error(DiagCategory.Fan, "last resort: shutting down", null, new { started, failsafe = Fan?.Status.Text });
+        Notice?.Invoke("ReTweak: shutting down to protect the GPU",
+            started ? $"A fan is failing and the card is still at a failsafe with the power cut. Windows shuts down in {ShutdownWarning.TotalSeconds:F0} s: save your work. To cancel, run: shutdown /a"
+                    : "A fan is failing and the card is still at a failsafe with the power cut, but Windows couldn't be shut down. Shut the PC down now.");
+    }
+
+    private static bool ShutDownWindows()
+    {
+        if (!OperatingSystem.IsWindows()) return false; // shortcut: Windows only; the Linux service would need systemctl poweroff
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo(TrustedPaths.SystemExe("shutdown.exe")) { UseShellExecute = false, CreateNoWindow = true };
+            foreach (var a in new[] { "/s", "/t", ((int)ShutdownWarning.TotalSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                                      "/c", "ReTweak: a GPU fan is failing and the card is overheating with its power cut. Save your work. To cancel: shutdown /a" })
+                psi.ArgumentList.Add(a);
+            using var p = System.Diagnostics.Process.Start(psi);
+            return p is not null;
+        }
+        catch (Exception) { return false; }
     }
 
     /// <summary>

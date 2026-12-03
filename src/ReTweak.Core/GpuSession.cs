@@ -40,7 +40,7 @@ public sealed class GpuSession : IDisposable
         };
         if (monitor.HasConnectorSensor(gpu)) Sampler = new ConnectorSampler(monitor, gpu, Alerts, log: connectorLog);
         // ConnectorPowerCut acts on the connector's alerts: only with the sensor there.
-        if (control) Control = new GpuControl(monitor, gpu) { Connector = Sampler is null ? null : Alerts };
+        if (control) Control = new GpuControl(monitor, gpu) { Connector = Alerts }; // fan alerts too, on cards without the pin sensor
     }
 
     /// <summary>The one log line for an alert raised (or worse): Warn from a warning up, else Info.</summary>

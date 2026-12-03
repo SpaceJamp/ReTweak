@@ -44,19 +44,27 @@ public sealed class PowerCuts
 {
     public PowerEmergency HailMary { get; } = new();
     public PowerEmergency Connector { get; } = new(triggerAfter: TimeSpan.Zero); // its alerts are debounced already
-    public bool Active => HailMary.Active || Connector.Active;
+    /// <summary>A fan stopped or far behind the other (a fan alert, held 10-30 s already): power to the minimum, and the
+    /// core clock capped at <see cref="FanCutCapMhz"/> too (GpuControl), until it reads normally for a minute.</summary>
+    public PowerEmergency Fan { get; } = new(triggerAfter: TimeSpan.Zero);
+    /// <summary>The fan cut's clock cap: with the power limit at the driver's minimum (~250 W on an RTX 5080) it brings a
+    /// game's draw down much further than the limit alone can.</summary>
+    public const int FanCutCapMhz = 1500;
+    public bool Active => HailMary.Active || Connector.Active || Fan.Active;
 
     /// <summary>What each cut did this tick, and whether the user's limit goes back now.</summary>
-    public readonly record struct Step(PowerEmergency.Action HailMary, PowerEmergency.Action Connector, bool Restore)
+    public readonly record struct Step(PowerEmergency.Action HailMary, PowerEmergency.Action Connector, bool Restore,
+                                       PowerEmergency.Action Fan = PowerEmergency.Action.None)
     {
-        public bool Cut => HailMary == PowerEmergency.Action.Cut || Connector == PowerEmergency.Action.Cut;
+        public bool Cut => HailMary == PowerEmergency.Action.Cut || Connector == PowerEmergency.Action.Cut || Fan == PowerEmergency.Action.Cut;
     }
 
-    public Step Update(bool failsafe, bool fansAtMax, bool connectorDanger, TimeSpan now)
+    public Step Update(bool failsafe, bool fansAtMax, bool connectorDanger, TimeSpan now, bool fanFailing = false)
     {
         var hail = HailMary.Update(failsafe, fansAtMax, now);
         var connector = Connector.Update(connectorDanger, true, now);
-        bool ended = hail == PowerEmergency.Action.Restore || connector == PowerEmergency.Action.Restore;
-        return new(hail, connector, ended && !Active);
+        var fan = Fan.Update(fanFailing, true, now);
+        bool ended = hail == PowerEmergency.Action.Restore || connector == PowerEmergency.Action.Restore || fan == PowerEmergency.Action.Restore;
+        return new(hail, connector, ended && !Active, fan);
     }
 }
