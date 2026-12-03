@@ -38,6 +38,14 @@ public static class Autostart
     private static string LinuxExec =>
         "Exec=\"" + (Environment.GetEnvironmentVariable("APPIMAGE") ?? Exe).Replace(@"\", @"\\\\").Replace("\"", "\\\\\"").Replace("`", @"\\`").Replace("$", @"\\$").Replace("%", "%%") + "\" " + Arguments;
 
+    /// <summary>
+    /// Starts this copy as administrator through Start with Windows' task, when that task runs this exe (no UAC prompt).
+    /// True if it was started. Windows only; runs schtasks.exe.
+    /// </summary>
+    public static bool StartThroughTask() =>
+        OperatingSystem.IsWindows() && LogonTask.Query() is { } t && string.Equals(t.Command, Exe, StringComparison.OrdinalIgnoreCase)
+        && LogonTask.Start();
+
     /// <summary>Runs schtasks.exe (Windows), so call it once per use rather than per property read.</summary>
     public static AutostartState State
     {

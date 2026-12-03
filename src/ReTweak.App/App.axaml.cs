@@ -40,6 +40,22 @@ public partial class App : Application
                         || true; // it was told to exit: carry on rather than leave nothing running
         }
 
+        // Opened as you (the Start menu, Installed apps) while Start with Windows runs this copy as administrator: start that
+        // instead, with no UAC prompt, and show its window, so Auto, the hotspot and the power controls work the same however
+        // ReTweak is opened. Not with --minimized: that's the task's own start, which would loop where it can't elevate.
+        if (first && !TrustedPaths.IsElevated && OperatingSystem.IsWindows() && !cmdArgs.Contains("--minimized", StringComparer.OrdinalIgnoreCase))
+        {
+            _singleInstance!.ReleaseMutex(); // the elevated copy must be the first instance
+            _singleInstance.Dispose();
+            if (Autostart.StartThroughTask())
+            {
+                for (int i = 0; i < 60 && !TrayIcon.SignalRunningInstance(); i++) Thread.Sleep(250); // its window, up to 15 s
+                desktop.Shutdown();
+                return;
+            }
+            _singleInstance = new Mutex(initiallyOwned: true, InstanceName, out first); // no task: run as you, as before
+        }
+
         if (!first)
         {
             if (OperatingSystem.IsWindows()) TrayIcon.SignalRunningInstance(); // bring the running copy to the front instead

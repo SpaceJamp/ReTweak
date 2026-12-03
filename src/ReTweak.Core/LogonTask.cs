@@ -69,6 +69,9 @@ public sealed partial class LogonTask(string name)
         finally { try { File.Delete(xml); } catch (IOException) { } }
     }
 
+    /// <summary>Runs the task now (as it would at logon: highest privileges, no UAC prompt). True if Task Scheduler started it.</summary>
+    public bool Start() => Run(["/Run", "/TN", Name]).Code == 0;
+
     /// <summary>Deletes the task; true if it's gone afterwards (including if it never existed).</summary>
     public bool Remove(bool elevate, out string? error)
     {
