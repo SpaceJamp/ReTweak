@@ -1975,6 +1975,22 @@ static class Simulate
               entries.Contains("environment.json") && entries.Contains("security-check.txt") == OperatingSystem.IsWindows(),
               string.Join(", ", entries.Where(e => !e.StartsWith("diagnostics/"))));
 
+        // Run from the CLI, the security check judged ReTweak.Cli.exe against the logon task's ReTweak.exe: "runs a
+        // different program" on every installed PC (sweep, 2026-12-03). The app beside it is the one checked.
+        string appDir = Path.Combine(Path.GetTempPath(), $"retweak-app-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(appDir);
+        string cli = Path.Combine(appDir, "ReTweak.Cli.exe"), app = Path.Combine(appDir, OperatingSystem.IsWindows() ? "ReTweak.exe" : "ReTweak");
+        string? alone, beside;
+        try
+        {
+            File.WriteAllText(cli, "");
+            alone = SecurityCheck.AppExe(cli);
+            File.WriteAllText(app, "");
+            beside = SecurityCheck.AppExe(cli);
+        }
+        finally { Directory.Delete(appDir, recursive: true); }
+        Check("Security check: from the CLI it checks the ReTweak app beside it, else itself", alone == cli && beside == app, $"{alone} / {beside}");
+
         // The Linux service link: the status the window reads is dropped once stale, and the settings file root follows
         // must be a plain absolute path (a symlink could lead root to some other file). In the profile, like the bundle.
         string linkDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), $"retweak-link-{Guid.NewGuid():N}");

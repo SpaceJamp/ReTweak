@@ -51,7 +51,7 @@ public static partial class SecurityCheck
                                                      string? logFolder = null)
     {
         var f = new List<SecurityFinding>();
-        exePath ??= Environment.ProcessPath;
+        exePath ??= AppExe(Environment.ProcessPath);
         void Add(Func<SecurityFinding> check)
         {
             try { f.Add(check()); }
@@ -238,6 +238,14 @@ public static partial class SecurityCheck
         $"[{x.Status.ToString().ToUpperInvariant(),-4}] {x.Area}: {x.Title}" +
         (x.Detail.Length > 0 ? $"{Environment.NewLine}       {x.Detail}" : "") +
         (x.Advice.Length > 0 ? $"{Environment.NewLine}       → {x.Advice}" : "")));
+
+    /// <summary>The ReTweak app beside this process (the CLI's own path never matches the logon task), else the process itself.</summary>
+    public static string? AppExe(string? processPath)
+    {
+        if (processPath is null) return null;
+        string app = Path.Combine(Path.GetDirectoryName(processPath)!, OperatingSystem.IsWindows() ? "ReTweak.exe" : "ReTweak");
+        return File.Exists(app) ? app : processPath;
+    }
 
     private static bool AutostartElevated(string exePath)
     {
