@@ -3712,6 +3712,16 @@ static class Simulate
         Check("Activity: a compute program using more of the GPU than the listed game in front is Compute",
               pythonOverRoblox == ActivityKind.Compute, $"python 30 % behind Roblox at 6 %: {pythonOverRoblox}");
 
+        // Roblox rendering at 70 % behind another window lost its own curve after the minute's hold and took Gaming's: the
+        // fans 43 -> 67 % at the same 65 °C (log, 2026-12-07 10:00). The game doing the work keeps its name.
+        var robloxBehind = new ActivityClassifier { Games = ["robloxplayerbeta"] };
+        var roblox = new Dictionary<string, double> { ["RobloxPlayerBeta"] = 70, ["dwm"] = 5 };
+        for (int i = 0; i < 15; i++) robloxBehind.Update(new ActivitySample(75, 10, 0, 0, 0.6, false, "RobloxPlayerBeta", null, 70, roblox));
+        for (int i = 0; i < 120; i++) robloxBehind.Update(new ActivitySample(75, 10, 0, 0, 0.6, false, "claude", null, 1, roblox));
+        Check("Activity: a listed game still doing the work behind another window keeps its own curve past the hold",
+              robloxBehind.Current == ActivityKind.Gaming && robloxBehind.ListedGame == "RobloxPlayerBeta",
+              $"after 2 min behind: {robloxBehind.Current}, curve game {robloxBehind.ListedGame ?? "none"}");
+
         // Local AI and benchmarks count as Compute, not Gaming (llama-server, trtexec, Bionic in 45-300 W bursts, 2026-11-26).
         ActivityKind KindOf(string app)
         {

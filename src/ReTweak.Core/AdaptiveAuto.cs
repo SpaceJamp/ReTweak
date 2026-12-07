@@ -272,7 +272,14 @@ public sealed class ActivityClassifier
         if (load >= 40 && loadIsAGame)
         {
             (LightListedGame, ListedGame) = (false, keptGame);
-            if (!frontIsWorking && worker is not null) return (ActivityKind.Gaming, $"{worker} using {workerLoad:F0}% of the GPU, not in front");
+            if (!frontIsWorking && worker is not null)
+            {
+                // The recognised game doing the work keeps its own curve past the hold: Roblox at 70 % behind another window
+                // took Gaming's after a minute, the fans 43 -> 67 % at the same 65 °C (log, 2026-12-07 10:00).
+                if (IsListedGame(Games, worker) || string.Equals(worker, ListedGame, StringComparison.OrdinalIgnoreCase))
+                    (ListedGame, _sinceListed) = (worker, 0);
+                return (ActivityKind.Gaming, $"{worker} using {workerLoad:F0}% of the GPU, not in front");
+            }
             return (ActivityKind.Gaming, swing >= 0.03 ? $"{load:F0}% load, power swinging ±{swing * 100:F0}%" : $"{load:F0}% load, steady");
         }
         // A game stays a game through loading screens, menus and alt-tabs until a minute after it was last seen: 37 of 63
