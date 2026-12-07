@@ -39,8 +39,10 @@ public static class UpdateCheck
     {
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
-        string? tag = root.TryGetProperty("tag_name", out var t) ? t.GetString() : null;
-        string? url = root.TryGetProperty("html_url", out var u) ? u.GetString() : null;
+        // Not a release (a proxy's "null", an array, a number tag): GetString and TryGetProperty threw past the catch.
+        if (root.ValueKind != JsonValueKind.Object) return null;
+        string? tag = root.TryGetProperty("tag_name", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
+        string? url = root.TryGetProperty("html_url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString() : null;
         if (tag is not ['b', .. var digits] || !int.TryParse(digits, out int build) || url is null
             || !url.StartsWith($"https://github.com/{Repo}/releases/", StringComparison.Ordinal))
             return null;

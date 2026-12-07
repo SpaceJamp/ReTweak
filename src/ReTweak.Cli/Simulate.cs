@@ -1349,6 +1349,29 @@ static class Simulate
                   $"ours +200: {string.Join(", ", ours.Writes)}; 0: {string.Join(", ", zero.Writes)}; no reading: {string.Join(", ", unread.Writes)}; " +
                   $"another tool's: {(theirs.Writes.Count == 0 ? "left alone" : string.Join(", ", theirs.Writes))}");
 
+            // The cap going up never runs a positive offset above the undervolt's cap: turning the undervolt off wrote the
+            // rated-boost cap before the 0, and a refused undervolt cap let +200 on under the boost cap (bug check, 2026-12-07).
+            var under = new AppSettings { UndervoltEnabled = true, CoreClockCapMhz = 2400, CoreClockOffsetMhz = 150 };
+            var boostOnly = new AppSettings();
+            var turnOff = new FakeCard(9) { RatedBoost = 2760 };
+            var refused = new FakeCard(10) { RatedBoost = 2760 };
+            using (var control = new GpuControl(turnOff, new HeldClaim(), null, folder, ticks: () => ms))
+            {
+                control.Apply(under);
+                turnOff.Writes.Clear();
+                control.Apply(boostOnly);
+            }
+            using (var control = new GpuControl(refused, new HeldClaim(), null, folder, ticks: () => ms))
+            {
+                control.Apply(boostOnly);
+                refused.RefuseCap = true;
+                control.Apply(under with { CoreClockOffsetMhz = 200 });
+            }
+            int zeroAt = turnOff.Writes.IndexOf("core 0"), raisedAt = turnOff.Writes.IndexOf("cap 2760");
+            Check("Clock cap: the offset comes down before the cap goes up; a refused undervolt cap keeps a positive offset off",
+                  zeroAt >= 0 && raisedAt > zeroAt && !refused.Writes.Contains("core 200") && refused.CoreOffset <= 0,
+                  $"undervolt off: {string.Join(", ", turnOff.Writes)}; cap refused: {string.Join(", ", refused.Writes)}");
+
             // The cut: written when it starts, again every 5 s while on after the driver refused it; not when done, or off.
             var cutCard = new FakeCard(5) { RefusePower = true };
             var power = new PowerLimitKnob(cutCard, Path.Combine(folder, "power-held-5.txt"), inControl: true, () => ms);
@@ -1366,6 +1389,20 @@ static class Simulate
             var notOursKnob = new PowerLimitKnob(notOursCard, Path.Combine(folder, "power-held-6.txt"), inControl: false, () => ms);
             bool notOurs = notOursKnob.Cut(true, true) is { IsOk: false } && notOursKnob.CutFailed && !notOursKnob.CutOnCard
                            && notOursCard.Count("power 0") == 0 && notOursKnob.Cut(false, true) is null;
+            // A cut that ended with the restore refused, then sleep: the card's still at the minimum, so 100 % is written after
+            // the wake; forgotten as "unknown", 100 % read as already there and the card stayed cut (bug check, 2026-12-07).
+            var nappedCard = new FakeCard(13);
+            var napped = new PowerLimitKnob(nappedCard, Path.Combine(folder, "power-held-13.txt"), inControl: true, () => ms);
+            napped.Cut(starts: true, active: true);
+            nappedCard.RefusePower = true;
+            napped.Hold(100, 100); // the restore, refused
+            napped.AfterSleep(cut: false);
+            nappedCard.RefusePower = false;
+            ms += 10_000;
+            bool restoredAfterSleep = napped.Hold(100, 100) && nappedCard.Writes.Last() == "power 100";
+            Check("Power limit: a restore refused before sleep is still written after the wake",
+                  restoredAfterSleep, string.Join(", ", nappedCard.Writes));
+
             // A refused power limit is retried every 5 s, not every tick; another value goes at once.
             var holdCard = new FakeCard(9) { RefusePower = true };
             var hold = new PowerLimitKnob(holdCard, Path.Combine(folder, "power-held-9.txt"), inControl: true, () => ms);
@@ -1503,6 +1540,29 @@ static class Simulate
                       $"cut {(cutDone ? "in place" : "missing")}; shutdowns while cool {shutdownsWhileCool}, after 40 s at a failsafe {shutdowns}; " +
                       $"fan normal again: power {(hotCard.Count("power 100") >= 1 ? "back" : "still cut")}, cap {hotCard.Cap?.ToString() ?? "off"}");
             }
+
+            // Exiting during the fan cut gives the power limit back, and the clock too: the 1,500 MHz cap stayed until a reboot
+            // (bug check, 2026-12-07).
+            var exitCard = new FakeCard(12);
+            var exitEngine = new AlertEngine();
+            var exitFans = new FakeFans();
+            DateTime exitWall = new(2026, 12, 3, 13, 0, 0, DateTimeKind.Utc);
+            using (var fc = exitFans.Make(new FanOptions { Mode = FanMode.Fixed, FixedPercent = 40 }, range: (30, 100)))
+            using (var control = new GpuControl(exitCard, new HeldClaim(), fc, folder, () => exitWall, () => ms, _ => [], () => true) { Connector = exitEngine })
+            {
+                control.Apply(new AppSettings { CapAtRatedBoost = false });
+                for (int t = 0; t < 40; t++)
+                {
+                    (ms, exitWall, exitFans.Now) = (ms + 1000, exitWall.AddSeconds(1), exitFans.Now + TimeSpan.FromSeconds(1));
+                    var snap = new GpuSnapshot(DateTime.Now, new GpuInfo(12, "Simulated card", 0, 0, 0, 0), 60, null, null, 50, 10,
+                                               200, 360, [40, 40], null, null, null, FanRpms: [0, 1000]);
+                    exitEngine.Gpu.Process(snap);
+                    control.Tick(snap);
+                }
+            }
+            Check("Fan failing: exiting during the cut takes the 1,500 MHz cap off with the power limit",
+                  exitCard.Count("power 0") == 1 && exitCard.Cap is null,
+                  $"cut {(exitCard.Count("power 0") == 1 ? "made" : "missing")}; cap after exit {exitCard.Cap?.ToString() ?? "off"}");
         }
         finally { Directory.Delete(folder, recursive: true); }
     }
@@ -2425,7 +2485,7 @@ static class Simulate
             kinds.Connector.Process(new ConnectorFrame(t0.AddSeconds(t), TimeSpan.FromSeconds(t), r, r));
         }
         kinds.Connector.NoNewData(TimeSpan.FromSeconds(11), lastTotalAmps: 40);
-        for (int i = 0; i < 10; i++) kinds.Connector.ReadFailed();
+        for (int i = 0; i < 31; i++) kinds.Connector.ReadFailed(t0.AddMilliseconds(100 * i)); // 3 s of failures
         var gpuInfo = new GpuInfo(0, "Simulated", 1, 0x2C02, 0x1043, 0x89DE);
         for (int i = 0; i < 5; i++) kinds.Gpu.Process(new(DateTime.Now, gpuInfo, 95, null, null, null, null, null, null, [], null, null, null, CoreTempPreciseC: 95));
         var byKey = everRaised.GroupBy(a => a.Key).ToDictionary(g => g.Key, g => g.ToList());
@@ -3656,6 +3716,11 @@ static class Simulate
               && UpdateCheck.Newer(Release("b400", "https://evil.example/b400"), 386) is null
               && UpdateCheck.Newer(Release("b400", page), 0) is null,
               $"b400 over 386: {newer?.ToString() ?? "none"}");
+        // A proxy or portal's 200 with JSON that isn't a release threw past the catch and crashed the app (bug check, 2026-12-07).
+        string[] notReleases = ["null", "[]", "5", """{"tag_name":5,"html_url":"x"}""", """{"tag_name":"b400","html_url":7}"""];
+        var junkResults = notReleases.Select(j => { try { return UpdateCheck.Newer(j, 386)?.ToString() ?? "none"; } catch (Exception ex) { return ex.GetType().Name; } }).ToList();
+        Check("Update check: JSON that isn't a release (null, an array, a number tag) is ignored, not thrown",
+              junkResults.All(r => r == "none"), string.Join(", ", junkResults));
 
         // A game rendering behind another window (clicked into chrome) still makes the load a game, and the reason names it;
         // dwm and chrome alone at the same load don't. The busiest program is named even when the rule didn't need it.
@@ -3680,9 +3745,11 @@ static class Simulate
         double? storeShare = FanTemps.ForegroundShare(new("ApplicationFrameHost", false, null, 400), byPid, byName);
         double? ownShare = FanTemps.ForegroundShare(new(null, false, null, 300), byPid, byName);
         double? quietShare = FanTemps.ForegroundShare(new("explorer", false, null, 500), byPid, byName);
-        Check("Front program's GPU share: a browser's by name (window and GPU process differ), a Store app unknown, ReTweak by pid",
-              chromeShare == 60 && storeShare is null && ownShare == 4 && quietShare == 0,
-              $"chrome {chromeShare}, Store app {storeShare?.ToString() ?? "unknown"}, ReTweak {ownShare}, explorer {quietShare}");
+        // Linux names a Steam game by its folder, which no process is called: by its pid then (it read 0, bug check 2026-12-07).
+        double? steamShare = FanTemps.ForegroundShare(new("Some Game", false, "/games/steamapps/common/Some Game/game", 200), byPid, byName);
+        Check("Front program's GPU share: a browser's by name (window and GPU process differ), a Store app unknown, ReTweak by pid, a Linux Steam game by pid",
+              chromeShare == 60 && storeShare is null && ownShare == 4 && quietShare == 0 && steamShare == 60,
+              $"chrome {chromeShare}, Store app {storeShare?.ToString() ?? "unknown"}, ReTweak {ownShare}, explorer {quietShare}, Steam game {steamShare}");
 
         // By process too: a compute program working in the background is Compute (llama-server behind a browser read as Idle,
         // 2026-11-26), but not while it idles or with a listed game in front; a fullscreen window counts as a game only if it
@@ -3722,6 +3789,15 @@ static class Simulate
               robloxBehind.Current == ActivityKind.Gaming && robloxBehind.ListedGame == "RobloxPlayerBeta",
               $"after 2 min behind: {robloxBehind.Current}, curve game {robloxBehind.ListedGame ?? "none"}");
 
+        // A listed game whose name holds a compute app's ("Unreal") is Gaming, and a game whose name starts like a short player
+        // name ("arc") still counts rendering behind another window (bug check, 2026-12-07).
+        var unreal = new ActivityClassifier { Games = ["Unreal"] };
+        for (int i = 0; i < 30; i++) unreal.Update(new ActivitySample(40, 10, 0, 0, 0.3, false, "Unreal", null, 35, new Dictionary<string, double> { ["Unreal"] = 35 }));
+        var archeAge = Behind(new() { ["ArcheAge"] = 70, ["chrome"] = 2 }, 72);
+        Check("Activity: a listed game named like a compute app is Gaming; a game named like a short player name counts behind a window",
+              unreal.Current == ActivityKind.Gaming && archeAge.Current == ActivityKind.Gaming,
+              $"Unreal on the list: {unreal.Current}; ArcheAge behind chrome: {archeAge.Current}");
+
         // Local AI and benchmarks count as Compute, not Gaming (llama-server, trtexec, Bionic in 45-300 W bursts, 2026-11-26).
         ActivityKind KindOf(string app)
         {
@@ -3740,11 +3816,18 @@ static class Simulate
         var asleepAt = new DateTime(2026, 11, 28, 23, 58, 1, DateTimeKind.Utc);
         for (int i = 0; i < 9; i++) napAlerts.Connector.ReadFailed(asleepAt.AddMilliseconds(100 * i));
         napAlerts.Connector.ReadFailed(asleepAt.AddMinutes(16));
+        // 10 in the second going to sleep and 13 in the 1.2 s after waking raised it twice: 10 at 10 Hz is only 1 s (log,
+        // 2026-12-04 21:26 and 21:50). Failing for 3 s or more is.
+        var downAt = asleepAt.AddHours(1);
+        for (int i = 0; i < 10; i++) napAlerts.Connector.ReadFailed(downAt.AddMilliseconds(90 * i));
+        var upAt = downAt.AddMinutes(24);
+        for (int i = 0; i < 13; i++) napAlerts.Connector.ReadFailed(upAt.AddMilliseconds(100 * i));
         bool napQuiet = napAlerts.Active.Count == 0;
-        for (int i = 1; i < 10; i++) napAlerts.Connector.ReadFailed(asleepAt.AddMinutes(16).AddMilliseconds(100 * i));
-        Check("Connector: failed reads either side of sleep don't raise \"not responding\"; 10 in a row still do",
+        var deadAt = upAt.AddHours(1);
+        for (int i = 0; i < 31; i++) napAlerts.Connector.ReadFailed(deadAt.AddMilliseconds(100 * i));
+        Check("Connector: failed reads around sleep (a second's worth either side) don't raise \"not responding\"; 3 s of them do",
               napQuiet && napAlerts.Active.Any(a => a.Key == "sensor"),
-              $"after sleep {(napQuiet ? "quiet" : "alert")}; 10 in a row then {(napAlerts.Active.Any(a => a.Key == "sensor") ? "alert" : "quiet")}");
+              $"around sleep {(napQuiet ? "quiet" : "alert")}; 3 s of failures then {(napAlerts.Active.Any(a => a.Key == "sensor") ? "alert" : "quiet")}");
 
         // Going to sleep every write and restore fails with the fans already the driver's (0 RPM): no "may still be at
         // ReTweak's last speed" (2026-11-28). Fans ReTweak held still get it.
@@ -3764,6 +3847,13 @@ static class Simulate
         Check("Fans: \"may still be at ReTweak's last speed\" only when ReTweak held them before the failed write",
               whileHeld.Contains("may still be at ReTweak's last speed") && !notHeld.Contains("may still be") && notHeld.Contains("Fans are on automatic"),
               $"held: {whileHeld} | not held: {notHeld}");
+        // The first write fails on fan 2 with fan 1 already changed, and the restore is refused: fan 1 is at ReTweak's speed.
+        var halfway = new FanController(p => CardWrite.Failed("NVML error 999") with { Partial = true }, () => "NVML error 999", () => null, (30, 100), () => clockNow)
+                      { Options = new FanOptions { Mode = FanMode.Fixed, FixedPercent = 40 } };
+        clockNow += TimeSpan.FromSeconds(1);
+        string half = halfway.Tick(new FanTemps(35)).Text;
+        Check("Fans: a first write that changed some fans before failing says they \"may still be at ReTweak's last speed\"",
+              half.Contains("may still be at ReTweak's last speed"), half);
     }
 
     /// <summary>

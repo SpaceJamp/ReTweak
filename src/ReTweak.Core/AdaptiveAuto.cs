@@ -166,6 +166,13 @@ public sealed class ActivityClassifier
 
     private const string HeldWhy = "game held: last seen ";
 
+    /// <summary>A browser or player (<see cref="FullscreenNotGames"/>). Short names (arc, vlc, mpv, kodi, plex) whole, longer
+    /// ones as a prefix: matching anywhere took "arc" for StarCraft and Warcraft III, and a prefix match on the short ones
+    /// dropped ArcheAge behind another window (bug check, 2026-12-07). A prefix still catches mpc-hc64 and PotPlayerMini64.</summary>
+    private static bool NotAGame(string name) => FullscreenNotGames.Any(a => a.Length <= 4
+        ? name.Equals(a, StringComparison.OrdinalIgnoreCase)
+        : name.StartsWith(a, StringComparison.OrdinalIgnoreCase));
+
     private static int Rank(ActivityKind a) => a switch
     {
         // Compute above Gaming: a render started after a game takes its settings in 3 s, not 15 (review, 2026-11-03).
@@ -206,8 +213,7 @@ public sealed class ActivityClassifier
         var (bgCompute, bgLoad) = shares.FirstOrDefault(x => ComputeApps.Any(a => x.Name.Contains(a, StringComparison.OrdinalIgnoreCase)));
         // The busiest program that isn't the desktop, a browser or a player: a game rendering behind another window (a second
         // monitor, a click into Discord) still makes the load a game; dwm and a browser alone don't.
-        var (worker, workerLoad) = shares.FirstOrDefault(x => !DesktopPrograms.Contains(x.Name, StringComparer.OrdinalIgnoreCase)
-                                                              && !FullscreenNotGames.Any(n => x.Name.StartsWith(n, StringComparison.OrdinalIgnoreCase)));
+        var (worker, workerLoad) = shares.FirstOrDefault(x => !DesktopPrograms.Contains(x.Name, StringComparer.OrdinalIgnoreCase) && !NotAGame(x.Name));
         bool loadIsAGame = frontIsWorking || workerLoad >= MinForegroundLoad;
 
         // Busy by load or by power: Roblox drew 100-165 W at only 19-32 % GPU load, stayed "light" on Desktop's 40 °C
@@ -228,7 +234,6 @@ public sealed class ActivityClassifier
         _sinceListed++;
         string? keptGame = _sinceListed < GameHoldSeconds ? ListedGame : null;
         LightListedGame = wasLight && !busyNow;
-        if (computeApp is not null && load >= 20) return (ActivityKind.Compute, $"{app} with {load:F0}% GPU load");
         // Before the game list when it out-works the game in front: python at ~30 % behind Roblox at 5-10 % switched Gaming and
         // Compute 20 times in 23 min, the fans moving 11-18 times a minute (log, 2026-12-05 10:07-10:30).
         if (bgCompute is not null && bgLoad >= MinForegroundLoad && bgLoad > ownLoad) // unknown share: the game wins
@@ -243,6 +248,9 @@ public sealed class ActivityClassifier
             (ListedGame, _sinceListed) = (app, 0);
             return (ActivityKind.Gaming, $"{app} ({source}) at {load:F0}% load");
         }
+        // After the game list: a game the user listed whose name holds "python" or "unreal" (Ren'Py, Unreal Gold) read as
+        // Compute however it was listed (bug check, 2026-12-07).
+        if (computeApp is not null && load >= 20) return (ActivityKind.Compute, $"{app} with {load:F0}% GPU load");
         // After the game list: a game in front stays Gaming while an AI tool idles or does less beside it.
         if (bgCompute is not null && bgLoad >= MinForegroundLoad) return (ActivityKind.Compute, $"{bgCompute} using {bgLoad:F0}% of the GPU");
         if (enc >= 20 && !fullscreen) return (ActivityKind.Compute, $"video encoder at {enc:F0}%");
@@ -258,11 +266,7 @@ public sealed class ActivityClassifier
         // times in 2 days, back within a minute each time (logs, 2026-11-26 to 11-28). A minute of video alone is Video.
         bool gameHeld = _current == ActivityKind.Gaming && _sinceGame < GameHoldSeconds;
         if (decActive >= 3 && load < 50 && !gameHeld) return (ActivityKind.Video, $"video decoder active {decActive} of the last {_recent.Count} s");
-        // Short names (arc, vlc, mpv, kodi, plex) whole, longer ones as a prefix: matching anywhere in the name took
-        // "arc" for StarCraft and Warcraft III. A prefix still catches mpc-hc64 and PotPlayerMini64.
-        bool notGame = FullscreenNotGames.Any(a => a.Length <= 4
-            ? app.Equals(a, StringComparison.OrdinalIgnoreCase)
-            : app.StartsWith(a, StringComparison.OrdinalIgnoreCase));
+        bool notGame = NotAGame(app);
         // Not the listed game any more: a lobby's "light" stayed on another app at 40-44 % and gave it Desktop's profile (review).
         if (fullscreen && load >= 25 && !notGame && frontIsWorking) { (LightListedGame, ListedGame) = (false, keptGame); return (ActivityKind.Gaming, $"fullscreen {app} at {load:F0}% load"); }
         // Any 40 %+ load left after Compute and Video is a game, steady or not. Requiring the power to swing dropped a

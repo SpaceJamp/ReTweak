@@ -177,8 +177,9 @@ public sealed class GpuMonitor : IDisposable
         int limitRc = Timed("nvml.power_limit", () => Nvml.DeviceGetEnforcedPowerLimit(h, out limitMw));
         int vramRc = Timed("nvml.memory_info", () => Nvml.DeviceGetMemoryInfo(h, out vram));
         uint dec = 0, enc = 0;
-        uint? decoder = Get(Timed("nvml.decoder", () => Nvml.DeviceGetDecoderUtilization(h, out dec, out _)), dec);
-        uint? encoder = Get(Timed("nvml.encoder", () => Nvml.DeviceGetEncoderUtilization(h, out enc, out _)), enc);
+        // Checked like the load: junk during a driver reload held Video or took Compute for up to a minute (bug check, 2026-12-07).
+        uint? decoder = Get(Timed("nvml.decoder", () => Nvml.DeviceGetDecoderUtilization(h, out dec, out _)), dec) is uint dv && Plausible.Percent(dv) ? dv : null;
+        uint? encoder = Get(Timed("nvml.encoder", () => Nvml.DeviceGetEncoderUtilization(h, out enc, out _)), enc) is uint ev && Plausible.Percent(ev) ? ev : null;
         ulong reasons = 0;
         ulong? limits = Get(Timed("nvml.clock_limits", () => Nvml.DeviceGetCurrentClocksEventReasons(h, out reasons)), reasons);
 
@@ -437,7 +438,7 @@ public sealed class GpuMonitor : IDisposable
             if (Nvml.DeviceSetFanSpeed(d.Nvml, f, (uint)percent) is var rc && rc != Nvml.Success)
             {
                 timer.Fail(Nvml.ErrorString(rc));
-                return CardWrite.FromNvml(rc);
+                return CardWrite.FromNvml(rc) with { Partial = f > 0 }; // fans before f are at the new speed
             }
         }
         return CardWrite.Ok;
@@ -533,7 +534,7 @@ public sealed class GpuMonitor : IDisposable
 public enum CardWriteResult { Ok, NoPermission, NotSupported, Failed }
 
 /// <summary>What a write to the card did. <see cref="Text"/> is for display; <see cref="Result"/> decides what happens next.</summary>
-public readonly record struct CardWrite(CardWriteResult Result, string? Text)
+public readonly record struct CardWrite(CardWriteResult Result, string? Text, bool Partial = false)
 {
     public static readonly CardWrite Ok = new(CardWriteResult.Ok, null);
     public bool IsOk => Result == CardWriteResult.Ok;

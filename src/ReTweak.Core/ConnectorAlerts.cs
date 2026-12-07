@@ -11,7 +11,10 @@ public sealed class ConnectorAlerts
     private readonly AlertEngine _board;
     private readonly Queue<(TimeSpan T, double MinV, double MaxA)> _trend = new();
     private int _readFailures;
-    private DateTime _lastFailureUtc = DateTime.MinValue;
+    private DateTime _lastFailureUtc = DateTime.MinValue, _firstFailureUtc;
+    /// <summary>How long reads must keep failing, as well as how many: 10 at 10 Hz is a second, and the chip goes quiet about
+    /// that long going to sleep and again waking, which raised "not responding" twice a sleep (log, 2026-12-04).</summary>
+    public static readonly TimeSpan FailingFor = TimeSpan.FromSeconds(3);
 
     internal ConnectorAlerts(AlertEngine board) => _board = board;
 
@@ -70,9 +73,10 @@ public sealed class ConnectorAlerts
             // read after waking, which raised "not responding" at each wake and cleared it 2 s later (logs, 2026-11-26/28).
             var now = utcNow ?? DateTime.UtcNow;
             if (now - _lastFailureUtc > GpuControl.SleepGap) _readFailures = 0;
+            if (_readFailures == 0) _firstFailureUtc = now;
             _lastFailureUtc = now;
             _readFailures++;
-            var sev = _readFailures >= o.ReadFailuresForAlert ? AlertSeverity.Warning : AlertSeverity.None;
+            var sev = _readFailures >= o.ReadFailuresForAlert && now - _firstFailureUtc >= FailingFor ? AlertSeverity.Warning : AlertSeverity.None;
             // A connector alert in force can't clear without readings, so a power cut holds: said, not left to guess.
             _board.Update(AlertSource.Sensor, "sensor", sev, "Connector sensor not responding",
                    $"{_readFailures} reads failed in a row; connector alerts and any power cut stay until it reads again", Debounce.Immediate);

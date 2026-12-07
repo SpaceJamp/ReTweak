@@ -120,7 +120,9 @@ public sealed class PowerLimitKnob(ICard card, string markerFile, bool inControl
     /// </summary>
     public void AfterSleep(bool cut)
     {
-        if (!cut) Applied = null;
+        // Still at the minimum (a restore the driver refused) stays known: forgotten, a 100 % limit read as already there and
+        // the retry stopped, the card left cut (bug check, 2026-12-07).
+        if (!cut && Applied != 0) Applied = null;
         // As a cut that starts: a refusal is recorded and retried. Written straight, a refused write after waking left the
         // card at full power for the rest of the cut (review, 2026-11-17).
         else Cut(starts: true, active: true);
@@ -309,8 +311,12 @@ public sealed class ClockKnobs
         // and a positive offset is only written under a cap that's really set (otherwise it'd raise the top clock).
         bool capChanged = before is not null && (before.UndervoltEnabled != settings.UndervoltEnabled || before.CoreClockCapMhz != settings.CoreClockCapMhz
                                                  || (before.CapAtRatedBoost != settings.CapAtRatedBoost && ratedBoostKnown));
+        // A positive offset comes down to where it's going before the cap moves: raised first, turning the undervolt off ran
+        // +150 up to the rated boost instead of its 2400 cap until the 0 was written (bug check, 2026-12-07).
+        if (wantCap is not null && Core.Applied is > 0 and var onCard && CoreOffsetFor(settings, capOn: true) is var target && target < onCard)
+            Core.Hold(target, changed: true);
         if (wantCap is int capMhz) HoldCap(capMhz, capChanged, capSource, settings);
-        int core = CoreOffsetFor(settings, capOn: Cap.Applied is > 0);
+        int core = CoreOffsetFor(settings, capOn: CapIsOn(wantCap));
         if (core != settings.CoreClockOffsetMhz && _inControl)
             Diag.Warn(DiagCategory.Settings, "positive core offset not set: the undervolt's clock cap isn't on", new { mhz = settings.CoreClockOffsetMhz });
         // A positive offset held back for a missing cap is written as 0 even at start: one an earlier run left would run uncapped.
@@ -326,12 +332,12 @@ public sealed class ClockKnobs
     /// back for a missing cap or left on the card after it was lowered. At most every 10 s: a cap the card keeps refusing
     /// was written and logged every second (review, 2026-11-02). <paramref name="reapply"/> writes all settings again.
     /// </summary>
-    public void Retry(AppSettings settings, int? want, string? capSource, Action reapply)
+    public void Retry(AppSettings settings, int? want, string? capSource)
     {
         if (_ticks() < _nextRetry) return;
         // The offset Apply wants on the card once the cap is on (compared with the setting, a refused write of a 0 was
         // never retried, review 2026-11-03), and the one it may have now.
-        int intended = CoreOffsetFor(settings, capOn: true), allowed = CoreOffsetFor(settings, capOn: Cap.Applied is > 0);
+        int intended = CoreOffsetFor(settings, capOn: true), allowed = CoreOffsetFor(settings, capOn: CapIsOn(want));
         bool offsetHeldBack = intended > 0 && Core.Applied != intended;
         // A positive offset still on the card after it was lowered (the driver refused the write): retried, never left.
         bool offsetLeft = Core.Applied > 0 && Core.Applied != allowed;
@@ -341,13 +347,18 @@ public sealed class ClockKnobs
         _nextRetry = _ticks() + 10_000;
         if (want is int capNow) HoldCap(capNow, false, capSource, settings);
         else if (capLeft) HoldCap(0, true, capSource, settings);
-        // A positive offset held back while the cap was missing (after sleep, a driver reset) goes back on with it.
-        if ((offsetHeldBack && Cap.Applied > 0) || offsetLeft) reapply();
+        // A positive offset held back while the cap was missing (after sleep, a driver reset) goes back on with it. Only the
+        // offset: re-applying every setting each 10 s reset the fan controller's retry and override history (bug check, 2026-12-07).
+        if ((offsetHeldBack && CapIsOn(want)) || offsetLeft) Core.Hold(CoreOffsetFor(settings, capOn: CapIsOn(want)), changed: true);
         // Refused (no clock range, or the driver says no): every 5 minutes, not 10 s, now that it's on by default; every 10 s
         // for the first minute after a wake.
         if (((want is int asked && Cap.Applied != asked) || (want is null && Cap.Applied > 0)) && _ticks() >= _fastRetryUntil)
             _nextRetry = _ticks() + 300_000;
     }
+
+    /// <summary>The cap asked for is the one on the card: a positive offset is an undervolt only under it, not under whatever
+    /// cap a refused write left (the rated boost's, when the undervolt's 2400 was refused).</summary>
+    private bool CapIsOn(int? want) => want is int asked && asked > 0 && Cap.Applied == asked;
 
     /// <summary>After sleep the driver may have put the offsets and the cap back to its defaults: all written again.</summary>
     public void AfterSleep()

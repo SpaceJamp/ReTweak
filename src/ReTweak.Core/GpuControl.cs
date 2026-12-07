@@ -130,7 +130,7 @@ public sealed class GpuControl : IDisposable
         // What you're doing can set its own power limit (Auto, per activity): written when it changes, never during a cut.
         HoldPower(WantedPowerLimit);
         // And its own undervolt cap: written when it changes (the cap stays set, so a positive offset stays capped).
-        _clocks.Retry(_settings, WantedCapNow, CapSourceNowFor, () => Apply(_settings));
+        _clocks.Retry(_settings, WantedCapNow, CapSourceNowFor);
         // Only the ReTweak driving the fans saves: another one put its stale copy over the other's learning (review, 2026-11-05).
         if (InControl) _learned?.Tick();
         _energy.Add(s.EnergyMillijoules, _ticks());
@@ -359,6 +359,8 @@ public sealed class GpuControl : IDisposable
         // Exiting during a cut, or with an activity's own limit in force: give the user's limit back, or it stays until a
         // reboot (a 100 % setting is left alone at the next start).
         _power.GiveBack(_settings.PowerLimitPercent, _cuts.Active);
+        // The fan cut's 1,500 MHz cap too: your own cap (or none) goes back, or it held the clock until a reboot (bug check, 2026-12-07).
+        if (_cuts.Fan.Active) _clocks.Apply(_settings, _settings, WantedCap(_settings, null, RatedBoost), CapSource(_settings, null, RatedBoost), RatedBoost is not null);
         if (_energy.Wh is double wh)
             Diag.Info(DiagCategory.App, "session energy", new { wh = Math.Round(wh, 1), minutes = Math.Round(_energy.Minutes(_ticks()), 1) });
         if (CanWrite && !InControl) return; // the fans are the other ReTweak's: don't hand them back under it

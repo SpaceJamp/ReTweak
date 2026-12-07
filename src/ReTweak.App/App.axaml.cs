@@ -53,7 +53,9 @@ public partial class App : Application
                 ExitOnceRunning(desktop);
                 return;
             }
-            _singleInstance = new Mutex(initiallyOwned: true, InstanceName, out first); // no task: run as you, as before
+            // No task: run as you, as before. An elevated copy may have taken the name meanwhile (its ACL refuses us): it runs.
+            try { _singleInstance = new Mutex(initiallyOwned: true, InstanceName, out first); }
+            catch (UnauthorizedAccessException) { _singleInstance = null; first = false; }
         }
 
         if (!first)

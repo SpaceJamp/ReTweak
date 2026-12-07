@@ -90,7 +90,9 @@ public readonly record struct FanTemps(double? CoreC, double? HotspotC = null, d
     {
         if (byPid is null || byName is null) return null;
         if (fg.ProcessName is { } name)
-            return name.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase) ? null : byName.GetValueOrDefault(name);
+            return name.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase) ? null
+                 : byName.TryGetValue(name, out double share) ? share
+                 : fg.Pid is int byItsPid ? byPid.GetValueOrDefault(byItsPid) : 0; // Linux: a Steam game is named by its folder
         return fg.Pid is int pid ? byPid.GetValueOrDefault(pid) : null;
     }
 

@@ -217,7 +217,7 @@ connector alerts can fire.
 | Voltage spread between pins (at 10 A or more) | 40 mV | 100 mV |
 | Current imbalance (at 10 A or more) | ×1.25 | ×1.70 |
 | Voltage falling or current rising | heading for critical within 5 s | |
-| Connector sensor frozen or not answering | 10 s without new data (5 min at under 10 A) or 10 failed reads | |
+| Connector sensor frozen or not answering | 10 s without new data (5 min at under 10 A) or reads failing for 3 s | |
 | Core temperature | 83 °C | 88 °C |
 | Memory temperature | 90 °C | 100 °C |
 | Hotspot (RTX 50) | 95 °C | 105 °C |

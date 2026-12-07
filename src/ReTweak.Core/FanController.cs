@@ -419,7 +419,7 @@ public sealed partial class FanController : IDisposable
         if (_set(write) is { Result: not CardWriteResult.Ok } failed)
         {
             string error = failed.Text ?? "fan write failed";
-            bool held = _applied is not null; // before ResetHeld clears it
+            bool held = _applied is not null || failed.Partial; // before ResetHeld clears it; a half-done write holds some fans
             _blocked = error;
             _blockedByPermission = failed.Result == CardWriteResult.NoPermission;
             _blockedAt = _clock();

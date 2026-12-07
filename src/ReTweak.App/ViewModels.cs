@@ -733,6 +733,11 @@ public sealed class MainViewModel : Observable, IDisposable
 
     public void Dispose()
     {
+        if (_manualSave?.IsEnabled == true) // the Manual slider's last move, still waiting its 400 ms: saved, not lost
+        {
+            _manualSave.Stop();
+            Change(s => s with { Fans = s.Fans with { FixedPercent = _manualPercent } });
+        }
         _timer.Stop();
         _session.Dispose(); // power limit back after a cut, learned airflow saved, fans back to the driver; the sampler stopped
         _monitor.Dispose();

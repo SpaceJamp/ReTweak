@@ -86,6 +86,7 @@ public static unsafe partial class Foreground
                 foreach (int pid in ProcGames.Where(p => p.Value is null).Select(p => p.Key).ToList()) ProcGames.Remove(pid);
             var running = new HashSet<int>();
             string? found = null;
+            int foundPid = 0;
             try
             {
                 foreach (var dir in Directory.EnumerateDirectories(procRoot))
@@ -93,12 +94,13 @@ public static unsafe partial class Foreground
                     if (!int.TryParse(Path.GetFileName(dir), out int pid)) continue;
                     running.Add(pid);
                     if (!ProcGames.TryGetValue(pid, out var path)) ProcGames[pid] = path = SteamGamePath(Path.Combine(dir, "cmdline"));
-                    found ??= path;
+                    if (found is null && path is not null) (found, foundPid) = (path, pid);
                 }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ForegroundApp.None; }
             foreach (int gone in ProcGames.Keys.Where(k => !running.Contains(k)).ToList()) ProcGames.Remove(gone);
-            return found is null ? ForegroundApp.None : new ForegroundApp(SteamGameName(found), false, found);
+            // With its pid: the name is the game's Steam folder, which no process is called, so its GPU share read 0 (bug check, 2026-12-07).
+            return found is null ? ForegroundApp.None : new ForegroundApp(SteamGameName(found), false, found, foundPid);
         }
     }
 

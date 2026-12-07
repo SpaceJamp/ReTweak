@@ -92,7 +92,8 @@ var
 begin
   if CurStep <> ssPostInstall then Exit;
   if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-              '-NoProfile -NonInteractive -Command "$t = Get-ScheduledTask -TaskName ReTweak -TaskPath ''\'' -ErrorAction SilentlyContinue; ' +
+              // Modules only from PowerShell's own folder: as administrator, ScheduledTasks auto-loaded from your Documents first.
+              '-NoProfile -NonInteractive -Command "$env:PSModulePath = $PSHOME + ''\Modules''; $t = Get-ScheduledTask -TaskName ReTweak -TaskPath ''\'' -ErrorAction SilentlyContinue; ' +
               'if ($t -and $t.Actions[0].Execute -eq ''' + ExpandConstant('{app}\ReTweak.exe') + ''') { Start-ScheduledTask -TaskName ReTweak -TaskPath ''\''; exit 0 } exit 1"',
               '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
     Exec(ExpandConstant('{app}\ReTweak.exe'), '--minimized', ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, Code);

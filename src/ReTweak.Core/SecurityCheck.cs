@@ -66,7 +66,7 @@ public static partial class SecurityCheck
         if (exePath is not null)
         {
             string dir = Path.GetDirectoryName(exePath)!;
-            Add(() => NonAdminCanWrite(dir) is { } who
+            Add(() => (NonAdminCanWrite(dir) ?? NonAdminCanWrite(exePath)) is { } who
                 ? new("ReTweak", "Program folder can be changed without administrator rights", AutostartElevated(exePath) ? CheckStatus.Warn : CheckStatus.Info,
                       $"{who} can modify {dir}. Anything running as you could replace ReTweak's files" +
                       (AutostartElevated(exePath) ? ", and the elevated logon task would then run them as administrator at your next logon." : "."),
@@ -255,13 +255,15 @@ public static partial class SecurityCheck
 
     /// <summary>Who other than administrators/SYSTEM/TrustedInstaller can write to this folder, or null.</summary>
     /// <summary>Who besides administrators and SYSTEM can modify <paramref name="folder"/>, or null when nobody can.</summary>
-    public static string? NonAdminCanWrite(string folder)
+    public static string? NonAdminCanWrite(string path)
     {
-        var acl = new DirectoryInfo(folder).GetAccessControl();
-        // DeleteSubdirectoriesAndFiles too, as tools\install.ps1 checks: without it a deletable folder read as protected.
+        FileSystemSecurity acl = File.Exists(path) ? new FileInfo(path).GetAccessControl() : new DirectoryInfo(path).GetAccessControl();
+        // DeleteSubdirectoriesAndFiles too, as tools\install.ps1 checks: without it a deletable folder read as protected. And
+        // GENERIC_WRITE / GENERIC_ALL, which inherited entries use (bug check, 2026-12-07).
         const FileSystemRights write = FileSystemRights.WriteData | FileSystemRights.AppendData | FileSystemRights.Delete |
                                        FileSystemRights.DeleteSubdirectoriesAndFiles |
-                                       FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership | FileSystemRights.WriteAttributes;
+                                       FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership | FileSystemRights.WriteAttributes |
+                                       (FileSystemRights)0x40000000 | (FileSystemRights)0x10000000;
         var trusted = new[]
         {
             new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
@@ -271,7 +273,7 @@ public static partial class SecurityCheck
         foreach (FileSystemAccessRule r in acl.GetAccessRules(true, true, typeof(SecurityIdentifier)))
         {
             if (r.AccessControlType != AccessControlType.Allow || (r.FileSystemRights & write) == 0) continue;
-            if (r.PropagationFlags.HasFlag(PropagationFlags.InheritOnly)) continue; // applies to children only
+            // Inherit-only entries count: the children are ReTweak.exe and its DLLs (Users:(OI)(IO)(M) read as protected).
             var sid = (SecurityIdentifier)r.IdentityReference;
             if (trusted.Contains(sid)) continue;
             try { return sid.Translate(typeof(NTAccount)).Value; } catch (Exception) { return sid.Value; }
