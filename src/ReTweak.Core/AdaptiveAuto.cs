@@ -229,6 +229,10 @@ public sealed class ActivityClassifier
         string? keptGame = _sinceListed < GameHoldSeconds ? ListedGame : null;
         LightListedGame = wasLight && !busyNow;
         if (computeApp is not null && load >= 20) return (ActivityKind.Compute, $"{app} with {load:F0}% GPU load");
+        // Before the game list when it out-works the game in front: python at ~30 % behind Roblox at 5-10 % switched Gaming and
+        // Compute 20 times in 23 min, the fans moving 11-18 times a minute (log, 2026-12-05 10:07-10:30).
+        if (bgCompute is not null && bgLoad >= MinForegroundLoad && bgLoad > ownLoad) // unknown share: the game wins
+            return (ActivityKind.Compute, $"{bgCompute} using {bgLoad:F0}% of the GPU");
         // A game from the user's list in front is Gaming at any load, so a lobby counts too (Roblox open at 56 W read as
         // Desktop, 2026-10-27). Before the steady-load Compute rule: a GPU-bound windowed game is still a game.
         if (GameSource(Games, GameFolders, app, latest.ProcessPath) is { } source)
@@ -239,7 +243,7 @@ public sealed class ActivityClassifier
             (ListedGame, _sinceListed) = (app, 0);
             return (ActivityKind.Gaming, $"{app} ({source}) at {load:F0}% load");
         }
-        // After the game list: a game in front stays Gaming while an AI tool idles or works beside it.
+        // After the game list: a game in front stays Gaming while an AI tool idles or does less beside it.
         if (bgCompute is not null && bgLoad >= MinForegroundLoad) return (ActivityKind.Compute, $"{bgCompute} using {bgLoad:F0}% of the GPU");
         if (enc >= 20 && !fullscreen) return (ActivityKind.Compute, $"video encoder at {enc:F0}%");
         // Not from Gaming: a game still rendering at 99 % with another window in front turned into Compute after 15 s

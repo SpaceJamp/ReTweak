@@ -3706,6 +3706,12 @@ static class Simulate
               $"llama-server at 30 % behind chrome: {behindChrome}; idle: {idleBehind}; with Roblox in front: {withRoblox}; " +
               $"fullscreen at 2 % own: {fsNoWork}; fullscreen game at 28 %: {fsGame}");
 
+        // python at ~30 % behind Roblox at 5-10 %: Gaming in front, Compute on every click away, 20 switches in 23 min and the
+        // fans moving 11-18 times a minute on Compute (log, 2026-12-05 10:07-10:30). The bigger GPU user decides.
+        ActivityKind pythonOverRoblox = With("RobloxPlayerBeta", 40, 6, new() { ["python"] = 30, ["RobloxPlayerBeta"] = 6 });
+        Check("Activity: a compute program using more of the GPU than the listed game in front is Compute",
+              pythonOverRoblox == ActivityKind.Compute, $"python 30 % behind Roblox at 6 %: {pythonOverRoblox}");
+
         // Local AI and benchmarks count as Compute, not Gaming (llama-server, trtexec, Bionic in 45-300 W bursts, 2026-11-26).
         ActivityKind KindOf(string app)
         {
