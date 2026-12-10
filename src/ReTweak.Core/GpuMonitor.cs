@@ -4,7 +4,8 @@ namespace ReTweak.Core;
 
 /// <summary>
 /// Monitor for NVIDIA GPUs. General sensors come from NVML; ASUS cards
-/// with a Power Detector chip additionally get per-pin connector readings.
+/// with a Power Detector chip additionally get per-pin connector readings, other 16-pin cards the whole connector from
+/// NVIDIA's power monitor (Windows).
 /// Everything is read-only except the fan setters, which <see cref="FanController"/> drives.
 /// <see cref="Sample"/> and <see cref="ReadConnector"/> may run on different threads,
 /// but each should only be called from one thread at a time.
@@ -13,7 +14,8 @@ public sealed class GpuMonitor : IDisposable
 {
     private sealed record Device(GpuInfo Info, nint Nvml, uint FanCount, AsusPowerDetector? Detector, NvidiaThermal? Thermal,
                                  HotspotSampler? Hotspot, HotspotAvailability HotspotState, string HotspotNote,
-                                 PowerLimits? Limits, string ConnectorNote, (int Base, int Boost)? RatedClocks);
+                                 PowerLimits? Limits, string ConnectorNote, (int Base, int Boost)? RatedClocks,
+                                 NvidiaPowerMonitor? PowerMonitor);
 
     private readonly List<Device> _devices = [];
     private bool _disposed;
@@ -66,6 +68,7 @@ public sealed class GpuMonitor : IDisposable
 
             // Only probe the I2C bus on ASUS boards: address 0x56 means nothing on other vendors' cards.
             AsusPowerDetector? detector = null;
+            NvidiaPowerMonitor? powerMonitor = null;
             NvidiaThermal? thermal = null;
             HotspotSampler? hotspot = null;
             // Older cards report it through NVAPI, which is Windows-only.
@@ -77,6 +80,8 @@ public sealed class GpuMonitor : IDisposable
             if (nvapi is not null && nvapiByBus.TryGetValue(pci.Bus, out var nvHandle))
             {
                 if (info.IsAsus) detector = AsusPowerDetector.TryCreate(nvapi, nvHandle);
+                // No ASUS chip (or it didn't answer): NVIDIA's own monitor still reads the connector as a whole.
+                if (detector is null) powerMonitor = NvidiaPowerMonitor.TryCreate(nvapi, nvHandle);
                 rated = nvapi.RatedCoreClocks(nvHandle);
                 uint? nvmlCore = Nvml.DeviceGetTemperature(handle, 0, out uint c) == Nvml.Success ? c : null;
                 if (arch is uint ar) thermal = NvidiaThermal.TryCreate(nvapi, nvHandle, ar, nvmlCore);
@@ -87,6 +92,7 @@ public sealed class GpuMonitor : IDisposable
                 Diag.Info(DiagCategory.Connector, "connector sensor", new { gpu = info.Index, found = detector is not null, note = connectorNote });
             }
             if (detector is not null && OperatingSystem.IsWindows()) connectorNote = $"connector chip v{detector.Version:X}";
+            else if (powerMonitor is not null) connectorNote = $"{connectorNote}; whole connector from NVIDIA's power monitor";
             // RTX 50 dropped the hotspot from the driver APIs; read the GPU register instead: through PawnIO on
             // Windows, a read-only mapping of BAR0 from sysfs on Linux.
             if (arch == Nvml.ArchBlackwell && (OperatingSystem.IsWindows() || OperatingSystem.IsLinux()))
@@ -103,7 +109,7 @@ public sealed class GpuMonitor : IDisposable
             PowerLimits? limits = Nvml.DeviceGetPowerManagementLimitConstraints(handle, out uint minMw, out uint maxMw) == Nvml.Success
                                   && Nvml.DeviceGetPowerManagementDefaultLimit(handle, out uint defMw) == Nvml.Success && defMw > 0
                 ? new PowerLimits(minMw / 1000.0, maxMw / 1000.0, defMw / 1000.0) : null;
-            _devices.Add(new Device(info, handle, fans, detector, thermal, hotspot, hotspotState, hotspotNote, limits, connectorNote, rated));
+            _devices.Add(new Device(info, handle, fans, detector, thermal, hotspot, hotspotState, hotspotNote, limits, connectorNote, rated, powerMonitor));
         }
     }
 
@@ -131,7 +137,11 @@ public sealed class GpuMonitor : IDisposable
     /// <summary>Where the hotspot comes from, or why there isn't one (shown under the value).</summary>
     public string HotspotNote(int gpuIndex) => _devices[gpuIndex].HotspotNote;
 
-    public bool HasConnectorSensor(int gpuIndex) => _devices[gpuIndex].Detector is not null;
+    /// <summary>Any connector readings: per pin (ASUS chip) or the whole connector (NVIDIA's power monitor).</summary>
+    public bool HasConnectorSensor(int gpuIndex) => _devices[gpuIndex].Detector is not null || _devices[gpuIndex].PowerMonitor is not null;
+
+    /// <summary>Readings for each pin (the ASUS chip), not just the whole connector.</summary>
+    public bool HasPerPinConnector(int gpuIndex) => _devices[gpuIndex].Detector is not null;
 
     /// <summary>True if a memory temperature is available (ASUS board sensors, or the chip sensor on Blackwell).</summary>
     public bool HasMemoryTemperature(int gpuIndex) =>
@@ -140,9 +150,10 @@ public sealed class GpuMonitor : IDisposable
     /// <summary>Connector-only read (fast path for high-rate sampling). Null if unsupported or the read failed.</summary>
     public ConnectorReading? ReadConnector(int gpuIndex)
     {
-        if (_devices[gpuIndex].Detector is not { } detector) return null;
-        using var timer = Diag.Time("asus.i2c.pins");
-        var r = detector.Read();
+        var d = _devices[gpuIndex];
+        if (d.Detector is null && d.PowerMonitor is null) return null;
+        using var timer = Diag.Time(d.Detector is not null ? "asus.i2c.pins" : "nvapi.power_monitor");
+        var r = d.Detector is { } detector ? detector.Read() : d.PowerMonitor!.Read();
         if (r is null) timer.Fail("read failed");
         return r;
     }
@@ -235,7 +246,7 @@ public sealed class GpuMonitor : IDisposable
             fans.Count == d.FanCount ? fans : [], // all or none, as the RPMs: a failed read would shift fan 2's % to fan 1
             vramRc == Nvml.Success ? vram.Used : null,
             vramRc == Nvml.Success ? vram.Total : null,
-            includeConnector ? d.Detector?.Read() : null,
+            includeConnector ? ReadConnector(gpuIndex) : null,
             corePrecise,
             memTemp,
             board,

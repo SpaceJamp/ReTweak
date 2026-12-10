@@ -130,6 +130,32 @@ ReTweak reads the register with PawnIO's signed NVIDIA module (`ioctl_read_therm
 GB202-GB207, BAR0 `0xAD0A90`, 24 bytes, read-only); see `src/ReTweak.Core/PawnIo/README.md`.
 That needs PawnIO installed and ReTweak running as administrator.
 
+## NVIDIA power monitor (cards without the chip, 2026-12-10)
+
+How HWMonitor 1.68 reads "16-PIN 12VHPWR" (Ghidra, `FUN_1400a7738`), and what ReTweak falls back to
+(`NvidiaPowerMonitor.cs`). Two undocumented NVAPI calls, read-only:
+
+- `0xC12EB19E` layout: `0xCA8` bytes, version 3 (`0x30CA8`). `+0x10` u32 mask of present channels, `+0x18` u32 mask
+  of those summed for the card's total; 32 channels of `0x3C` bytes from `+0x38`, byte 0 the rail code.
+- `0xF40238EF` readings: `0x24D8` bytes, version 1 (`0x124D8`), `+0x04` = the layout's channel mask. 32 channels of
+  `0xD8` bytes from `+0x50`: `+0x00` power (mW), `+0x0C` current (mA), `+0x10` voltage (µV). Under 1 ms a call.
+
+On an RTX 5080 Astral (driver 621.01) under light load:
+
+| Rail | Mean | What it is |
+| --- | --- | --- |
+| `0xDA` | 7.31 A, 11.83 V | 16-pin connector (the chip's six pins: 7.28 A) |
+| `0xFF` | 0.79 A, 11.81 V | PCIe slot 12 V |
+| `0xF5` | 8.09 A | the card's input, `0xDA` + `0xFF`; the only channel in the total mask |
+
+Its voltage read a steady 0.163 V under the chip's lowest pin at idle (11.829 against 11.992 V); not measured under heavy
+load or on other cards. So ReTweak warns on it only past the critical level (11.40 V) and never cuts power on it; the
+connector's current (all six pins' average against 9.5 A) cuts as usual. It sees no balance, spread or contact wear.
+
+HWMonitor reads the chip on Astral cards only (subsystem `1043:89DE`, `1043:89E3`): each pin's current as two one-byte
+reads at `0x2B` (7-bit), registers `0x96/97`, `0x92/93`, `0x8E/8F`, `0x8A/8B`, `0x86/87`, `0x82/83` (high, low; mA),
+the current halves of the `0x80` block above, first pin last. Its connector voltage comes from the NVIDIA monitor.
+
 ## Research tools
 
 In `research/` (Python, stdlib only except `dis32.py`, which needs `capstone`):
@@ -143,3 +169,4 @@ In `research/` (Python, stdlib only except `dis32.py`, which needs `capstone`):
 - `pinread.py [--watch] [--raw]`: the original standalone Python reader
 - `asus_regs.py [REG LEN]... [--watch]`: dump ASUS chip registers with signed/BE interpretations
 - `thermal_probe.py [--watch out.csv secs]`: list NVAPI/NVML temperature sensors, optionally log them
+- `pmon_probe.py [--watch]`: NVIDIA power monitor channels (rail, W, A, V) next to the ASUS chip's pin total

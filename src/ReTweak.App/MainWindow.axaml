@@ -209,7 +209,7 @@
             </Border>
 
             <!-- ASUS board temperature sensors -->
-            <Border Classes="card" IsVisible="{Binding HasConnector}">
+            <Border Classes="card" IsVisible="{Binding PerPin}">
                 <StackPanel Spacing="10">
                     <TextBlock Text="Board temperatures · ASUS sensors" Classes="strong" />
                     <ItemsControl ItemsSource="{Binding BoardTemps}">
@@ -234,8 +234,8 @@
             <Border Classes="card" IsVisible="{Binding HasConnector}">
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="24">
                     <StackPanel Spacing="10">
-                        <TextBlock Text="12V-2x6 connector · per pin" Classes="strong" />
-                        <ItemsControl ItemsSource="{Binding Pins}">
+                        <TextBlock Text="{Binding ConnectorTitle}" Classes="strong" />
+                        <ItemsControl ItemsSource="{Binding Pins}" IsVisible="{Binding PerPin}">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate>
                                     <StackPanel Orientation="Horizontal" Spacing="14" />
@@ -269,11 +269,11 @@
                                 <TextBlock Text="Total current" Classes="label" />
                                 <TextBlock Text="{Binding ConnectorAmps}" Classes="value" />
                             </StackPanel>
-                            <StackPanel Grid.Row="1">
+                            <StackPanel Grid.Row="1" IsVisible="{Binding PerPin}">
                                 <TextBlock Text="Voltage spread" Classes="label" />
                                 <TextBlock Text="{Binding Spread}" Classes="value" />
                             </StackPanel>
-                            <StackPanel Grid.Row="1" Grid.Column="1">
+                            <StackPanel Grid.Row="1" Grid.Column="1" IsVisible="{Binding PerPin}">
                                 <TextBlock Text="Imbalance" Classes="label" />
                                 <TextBlock Text="{Binding Imbalance}" Classes="value" />
                             </StackPanel>
@@ -282,13 +282,13 @@
                         <TextBlock Text="Connector power · last 60 s" Classes="label" />
                         <Canvas x:Name="PowerChart" Height="80" Background="Transparent" />
 
-                        <TextBlock Text="Lowest pin voltage · last 60 s (dashed: warn / critical)" Classes="label" />
+                        <TextBlock Text="{Binding VoltChartLabel}" Classes="label" />
                         <Canvas x:Name="VoltChart" Height="80" Background="Transparent" />
                     </StackPanel>
                 </Grid>
             </Border>
 
-            <Border Classes="infobar" BorderBrush="{x:Static local:Palette.Info}" IsVisible="{Binding !HasConnector}">
+            <Border Classes="infobar" BorderBrush="{x:Static local:Palette.Info}" IsVisible="{Binding !PerPin}">
                 <StackPanel Spacing="2">
                     <TextBlock Text="No per-pin connector sensor" Classes="strong" />
                     <TextBlock Text="{Binding NoConnectorMessage}" TextWrapping="Wrap" />

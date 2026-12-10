@@ -116,7 +116,8 @@ public sealed class ConnectorAlerts
             _board.Update(AlertSource.Sensor, "sensor", AlertSeverity.None, "", "", Debounce.Immediate);
             _board.Update(AlertSource.Stale, "stale", AlertSeverity.None, "", "", Debounce.Immediate);
 
-            foreach (var p in r.Pins)
+            if (!r.PerPin) WholeConnector(r, o, d);
+            else foreach (var p in r.Pins)
             {
                 if (!p.Valid) continue;
                 var (amps, low, high) = PinLevels(p, o);
@@ -128,7 +129,7 @@ public sealed class ConnectorAlerts
 
             var valid = r.Pins.Where(p => p.Valid).ToList();
             if (valid.Count == 0) return;
-            bool loaded = r.IsLoaded(o.MinLoadAmpsForBalance);
+            bool loaded = r.PerPin && r.IsLoaded(o.MinLoadAmpsForBalance); // equal shares have no spread or imbalance to judge
 
             double spread = valid.Max(p => p.Volts) - valid.Min(p => p.Volts);
             var worstV = valid.MinBy(p => p.Volts);
@@ -143,6 +144,23 @@ public sealed class ConnectorAlerts
 
             EvaluateTrend(frame.Uptime, valid, o);
         }
+    }
+
+    /// <summary>
+    /// A sensor that reads the whole connector (<see cref="ConnectorReading.WholeConnector"/>): the average pin current
+    /// against the pin rating (all six over it), and the voltage. NVIDIA's monitor read 0.16 V under the ASUS chip on the
+    /// same connector (RTX 5080, idle; probe 2026-12-10) and isn't calibrated against it elsewhere: its low voltage warns
+    /// only past the critical level, and never cuts power.
+    /// </summary>
+    private void WholeConnector(ConnectorReading r, AlertOptions o, Debounce d)
+    {
+        var p = r.Pins[0];
+        _board.Update(AlertSource.Connector, "amps:all", AlertEngine.Level(p.Amps, o.PinWarnAmps, o.PinCriticalAmps), "Connector current high",
+               $"{r.TotalAmps:F1} A in all, {p.Amps:F2} A a pin on average (rated {ConnectorReading.PinRatedAmps} A a pin)", d, cutsPower: true);
+        _board.Update(AlertSource.Connector, "vlow:all", p.Volts < o.CriticalLowVolts ? AlertSeverity.Warning : AlertSeverity.None,
+               "Connector voltage low", $"{p.Volts:F3} V (NVIDIA's sensor, whole connector)", d);
+        _board.Update(AlertSource.Connector, "vhigh:all", p.Volts > o.WarnHighVolts ? AlertSeverity.Warning : AlertSeverity.None,
+               "Connector voltage high", $"{p.Volts:F3} V (NVIDIA's sensor, whole connector)", d);
     }
 
     private void EvaluateTrend(TimeSpan now, List<PinReading> valid, AlertOptions o)

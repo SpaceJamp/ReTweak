@@ -91,8 +91,15 @@ public sealed class MainViewModel : Observable, IDisposable
     public string GpuName { get; }
     public string Subtitle { get; }
     public bool HasConnector => _sampler is not null;
+    /// <summary>Readings for each pin (the ASUS chip); without, at most the whole connector from NVIDIA's power monitor.</summary>
+    public bool PerPin => _monitor.HasPerPinConnector(_gpu);
+    public string ConnectorTitle => PerPin ? "12V-2x6 connector · per pin" : "12V-2x6 connector · whole connector (NVIDIA sensor)";
+    public string VoltChartLabel => (PerPin ? "Lowest pin voltage" : "Connector voltage") + " · last 60 s (dashed: warn / critical)";
     /// <summary>Why there are no per-pin readings: no chip on this card, or (ASUS) the chip couldn't be read.</summary>
-    public string NoConnectorMessage => _monitor.Gpus[_gpu].IsAsus
+    public string NoConnectorMessage => HasConnector
+        ? "This card has no per-pin sensor, so ReTweak reads the connector as a whole from NVIDIA's power monitor: its total "
+          + "current and voltage, but not one pin carrying too much or a loose contact."
+        : _monitor.Gpus[_gpu].IsAsus
         ? $"ReTweak couldn't read the ASUS Power Detector chip ({_monitor.ConnectorNote(_gpu)}), so only total board power is available."
         : "This card doesn't have the ASUS Power Detector chip, so only total board power is available.";
     public AlertOptions AlertOptions => _settings.Alerts;
@@ -318,7 +325,8 @@ public sealed class MainViewModel : Observable, IDisposable
         _gpu = gpu.Index;
         GpuName = gpu.Name;
         Subtitle = $"Driver {monitor.DriverVersion}  ·  PCI bus {gpu.PciBus}  ·  subsystem {gpu.SubVendorId:X4}:{gpu.SubDeviceId:X4}"
-                   + (monitor.HasConnectorSensor(_gpu) ? "  ·  ASUS Power Detector found" : "");
+                   + (monitor.HasPerPinConnector(_gpu) ? "  ·  ASUS Power Detector found"
+                      : monitor.HasConnectorSensor(_gpu) ? "  ·  connector from NVIDIA's power monitor" : "");
         Details = monitor.Details(_gpu);
 
         HasMemoryTemp = monitor.HasMemoryTemperature(_gpu);

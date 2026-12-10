@@ -298,7 +298,9 @@ do
         if (s.VramTotalBytes is ulong total)
             Console.WriteLine($"    vram {s.VramUsedBytes / 1048576} / {total / 1048576} MiB");
 
-        if (s.Connector is { } c)
+        if (s.Connector is { PerPin: false } whole)
+            Console.WriteLine($"    connector: {whole.MinVolts:F3} V  {whole.TotalAmps:F2} A  {whole.TotalWatts:F1} W  (whole connector, NVIDIA's power monitor)");
+        else if (s.Connector is { } c)
         {
             foreach (var p in c.Pins)
                 Console.WriteLine($"    pin {p.Pin}: {p.Volts,6:F3} V  {p.Amps,5:F2} A  {p.Watts,5:F1} W{(p.Valid ? "" : "  (bad read)")}");

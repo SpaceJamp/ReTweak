@@ -33,7 +33,9 @@ that learns your card and what you're doing with it. It began as a GPU Tweak III
 - **Readings:** temperatures, clocks, load, board power, fan % and RPM, VRAM, and why the clocks are held back, on any
   NVIDIA card (NVML). Also the VBIOS, PCIe link, Resizable BAR and CUDA version.
 - **Connector:** voltage and current on each of the six pins, on ASUS cards with Power Detector+ (ROG Astral and
-  similar). How it's read: [docs/power-detector.md](docs/power-detector.md).
+  similar). On other 16-pin cards (Windows), the whole connector's voltage and current from NVIDIA's own power monitor:
+  over-current and low voltage, but not one pin carrying too much. How both are read:
+  [docs/power-detector.md](docs/power-detector.md).
 - **Temperatures:** the core to 0.01 °C and memory on RTX 50, eight board sensors (VRMs and more) on ASUS cards, and the
   RTX 50 hotspot and die spread with PawnIO or the Linux module.
 - **Fans:** Auto, Driver, Fixed and Curve, plus a Manual switch with a slider on the dashboard and in the tray menu.

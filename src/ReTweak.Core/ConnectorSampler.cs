@@ -162,7 +162,7 @@ public sealed class ConnectorSampler : IDisposable
             bool have = i < _emaVolts.Length && _emaVolts[i].HasValue;
             pins[i] = new PinReading(p.Pin, _emaVolts[i] ?? 0, _emaAmps[i] ?? 0, p.Valid && have);
         }
-        return new ConnectorReading(pins);
+        return raw with { Pins = pins };
     }
 
     public void Dispose()

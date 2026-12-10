@@ -67,6 +67,7 @@ static class Simulate
         AlertSplitCheck();
         WearCheck();
         FanWearCheck();
+        PowerMonitorCheck();
         SettingRulesCheck();
 
         if (_skipped > 0) Console.WriteLine($"\n{_skipped} check(s) skipped here (this OS or this machine can't set them up).");
@@ -3863,6 +3864,46 @@ static class Simulate
     /// range, a value repaired on load lands on the edge, the README states the table's numbers, and the fixes that came
     /// with the table (2026-11-16).
     /// </summary>
+    /// <summary>NVIDIA's power monitor: its buffers decoded as HWMonitor does, and the whole-connector alerts.</summary>
+    private static void PowerMonitorCheck()
+    {
+        // The RTX 5080's layout: channel 0 the card's total (0xF5), channel 2 the 16-pin connector (0xDA).
+        var info = new byte[NvidiaPowerMonitor.InfoSize];
+        BitConverter.TryWriteBytes(info.AsSpan(0x10), 0b101u);
+        info[0x38] = 0xF5;
+        info[0x38 + 2 * 0x3C] = NvidiaPowerMonitor.ConnectorRail;
+        var status = new byte[NvidiaPowerMonitor.StatusSize];
+        int at = 0x50 + 2 * 0xD8;
+        BitConverter.TryWriteBytes(status.AsSpan(at + 0x0C), 7305u);       // mA
+        BitConverter.TryWriteBytes(status.AsSpan(at + 0x10), 11_828_000u); // µV
+        int channel = NvidiaPowerMonitor.FindChannel(info, NvidiaPowerMonitor.ConnectorRail);
+        var r = NvidiaPowerMonitor.Parse(status, channel);
+        Check("Power monitor: the 16-pin channel found by its rail and read as the whole connector",
+              channel == 2 && r is { PerPin: false } && Math.Abs(r.TotalAmps - 7.305) < 1e-9 && Math.Abs(r.MinVolts - 11.828) < 1e-9
+              && NvidiaPowerMonitor.FindChannel(info, 0xAA) == -1 && NvidiaPowerMonitor.Parse(new byte[NvidiaPowerMonitor.StatusSize], channel) is null,
+              $"channel {channel}, {r?.TotalAmps:F3} A at {r?.MinVolts:F3} V; a missing rail finds none, 0 V reads as nothing");
+
+        static List<Alert> After(double volts, double amps)
+        {
+            var engine = new AlertEngine();
+            for (int i = 0; i < 10; i++)
+            {
+                var w = ConnectorReading.WholeConnector(volts, amps);
+                engine.Connector.Process(new ConnectorFrame(DateTime.Now, TimeSpan.FromSeconds(i * 0.6), w, w));
+            }
+            return engine.Active.ToList();
+        }
+        var sag = After(11.50, 30);    // under the pin warning (11.64 V), over the critical (11.40 V)
+        var low = After(11.30, 30);
+        var over = After(12.00, 60);   // 10 A a pin on average, over the 9.5 A rating
+        var load = After(11.80, 45);   // a busy 5090: nothing wrong
+        Check("Whole connector: low voltage only warns past the critical level and never cuts power; over-current still does",
+              sag.Count == 0 && low.Any(a => a.Key == "vlow:all" && a.Severity == AlertSeverity.Warning && !a.CutsPower)
+              && over.Any(a => a.Key == "amps:all" && a.Severity == AlertSeverity.Critical && a.CutsPower) && load.Count == 0,
+              $"11.50 V: {sag.Count} alerts; 11.30 V: {string.Join(", ", low.Select(a => $"{a.Key} {a.Severity}"))}; "
+              + $"60 A: {string.Join(", ", over.Select(a => $"{a.Key} {a.Severity}"))}; 45 A at 11.80 V: {load.Count}");
+    }
+
     private static void WearCheck()
     {
         string folder = Path.Combine(Path.GetTempPath(), $"retweak-sim-wear-{Environment.ProcessId}");

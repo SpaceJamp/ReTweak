@@ -6,12 +6,20 @@ public readonly record struct PinReading(int Pin, double Volts, double Amps, boo
     public double Watts => Valid ? Volts * Amps : 0;
 }
 
-public sealed record ConnectorReading(IReadOnlyList<PinReading> Pins)
+/// <param name="PerPin">False when the sensor reads only the whole connector (<see cref="WholeConnector"/>).</param>
+public sealed record ConnectorReading(IReadOnlyList<PinReading> Pins, bool PerPin = true)
 {
     /// <summary>Spec limit for a 12V-2x6 power pin.</summary>
     public const double PinRatedAmps = 9.5;
     /// <summary>12V power pins on a 12V-2x6 / 12VHPWR connector (the ASUS chip reports each).</summary>
     public const int PinCount = 6;
+
+    /// <summary>
+    /// A sensor that reads only the whole connector (NVIDIA's power monitor): its current shared evenly over the pins, so the
+    /// totals, the voltage and the average pin current hold, while balance and spread say nothing.
+    /// </summary>
+    public static ConnectorReading WholeConnector(double volts, double amps) =>
+        new(Enumerable.Range(1, PinCount).Select(i => new PinReading(i, volts, amps / PinCount, true)).ToArray(), PerPin: false);
 
     /// <summary>Under load: spread and imbalance only mean something then (<see cref="AlertOptions.MinLoadAmpsForBalance"/>).</summary>
     public bool IsLoaded(double minLoadAmps) => TotalAmps >= minLoadAmps && Pins.Count(p => p.Valid) >= 2;

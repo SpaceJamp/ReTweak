@@ -14,6 +14,8 @@ internal sealed unsafe class NvApi
     private const uint IdI2CReadEx = 0x4D7B0709;
     private const uint IdThermalGetSensors = 0x65FE3AAD; // undocumented; used by HWiNFO / LibreHardwareMonitor
     private const uint IdGetAllClockFrequencies = 0xDCB616C3;
+    private const uint IdPowerMonitorGetInfo = 0xC12EB19E;   // undocumented; how HWMonitor 1.68 reads the input rails
+    private const uint IdPowerMonitorGetStatus = 0xF40238EF; // undocumented, same
 
     /// <summary>Slot value the driver returns for "no sensor here" (255 °C in 1/256 °C units).</summary>
     public const int NoThermalSensor = 0xFF00;
@@ -42,6 +44,7 @@ internal sealed unsafe class NvApi
     private readonly delegate* unmanaged[Cdecl]<nint, I2CInfoV3*, uint*, int> _i2cReadEx;
     private readonly delegate* unmanaged[Cdecl]<nint, ThermalSensors*, int> _thermalGetSensors; // null if unavailable
     private readonly delegate* unmanaged[Cdecl]<nint, ClockFrequencies*, int> _getClocks;          // null if unavailable
+    private readonly delegate* unmanaged[Cdecl]<nint, byte*, int> _powerMonitorInfo, _powerMonitorStatus; // null if unavailable
 
     /// <summary>NV_GPU_CLOCK_FREQUENCIES_V2: the clock type asked for, then 32 domains of (present flag, kHz).</summary>
     [StructLayout(LayoutKind.Sequential)]
@@ -73,6 +76,8 @@ internal sealed unsafe class NvApi
         _i2cReadEx = (delegate* unmanaged[Cdecl]<nint, I2CInfoV3*, uint*, int>)Resolve(IdI2CReadEx);
         _thermalGetSensors = (delegate* unmanaged[Cdecl]<nint, ThermalSensors*, int>)qi(IdThermalGetSensors); // optional
         _getClocks = (delegate* unmanaged[Cdecl]<nint, ClockFrequencies*, int>)qi(IdGetAllClockFrequencies); // optional
+        _powerMonitorInfo = (delegate* unmanaged[Cdecl]<nint, byte*, int>)qi(IdPowerMonitorGetInfo);       // optional
+        _powerMonitorStatus = (delegate* unmanaged[Cdecl]<nint, byte*, int>)qi(IdPowerMonitorGetStatus);   // optional
     }
 
     /// <summary>
@@ -115,6 +120,17 @@ internal sealed unsafe class NvApi
             return _getClocks(gpu, &c) == 0 && (c.Domain[0] & 1) != 0 && c.Domain[1] > 0 ? (int)(c.Domain[1] / 1000) : null;
         }
         return Core(1) is int b && Core(2) is int boost ? (b, boost) : null;
+    }
+
+    /// <summary>
+    /// The power monitor's layout (<paramref name="status"/> false) or readings (true) into <paramref name="buffer"/>, whose
+    /// first bytes the caller fills (version, and the channel mask for readings). False if unavailable or refused.
+    /// </summary>
+    public bool PowerMonitor(nint gpu, bool status, Span<byte> buffer)
+    {
+        var call = status ? _powerMonitorStatus : _powerMonitorInfo;
+        if (call == null) return false;
+        fixed (byte* b = buffer) return call(gpu, b) == 0;
     }
 
     /// <summary>Loads NVAPI, or returns null when no NVIDIA driver is present.</summary>
