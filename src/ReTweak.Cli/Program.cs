@@ -298,6 +298,8 @@ do
         if (s.VramTotalBytes is ulong total)
             Console.WriteLine($"    vram {s.VramUsedBytes / 1048576} / {total / 1048576} MiB");
 
+        if (s.SlotAmps is double slot)
+            Console.WriteLine($"    pcie slot: {slot:F2} A" + (s.MonitorConnectorAmps is double nv ? $"  (16-pin by NVIDIA's monitor: {nv:F2} A)" : ""));
         if (s.Connector is { PerPin: false } whole)
             Console.WriteLine($"    connector: {whole.MinVolts:F3} V  {whole.TotalAmps:F2} A  {whole.TotalWatts:F1} W  (whole connector, NVIDIA's power monitor)");
         else if (s.Connector is { } c)

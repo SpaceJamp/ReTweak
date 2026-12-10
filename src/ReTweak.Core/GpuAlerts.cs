@@ -15,11 +15,20 @@ public sealed class GpuAlerts
     /// <summary>Samples (~1 s each) below an alert's level before it clears or steps down (hysteresis).</summary>
     public const int ClearSamples = 15;
 
+    /// <summary>The PCIe slot's 12 V rating (66 W, the PCIe CEM spec), and the level a cut is for.</summary>
+    public const double SlotRatedAmps = 5.5, SlotCriticalAmps = 6.6;
+    /// <summary>Sustained, not a spike: a warning after 5 s over, critical after 3 s, cleared after 15 below.</summary>
+    private static readonly Debounce Slot = new(Warn: 5, Critical: 3, Clear: ClearSamples);
+
     public void Process(GpuSnapshot s)
     {
         lock (_board.Lock)
         {
             var o = _board.Options;
+            if (s.SlotAmps is double slot)
+                _board.Update(AlertSource.Connector, "slot", AlertEngine.Level(slot, SlotRatedAmps, SlotCriticalAmps), "PCIe slot current high",
+                       $"{slot:F2} A through the motherboard slot (rated {SlotRatedAmps} A, 66 W). Too much there can damage the " +
+                       "slot or the motherboard.", Slot, cutsPower: true);
             void Check(string key, double? value, double warn, double crit, string name)
             {
                 if (value is not double v) return;

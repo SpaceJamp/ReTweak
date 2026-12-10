@@ -20,6 +20,7 @@ that learns your card and what you're doing with it. It began as a GPU Tweak III
 - [Fans](#fans)
 - [Power and clocks](#power-and-clocks)
 - [Protection](#protection)
+- [Voltages](#voltages)
 - [GPU hotspot](#gpu-hotspot)
 - [The Linux service](#the-linux-service)
 - [Security (Windows)](#security-windows)
@@ -219,6 +220,8 @@ alerts can fire.
 | Voltage spread between pins (at 10 A or more) | 40 mV | 100 mV |
 | Current imbalance (at 10 A or more) | ×1.25 | ×1.70 |
 | Voltage falling or current rising | heading for critical within 5 s | |
+| PCIe slot current (NVIDIA's monitor, Windows) | 5.5 A for 5 s (the slot's rating, 66 W) | 6.6 A for 3 s |
+| ASUS chip and NVIDIA's monitor disagree on the connector (at 10 A or more) | 30 s averaged, over 15 % and 2 A apart | |
 | Connector sensor frozen or not answering | 10 s without new data (5 min under 10 A), or reads failing for 3 s | |
 | Core temperature | 83 °C | 88 °C |
 | Memory temperature | 90 °C | 100 °C |
@@ -247,6 +250,34 @@ within about 1 % of its RPM.
 
 Both are kept per GPU beside `settings.json`. After fitting a new cable, fan or card, delete the matching file to
 start over.
+
+## Voltages
+
+The 16-pin connector carries 12 V. Its specification allows 5 % either way, 11.40 V to 12.60 V, and the alerts use those
+edges (Settings → Alert thresholds changes them).
+
+| Where | From | How precise | Cards |
+|---|---|---|---|
+| Each of the six pins | the ASUS Power Detector+ chip | 1 mV, new values about every 600 ms | ASUS ROG Astral and similar |
+| The whole connector | NVIDIA's own power monitor | 1 mV shown, read every 100 ms | other 16-pin cards (Windows) |
+
+What the readings mean:
+
+- **Healthy:** close to 12.00 V at idle, a little lower under load. An RTX 5080 Astral reads 11.98-12.01 V on every pin
+  at idle, with the pins within about 20 mV of each other.
+- **Sag:** the voltage drops as the current rises, through the cable, the plug and the supply. A drop of a tenth of a
+  volt or so under full load is normal. Below 11.64 V (3 % low) ReTweak warns, below 11.40 V it's critical.
+- **Spread between pins:** every pin is joined at both ends, so their voltages should stay within a few millivolts.
+  One pin lower than the rest under load means more resistance on that pin: a plug not fully seated, or a damaged or
+  worn contact. ReTweak warns at 40 mV and goes critical at 100 mV, at 10 A or more. The weeks-long wear check follows
+  the same spread slowly.
+- **Too high:** over 12.60 V points at the power supply, not the cable.
+- **Falling fast:** a voltage still dropping in the last few readings, on course to reach 11.40 V within 5 s, warns
+  before it gets there.
+
+NVIDIA's monitor read 0.163 V below the ASUS chip on the same connector (11.829 V against 11.992 V on an RTX 5080, idle).
+That gap hasn't been measured under heavy load or on other cards, so on cards without the chip a low voltage only warns,
+and only below 11.40 V. It never cuts power, and NVIDIA's monitor can't see the spread between pins at all.
 
 ## GPU hotspot
 

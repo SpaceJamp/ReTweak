@@ -97,6 +97,36 @@ public sealed class ConnectorAlerts
         }
     }
 
+    // The second opinion: NVIDIA's own monitor against the chip, over the same seconds. Each reading alone is too noisy (the
+    // chip publishes every ~600 ms, NVIDIA's monitor is instant: 2.98 against 2.30 A at idle); 30 s under load averaged
+    // 7.31 against 7.28 A on an RTX 5080 (probe, 2026-12-10).
+    public const int CrossCheckSeconds = 30;
+    public const double CrossCheckMinAmps = 10, CrossCheckRatio = 0.15, CrossCheckMinDiffAmps = 2;
+    private readonly Queue<(double Chip, double Nvidia)> _cross = new();
+
+    /// <summary>
+    /// Once a second with the chip's total and NVIDIA's connector current. Under load only (<see cref="CrossCheckMinAmps"/>),
+    /// so idle seconds neither count nor clear: a warning when the last <see cref="CrossCheckSeconds"/> loaded seconds
+    /// differ by more than 15 % and 2 A.
+    /// </summary>
+    public void CrossCheck(double chipAmps, double nvidiaAmps)
+    {
+        if (Math.Max(chipAmps, nvidiaAmps) < CrossCheckMinAmps) return;
+        lock (_board.Lock)
+        {
+            _cross.Enqueue((chipAmps, nvidiaAmps));
+            if (_cross.Count > CrossCheckSeconds) _cross.Dequeue();
+            if (_cross.Count < CrossCheckSeconds) return;
+            double chip = _cross.Average(p => p.Chip), nvidia = _cross.Average(p => p.Nvidia), diff = Math.Abs(chip - nvidia);
+            bool apart = diff > CrossCheckMinDiffAmps && diff > CrossCheckRatio * Math.Max(chip, nvidia);
+            _board.Update(AlertSource.Connector, "crosscheck", apart ? AlertSeverity.Warning : AlertSeverity.None,
+                          "Connector sensors disagree",
+                          $"The ASUS chip reads {chip:F1} A over its six pins, NVIDIA's own sensor {nvidia:F1} A, over the last " +
+                          $"{CrossCheckSeconds} s under load. One of them is misreading: trust neither until they agree again.",
+                          Debounce.Immediate);
+        }
+    }
+
     /// <summary>The weeks-long trend (<see cref="ConnectorWear.Check"/>): its detail raises a warning, null clears it.</summary>
     public void Wear(string? detail)
     {

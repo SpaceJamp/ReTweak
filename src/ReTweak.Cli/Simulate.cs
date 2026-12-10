@@ -3902,6 +3902,40 @@ static class Simulate
               && over.Any(a => a.Key == "amps:all" && a.Severity == AlertSeverity.Critical && a.CutsPower) && load.Count == 0,
               $"11.50 V: {sag.Count} alerts; 11.30 V: {string.Join(", ", low.Select(a => $"{a.Key} {a.Severity}"))}; "
               + $"60 A: {string.Join(", ", over.Select(a => $"{a.Key} {a.Severity}"))}; 45 A at 11.80 V: {load.Count}");
+
+        // PCIe slot: sustained draw over 5.5 A warns, over 6.6 A goes critical (a cut helps); a 2 s spike does nothing.
+        var gpu = new GpuInfo(0, "Simulated GPU", 0, 0, 0, 0);
+        GpuSnapshot Slot(double amps) => new(DateTime.Now, gpu, null, null, null, null, null, null, null, [], null, null, null, SlotAmps: amps);
+        static AlertSeverity Run(AlertEngine e, Func<int, GpuSnapshot> at, int seconds)
+        {
+            for (int t = 0; t < seconds; t++) e.Gpu.Process(at(t));
+            return e.Active.FirstOrDefault(a => a.Key == "slot")?.Severity ?? AlertSeverity.None;
+        }
+        var spike = Run(new AlertEngine(), t => Slot(t is 3 or 4 ? 7.5 : 0.8), 20);
+        var warm = Run(new AlertEngine(), _ => Slot(5.9), 10);
+        var hotEngine = new AlertEngine();
+        var hot = Run(hotEngine, _ => Slot(7.2), 10);
+        Check("PCIe slot: over 5.5 A for 5 s warns, over 6.6 A goes critical and asks for a cut; a 2 s spike is nothing",
+              spike == AlertSeverity.None && warm == AlertSeverity.Warning && hot == AlertSeverity.Critical
+              && hotEngine.Active.Single(a => a.Key == "slot").CutsPower,
+              $"spike {spike}, 5.9 A {warm}, 7.2 A {hot}");
+
+        // Second opinion: the chip and NVIDIA's monitor, 30 loaded seconds averaged.
+        static AlertSeverity Cross(Func<int, (double Chip, double Nvidia)> at, int seconds)
+        {
+            var e = new AlertEngine();
+            for (int t = 0; t < seconds; t++) { var (c, n) = at(t); e.Connector.CrossCheck(c, n); }
+            return e.Active.FirstOrDefault(a => a.Key == "crosscheck")?.Severity ?? AlertSeverity.None;
+        }
+        var agree = Cross(t => (25 + (t % 2 == 0 ? 3 : -3), 25.5), 40);   // noisy each second, alike on average
+        var apart = Cross(_ => (20, 26), 40);                              // 23 % and 6 A apart
+        var idle = Cross(_ => (2, 4), 100);                                // idle: twice as much, but not loaded
+        var early = Cross(_ => (20, 26), 29);                              // under 30 loaded seconds: no verdict yet
+        var small = Cross(_ => (11, 12.8), 40);                            // 14 %: inside the margin
+        Check("Connector sensors: 30 loaded seconds 15 % and 2 A apart warn; noise, idle, a short window and a small gap don't",
+              agree == AlertSeverity.None && apart == AlertSeverity.Warning && idle == AlertSeverity.None
+              && early == AlertSeverity.None && small == AlertSeverity.None,
+              $"agree {agree}, apart {apart}, idle {idle}, 29 s {early}, 14 % {small}");
     }
 
     private static void WearCheck()

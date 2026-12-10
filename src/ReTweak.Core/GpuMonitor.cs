@@ -80,8 +80,8 @@ public sealed class GpuMonitor : IDisposable
             if (nvapi is not null && nvapiByBus.TryGetValue(pci.Bus, out var nvHandle))
             {
                 if (info.IsAsus) detector = AsusPowerDetector.TryCreate(nvapi, nvHandle);
-                // No ASUS chip (or it didn't answer): NVIDIA's own monitor still reads the connector as a whole.
-                if (detector is null) powerMonitor = NvidiaPowerMonitor.TryCreate(nvapi, nvHandle);
+                // The slot on every card, and the connector as a whole: what's read without the ASUS chip, and a second opinion with it.
+                powerMonitor = NvidiaPowerMonitor.TryCreate(nvapi, nvHandle);
                 rated = nvapi.RatedCoreClocks(nvHandle);
                 uint? nvmlCore = Nvml.DeviceGetTemperature(handle, 0, out uint c) == Nvml.Success ? c : null;
                 if (arch is uint ar) thermal = NvidiaThermal.TryCreate(nvapi, nvHandle, ar, nvmlCore);
@@ -92,7 +92,7 @@ public sealed class GpuMonitor : IDisposable
                 Diag.Info(DiagCategory.Connector, "connector sensor", new { gpu = info.Index, found = detector is not null, note = connectorNote });
             }
             if (detector is not null && OperatingSystem.IsWindows()) connectorNote = $"connector chip v{detector.Version:X}";
-            else if (powerMonitor is not null) connectorNote = $"{connectorNote}; whole connector from NVIDIA's power monitor";
+            else if (powerMonitor?.HasConnector == true) connectorNote = $"{connectorNote}; whole connector from NVIDIA's power monitor";
             // RTX 50 dropped the hotspot from the driver APIs; read the GPU register instead: through PawnIO on
             // Windows, a read-only mapping of BAR0 from sysfs on Linux.
             if (arch == Nvml.ArchBlackwell && (OperatingSystem.IsWindows() || OperatingSystem.IsLinux()))
@@ -138,7 +138,7 @@ public sealed class GpuMonitor : IDisposable
     public string HotspotNote(int gpuIndex) => _devices[gpuIndex].HotspotNote;
 
     /// <summary>Any connector readings: per pin (ASUS chip) or the whole connector (NVIDIA's power monitor).</summary>
-    public bool HasConnectorSensor(int gpuIndex) => _devices[gpuIndex].Detector is not null || _devices[gpuIndex].PowerMonitor is not null;
+    public bool HasConnectorSensor(int gpuIndex) => _devices[gpuIndex].Detector is not null || _devices[gpuIndex].PowerMonitor?.HasConnector == true;
 
     /// <summary>Readings for each pin (the ASUS chip), not just the whole connector.</summary>
     public bool HasPerPinConnector(int gpuIndex) => _devices[gpuIndex].Detector is not null;
@@ -151,7 +151,7 @@ public sealed class GpuMonitor : IDisposable
     public ConnectorReading? ReadConnector(int gpuIndex)
     {
         var d = _devices[gpuIndex];
-        if (d.Detector is null && d.PowerMonitor is null) return null;
+        if (!HasConnectorSensor(gpuIndex)) return null;
         using var timer = Diag.Time(d.Detector is not null ? "asus.i2c.pins" : "nvapi.power_monitor");
         var r = d.Detector is { } detector ? detector.Read() : d.PowerMonitor!.Read();
         if (r is null) timer.Fail("read failed");
@@ -227,6 +227,13 @@ public sealed class GpuMonitor : IDisposable
             board = detector.ReadBoardTemps();
             if (board is null) timer.Fail("read failed");
         }
+        PowerRails? rails = null;
+        if (d.PowerMonitor is { } pm)
+        {
+            using var timer = Diag.Time("nvapi.power_monitor");
+            rails = pm.ReadRails();
+            if (rails is null) timer.Fail("read failed");
+        }
         var hotspot = d.Hotspot?.Summary(); // last second at 10 Hz; hotspot = channel #5, the max of sensors #1-#4
         double? memBoard = board is null ? null
             : new[] { board[AsusPowerDetector.MemorySensor1].Celsius, board[AsusPowerDetector.MemorySensor2].Celsius }.Max();
@@ -246,7 +253,7 @@ public sealed class GpuMonitor : IDisposable
             fans.Count == d.FanCount ? fans : [], // all or none, as the RPMs: a failed read would shift fan 2's % to fan 1
             vramRc == Nvml.Success ? vram.Used : null,
             vramRc == Nvml.Success ? vram.Total : null,
-            includeConnector ? ReadConnector(gpuIndex) : null,
+            !includeConnector ? null : d.Detector is not null ? ReadConnector(gpuIndex) : rails?.Connector,
             corePrecise,
             memTemp,
             board,
@@ -263,7 +270,9 @@ public sealed class GpuMonitor : IDisposable
             rpms.Count == d.FanCount && rpms.Count > 0 ? rpms : null, // all or none: a failed read would shift fan 2's RPM to fan 1
             pcieReplays,
             energyMj,
-            programs);
+            programs,
+            rails?.SlotAmps,
+            rails?.Connector?.TotalAmps);
         if (Diag.IsOn(DiagLevel.Debug)) LogSnapshot(snapshot, hotspot?.Samples);
         return snapshot;
     }

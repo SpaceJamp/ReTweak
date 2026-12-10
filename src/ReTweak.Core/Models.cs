@@ -99,7 +99,9 @@ public sealed record GpuSnapshot(
     IReadOnlyList<uint>? FanRpms = null,          // each fan's measured speed (RPM)
     uint? PcieReplays = null,                     // PCIe link errors the card has retried since the driver loaded
     ulong? EnergyMillijoules = null,              // energy the card has used since the driver loaded
-    IReadOnlyDictionary<int, uint>? ProgramLoads = null) // GPU share (SM %) per program (process id) since the last snapshot
+    IReadOnlyDictionary<int, uint>? ProgramLoads = null, // GPU share (SM %) per program (process id) since the last snapshot
+    double? SlotAmps = null,                      // PCIe slot 12 V current (NVIDIA's power monitor, Windows)
+    double? MonitorConnectorAmps = null)          // the 16-pin connector's current by NVIDIA's monitor, chip or not
 {
     /// <summary>
     /// Power as a fraction of the card's default limit. Not of the current limit: Auto's learned airflow is per

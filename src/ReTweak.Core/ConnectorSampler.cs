@@ -28,12 +28,17 @@ public sealed class ConnectorSampler : IDisposable
     private readonly Stopwatch _clock = Stopwatch.StartNew();
 
     private ConnectorReading? _lastRaw;
+    private long _lastReadMs = long.MinValue; // last read that answered, new frame or not
     private TimeSpan _lastChange, _lastFrameAt;
     private readonly double?[] _emaVolts = new double?[ConnectorReading.PinCount], _emaAmps = new double?[ConnectorReading.PinCount];
     private readonly ConnectorMinute _minute = new();
     private readonly ConnectorWear? _wear;
 
     public AlertEngine Alerts { get; }
+
+    /// <summary>The last frame, while reads still answer (within 2 s); null otherwise. Any thread.</summary>
+    public ConnectorReading? Latest =>
+        _clock.ElapsedMilliseconds - Interlocked.Read(ref _lastReadMs) <= 2000 ? Volatile.Read(ref _lastRaw) : null;
 
     /// <summary>Starts or stops CSV logging at runtime. The previous logger is closed.</summary>
     public void SetLog(CsvLogger? log) => Interlocked.Exchange(ref _log, log)?.Dispose();
@@ -109,6 +114,7 @@ public sealed class ConnectorSampler : IDisposable
             Alerts.Connector.ReadFailed();
             return;
         }
+        Interlocked.Exchange(ref _lastReadMs, (long)uptime.TotalMilliseconds);
         if (_lastRaw is not null && raw.Pins.SequenceEqual(_lastRaw.Pins))
         {
             // Reads succeed but the chip hasn't published anything new.
