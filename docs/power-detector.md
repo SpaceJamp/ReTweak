@@ -152,7 +152,7 @@ Its voltage read a steady 0.163 V under the chip's lowest pin at idle (11.829 ag
 load or on other cards. So ReTweak warns on it only past the critical level (11.40 V) and never cuts power on it; the
 connector's current (all six pins' average against 9.5 A) cuts as usual. It sees no balance, spread or contact wear.
 
-ReTweak reads it once a second on every card, the ASUS ones too: the slot's current is checked against its 5.5 A rating
+ReTweak reads it once a second on RTX 50 cards, the ASUS ones too (the rail codes were matched on an RTX 5080 only): the slot's current is checked against its 5.5 A rating
 (66 W), and on cards with the chip the connector's current is a second opinion. 30 loaded seconds (10 A or more)
 averaged, the two may differ by 15 % and 2 A before ReTweak warns that one is misreading. Each second alone is too noisy
 for that (2.98 against 2.30 A at idle); the averages agreed within 0.5 % (7.31 against 7.28 A, then 5.46 against 5.48 A).

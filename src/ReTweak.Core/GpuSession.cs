@@ -70,8 +70,7 @@ public sealed class GpuSession : IDisposable
         var s = _monitor.Sample(Gpu, includeConnector: false);
         if (Sampler is not null) Alerts.Connector.BoardWatts = s.PowerWatts; // idle or not, for a frozen-connector check
         Alerts.Gpu.Process(s);
-        if (Sampler?.Latest is { PerPin: true } chip && s.MonitorConnectorAmps is double nvidia)
-            Alerts.Connector.CrossCheck(chip.TotalAmps, nvidia);
+        if (Sampler?.Latest is { } chip && s.MonitorConnectorAmps is double nvidia) Alerts.Connector.CrossCheck(chip, nvidia);
         return (s, Control?.Tick(s));
     }
 

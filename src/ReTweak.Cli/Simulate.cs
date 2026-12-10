@@ -3921,10 +3921,12 @@ static class Simulate
               $"spike {spike}, 5.9 A {warm}, 7.2 A {hot}");
 
         // Second opinion: the chip and NVIDIA's monitor, 30 loaded seconds averaged.
+        static ConnectorReading Chip(double amps, bool badPin = false) => new(Enumerable.Range(1, ConnectorReading.PinCount)
+            .Select(i => new PinReading(i, 12.0, amps / ConnectorReading.PinCount, !(badPin && i == 3))).ToArray());
         static AlertSeverity Cross(Func<int, (double Chip, double Nvidia)> at, int seconds)
         {
             var e = new AlertEngine();
-            for (int t = 0; t < seconds; t++) { var (c, n) = at(t); e.Connector.CrossCheck(c, n); }
+            for (int t = 0; t < seconds; t++) { var (c, n) = at(t); e.Connector.CrossCheck(Chip(c), n); }
             return e.Active.FirstOrDefault(a => a.Key == "crosscheck")?.Severity ?? AlertSeverity.None;
         }
         var agree = Cross(t => (25 + (t % 2 == 0 ? 3 : -3), 25.5), 40);   // noisy each second, alike on average
@@ -3936,6 +3938,22 @@ static class Simulate
               agree == AlertSeverity.None && apart == AlertSeverity.Warning && idle == AlertSeverity.None
               && early == AlertSeverity.None && small == AlertSeverity.None,
               $"agree {agree}, apart {apart}, idle {idle}, 29 s {early}, 14 % {small}");
+
+        // Bug check, 2026-12-10: a bad pin isn't a disagreement; NVIDIA's junk isn't a reading; its frames come at the chip's pace.
+        var badPin = new AlertEngine();
+        for (int t = 0; t < 40; t++) badPin.Connector.CrossCheck(Chip(25, badPin: true), 25); // the total leaves pin 3 out: 20.8 A
+        var junk = new byte[NvidiaPowerMonitor.StatusSize];
+        BitConverter.TryWriteBytes(junk.AsSpan(0x50 + 0x0C), 1_166_757_000u); // 1.17 MA, as NVML's junk in a driver reload
+        BitConverter.TryWriteBytes(junk.AsSpan(0x50 + 0x10), 12_000_000u);
+        var whole = ConnectorReading.WholeConnector(11.8, 20);
+        Check("Bug check: a bad pin skips the cross-check, junk from NVIDIA's monitor reads as nothing, whole-connector frames wait 600 ms",
+              badPin.Active.Count == 0 && NvidiaPowerMonitor.Channel(junk, 0) is null
+              && ConnectorSampler.TooSoon(whole, whole, TimeSpan.FromMilliseconds(500))
+              && !ConnectorSampler.TooSoon(whole, whole, TimeSpan.FromMilliseconds(600))
+              && !ConnectorSampler.TooSoon(whole, null, TimeSpan.Zero)
+              && !ConnectorSampler.TooSoon(Chip(20), Chip(20), TimeSpan.FromMilliseconds(100)),
+              $"bad pin: {badPin.Active.Count} alerts; junk: {NvidiaPowerMonitor.Channel(junk, 0)?.ToString() ?? "nothing"}; "
+              + "500 ms dropped, 600 ms taken, first frame taken, the chip never held back");
     }
 
     private static void WearCheck()

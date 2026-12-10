@@ -34,7 +34,7 @@ that learns your card and what you're doing with it. It began as a GPU Tweak III
 - **Readings:** temperatures, clocks, load, board power, fan % and RPM, VRAM, and why the clocks are held back, on any
   NVIDIA card (NVML). Also the VBIOS, PCIe link, Resizable BAR and CUDA version.
 - **Connector:** voltage and current on each of the six pins, on ASUS cards with Power Detector+ (ROG Astral and
-  similar). On other 16-pin cards (Windows), the whole connector's voltage and current from NVIDIA's own power monitor:
+  similar). On other RTX 50 cards (Windows), the whole connector's voltage and current from NVIDIA's own power monitor:
   over-current and low voltage, but not one pin carrying too much. How both are read:
   [docs/power-detector.md](docs/power-detector.md).
 - **Temperatures:** the core to 0.01 °C and memory on RTX 50, eight board sensors (VRMs and more) on ASUS cards, and the
@@ -220,7 +220,7 @@ alerts can fire.
 | Voltage spread between pins (at 10 A or more) | 40 mV | 100 mV |
 | Current imbalance (at 10 A or more) | ×1.25 | ×1.70 |
 | Voltage falling or current rising | heading for critical within 5 s | |
-| PCIe slot current (NVIDIA's monitor, Windows) | 5.5 A for 5 s (the slot's rating, 66 W) | 6.6 A for 3 s |
+| PCIe slot current (NVIDIA's monitor, RTX 50 on Windows) | 5.5 A for 5 s (the slot's rating, 66 W) | 6.6 A for 3 s |
 | ASUS chip and NVIDIA's monitor disagree on the connector (at 10 A or more) | 30 s averaged, over 15 % and 2 A apart | |
 | Connector sensor frozen or not answering | 10 s without new data (5 min under 10 A), or reads failing for 3 s | |
 | Core temperature | 83 °C | 88 °C |
@@ -278,7 +278,7 @@ thresholds changes every line above.
 
 - **ASUS cards with Power Detector+** (ROG Astral and similar): each of the six pins, from the card's own chip, about
   every 600 ms. Everything above applies.
-- **Other 16-pin cards** (Windows): the whole connector, from NVIDIA's own sensor. It can't see single pins, so there's
+- **Other RTX 50 cards** (Windows): the whole connector, from NVIDIA's own sensor. It can't see single pins, so there's
   no gap check. It also reads lower than the ASUS chip (11.83 V against 11.99 V on the same RTX 5080), so it only warns,
   and only under 11.40 V, and never cuts power.
 

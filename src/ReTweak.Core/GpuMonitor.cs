@@ -80,8 +80,10 @@ public sealed class GpuMonitor : IDisposable
             if (nvapi is not null && nvapiByBus.TryGetValue(pci.Bus, out var nvHandle))
             {
                 if (info.IsAsus) detector = AsusPowerDetector.TryCreate(nvapi, nvHandle);
-                // The slot on every card, and the connector as a whole: what's read without the ASUS chip, and a second opinion with it.
-                powerMonitor = NvidiaPowerMonitor.TryCreate(nvapi, nvHandle);
+                // The slot, and the connector as a whole: what's read without the ASUS chip, and a second opinion with it.
+                // RTX 50 only, like the thermal slots: the rail codes were matched on an RTX 5080, and another generation
+                // could put an 8-pin rail on the slot's code (bug check, 2026-12-10).
+                if (arch == Nvml.ArchBlackwell) powerMonitor = NvidiaPowerMonitor.TryCreate(nvapi, nvHandle);
                 rated = nvapi.RatedCoreClocks(nvHandle);
                 uint? nvmlCore = Nvml.DeviceGetTemperature(handle, 0, out uint c) == Nvml.Success ? c : null;
                 if (arch is uint ar) thermal = NvidiaThermal.TryCreate(nvapi, nvHandle, ar, nvmlCore);

@@ -105,23 +105,26 @@ public sealed class ConnectorAlerts
     private readonly Queue<(double Chip, double Nvidia)> _cross = new();
 
     /// <summary>
-    /// Once a second with the chip's total and NVIDIA's connector current. Under load only (<see cref="CrossCheckMinAmps"/>),
+    /// Once a second with the chip's last frame and NVIDIA's connector current. Under load only (<see cref="CrossCheckMinAmps"/>),
     /// so idle seconds neither count nor clear: a warning when the last <see cref="CrossCheckSeconds"/> loaded seconds
-    /// differ by more than 15 % and 2 A.
+    /// differ by more than 15 % and 2 A. A frame with a bad pin is skipped: its total leaves that pin out, which would look
+    /// like the sensors disagreeing (the pin has its own "bad read").
     /// </summary>
-    public void CrossCheck(double chipAmps, double nvidiaAmps)
+    public void CrossCheck(ConnectorReading chip, double nvidiaAmps)
     {
+        if (!chip.PerPin || chip.Pins.Any(p => !p.Valid)) return;
+        double chipAmps = chip.TotalAmps;
         if (Math.Max(chipAmps, nvidiaAmps) < CrossCheckMinAmps) return;
         lock (_board.Lock)
         {
             _cross.Enqueue((chipAmps, nvidiaAmps));
             if (_cross.Count > CrossCheckSeconds) _cross.Dequeue();
             if (_cross.Count < CrossCheckSeconds) return;
-            double chip = _cross.Average(p => p.Chip), nvidia = _cross.Average(p => p.Nvidia), diff = Math.Abs(chip - nvidia);
-            bool apart = diff > CrossCheckMinDiffAmps && diff > CrossCheckRatio * Math.Max(chip, nvidia);
+            double chipAvg = _cross.Average(p => p.Chip), nvidiaAvg = _cross.Average(p => p.Nvidia), diff = Math.Abs(chipAvg - nvidiaAvg);
+            bool apart = diff > CrossCheckMinDiffAmps && diff > CrossCheckRatio * Math.Max(chipAvg, nvidiaAvg);
             _board.Update(AlertSource.Connector, "crosscheck", apart ? AlertSeverity.Warning : AlertSeverity.None,
                           "Connector sensors disagree",
-                          $"The ASUS chip reads {chip:F1} A over its six pins, NVIDIA's own sensor {nvidia:F1} A, over the last " +
+                          $"The ASUS chip reads {chipAvg:F1} A over its six pins, NVIDIA's own sensor {nvidiaAvg:F1} A, over the last " +
                           $"{CrossCheckSeconds} s under load. One of them is misreading: trust neither until they agree again.",
                           Debounce.Immediate);
         }

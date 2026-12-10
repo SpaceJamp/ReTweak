@@ -36,6 +36,17 @@ public sealed class ConnectorSampler : IDisposable
 
     public AlertEngine Alerts { get; }
 
+    /// <summary>
+    /// The chip's pace. The alerts count frames (critical after 2) and are tuned for one every ~600 ms; NVIDIA's monitor
+    /// reads something new at every 100 ms poll, which made critical 0.2 s of a spike and the log 6 times longer (bug check,
+    /// 2026-12-10). Whole-connector readings are taken at most this often.
+    /// </summary>
+    public static readonly TimeSpan WholeConnectorFrame = TimeSpan.FromMilliseconds(600);
+
+    /// <summary>A whole-connector reading too soon after the last frame, to drop (<see cref="WholeConnectorFrame"/>).</summary>
+    public static bool TooSoon(ConnectorReading raw, ConnectorReading? last, TimeSpan sinceLastFrame) =>
+        !raw.PerPin && last is not null && sinceLastFrame < WholeConnectorFrame;
+
     /// <summary>The last frame, while reads still answer (within 2 s); null otherwise. Any thread.</summary>
     public ConnectorReading? Latest =>
         _clock.ElapsedMilliseconds - Interlocked.Read(ref _lastReadMs) <= 2000 ? Volatile.Read(ref _lastRaw) : null;
@@ -115,6 +126,7 @@ public sealed class ConnectorSampler : IDisposable
             return;
         }
         Interlocked.Exchange(ref _lastReadMs, (long)uptime.TotalMilliseconds);
+        if (TooSoon(raw, _lastRaw, uptime - _lastChange)) return;
         if (_lastRaw is not null && raw.Pins.SequenceEqual(_lastRaw.Pins))
         {
             // Reads succeed but the chip hasn't published anything new.

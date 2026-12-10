@@ -57,14 +57,18 @@ public sealed class NvidiaPowerMonitor
         return -1;
     }
 
-    /// <summary>One channel of a readings buffer as (volts, amps); null at 0 V, which no running card reads.</summary>
+    /// <summary>
+    /// One channel of a readings buffer as (volts, amps); null when implausible: 0 V, which no running card reads, or past
+    /// 20 V or 200 A, which no 12 V input reaches. NVML answered junk for ~15 s in a driver reload (Plausible); this
+    /// must not raise a critical slot alert the same way (bug check, 2026-12-10).
+    /// </summary>
     public static (double Volts, double Amps)? Channel(ReadOnlySpan<byte> status, int channel)
     {
         if (channel < 0) return null;
         var c = status[(StatusChannels + channel * StatusStride)..];
         double amps = BinaryPrimitives.ReadUInt32LittleEndian(c[0x0C..]) / 1000.0;  // mA
         double volts = BinaryPrimitives.ReadUInt32LittleEndian(c[0x10..]) / 1e6;    // µV
-        return volts > 0 ? (volts, amps) : null;
+        return volts is > 0 and < 20 && amps < 200 ? (volts, amps) : null;
     }
 
     /// <summary>The connector from one channel of a readings buffer, or null.</summary>
