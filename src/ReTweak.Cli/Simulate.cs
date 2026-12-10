@@ -65,6 +65,7 @@ static class Simulate
         BugScan2Check();
         LearnedCurveCheck();
         AlertSplitCheck();
+        WearCheck();
         SettingRulesCheck();
 
         if (_skipped > 0) Console.WriteLine($"\n{_skipped} check(s) skipped here (this OS or this machine can't set them up).");
@@ -3861,6 +3862,66 @@ static class Simulate
     /// range, a value repaired on load lands on the edge, the README states the table's numbers, and the fixes that came
     /// with the table (2026-11-16).
     /// </summary>
+    private static void WearCheck()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), $"retweak-sim-wear-{Environment.ProcessId}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            static ConnectorMinuteSummary Minute(double imbalance, double spreadMv, double watts = 190) =>
+                new(120, 3, 5, 11.9, 5, imbalance, spreadMv, watts, watts + 20);
+            var day0 = new DateOnly(2026, 11, 1);
+            void Days(ConnectorWear w, DateOnly from, int days, int perDay, double imbalance, double spreadMv)
+            {
+                for (int d = 0; d < days; d++)
+                    for (int m = 0; m < perDay; m++) w.Add(Minute(imbalance, spreadMv), from.AddDays(d));
+            }
+
+            // As this RTX 5080 ran (x1.07-1.09, 24 mV): learning, then steady.
+            var steady = new ConnectorWear("card", folder);
+            Days(steady, day0, 3, 30, 1.08, 24);
+            string? learning = steady.Check(day0.AddDays(2));
+            Days(steady, day0.AddDays(10), 3, 30, 1.09, 24);
+            string? fine = steady.Check(day0.AddDays(12));
+            // Idle minutes and those without a loaded frame aren't counted.
+            bool idleSkipped = !steady.Add(Minute(1.5, 60, watts: 60), day0.AddDays(12)) && !steady.Add(Minute(1.5, 60) with { MaxImbalance = null }, day0.AddDays(12));
+            Check("Connector wear: no warning while it learns, nor when it holds steady; idle minutes aren't counted",
+                  learning is null && fine is null && idleSkipped, $"learning: {learning ?? "quiet"}; steady: {fine ?? "quiet"}; idle skipped {idleSkipped}");
+
+            var worn = new ConnectorWear("worn", folder);
+            Days(worn, day0, 4, 30, 1.07, 24);
+            Days(worn, day0.AddDays(20), 2, 30, 1.16, 24);
+            string? imbalance = worn.Check(day0.AddDays(21));
+            var spread = new ConnectorWear("spread", folder);
+            Days(spread, day0, 4, 30, 1.07, 24);
+            Days(spread, day0.AddDays(20), 2, 30, 1.07, 33);
+            string? spreadDetail = spread.Check(day0.AddDays(21));
+            string? stale = spread.Check(day0.AddDays(20 + ConnectorWear.RecentDaysMax + 1)); // the worn minutes are over a month old
+            Check("Connector wear: a rise in the worst pin's share (x1.07 to x1.16) or the pin spread (24 to 33 mV) warns; month-old minutes don't",
+                  imbalance?.Contains("x1.16") == true && spreadDetail?.Contains("33 mV") == true && stale is null,
+                  $"imbalance: {imbalance ?? "quiet"} | spread: {spreadDetail ?? "quiet"} | a month on: {stale ?? "quiet"}");
+
+            // Kept between starts; a file edited to nonsense loses only the nonsense.
+            worn.Save();
+            var again = new ConnectorWear("worn", folder);
+            string path = Path.Combine(folder, "connector-wear.json");
+            string json = File.ReadAllText(path).Replace("\"Minutes\":30", "\"Minutes\":-5");
+            File.WriteAllText(path, json);
+            var edited = new ConnectorWear("worn", folder);
+            Check("Connector wear: kept between starts; days that make no sense are dropped",
+                  again.Days.Count == 6 && again.Check(day0.AddDays(21)) == imbalance && edited.Days.Count == 0,
+                  $"{again.Days.Count} days back; same warning {again.Check(day0.AddDays(21)) == imbalance}; edited: {edited.Days.Count} days");
+
+            var engine = new AlertEngine();
+            engine.Connector.Wear(imbalance);
+            bool raised = engine.Active.Any(a => a.Key == "wear" && a.Severity == AlertSeverity.Warning && !a.CutsPower);
+            engine.Connector.Wear(null);
+            Check("Connector wear: a warning (no power cut) until the readings recover",
+                  raised && engine.Active.All(a => a.Key != "wear"), $"raised {raised}; cleared {engine.Active.All(a => a.Key != "wear")}");
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
     private static void SettingRulesCheck()
     {
         // The license the app and the CLI show is the real one, filled in, and the disclaimer asks for it (2026-11-19).

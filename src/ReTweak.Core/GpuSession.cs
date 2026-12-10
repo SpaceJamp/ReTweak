@@ -38,7 +38,8 @@ public sealed class GpuSession : IDisposable
             LogCleared(key);
             AlertCleared?.Invoke(key);
         };
-        if (monitor.HasConnectorSensor(gpu)) Sampler = new ConnectorSampler(monitor, gpu, Alerts, log: connectorLog);
+        if (monitor.HasConnectorSensor(gpu))
+            Sampler = new ConnectorSampler(monitor, gpu, Alerts, log: connectorLog, wear: control ? new ConnectorWear(monitor.Gpus[gpu].Name) : null);
         // ConnectorPowerCut acts on the connector's alerts: only with the sensor there.
         if (control) Control = new GpuControl(monitor, gpu) { Connector = Alerts }; // fan alerts too, on cards without the pin sensor
     }

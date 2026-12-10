@@ -97,6 +97,14 @@ public sealed class ConnectorAlerts
         }
     }
 
+    /// <summary>The weeks-long trend (<see cref="ConnectorWear.Check"/>): its detail raises a warning, null clears it.</summary>
+    public void Wear(string? detail)
+    {
+        lock (_board.Lock)
+            _board.Update(AlertSource.Connector, "wear", detail is null ? AlertSeverity.None : AlertSeverity.Warning,
+                          "Connector contact getting worse", detail ?? "", Debounce.Immediate);
+    }
+
     public void Process(ConnectorFrame frame)
     {
         var o = _board.Options;

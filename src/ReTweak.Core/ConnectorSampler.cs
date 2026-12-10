@@ -31,6 +31,7 @@ public sealed class ConnectorSampler : IDisposable
     private TimeSpan _lastChange, _lastFrameAt;
     private readonly double?[] _emaVolts = new double?[ConnectorReading.PinCount], _emaAmps = new double?[ConnectorReading.PinCount];
     private readonly ConnectorMinute _minute = new();
+    private readonly ConnectorWear? _wear;
 
     public AlertEngine Alerts { get; }
 
@@ -55,18 +56,26 @@ public sealed class ConnectorSampler : IDisposable
     /// <summary>Raised on the sampler thread if a subscriber or the logger throws. Monitoring continues.</summary>
     public event Action<Exception>? Error;
 
-    public ConnectorSampler(GpuMonitor monitor, int gpuIndex, AlertEngine? alerts = null, CsvLogger? log = null)
+    /// <param name="wear">The connector's weeks-long trend, kept for this card: only the session controlling it, so a second
+    /// copy watching (the CLI's --alerts) doesn't write the file over.</param>
+    public ConnectorSampler(GpuMonitor monitor, int gpuIndex, AlertEngine? alerts = null, CsvLogger? log = null, ConnectorWear? wear = null)
     {
         if (!monitor.HasConnectorSensor(gpuIndex))
             throw new InvalidOperationException("This GPU has no connector sensor.");
         _monitor = monitor;
         _gpuIndex = gpuIndex;
         _log = log;
+        _wear = wear;
         Alerts = alerts ?? new AlertEngine();
         _thread = new Thread(Run) { IsBackground = true, Name = "ConnectorSampler", Priority = ThreadPriority.AboveNormal };
     }
 
-    public void Start() => _thread.Start();
+    /// <summary>Starts reading; a wear warning from earlier days shows from the start, not at the first loaded minute.</summary>
+    public void Start()
+    {
+        if (_wear is not null) Alerts.Connector.Wear(_wear.Check(DateOnly.FromDateTime(DateTime.Now)));
+        _thread.Start();
+    }
 
     private void Run()
     {
@@ -120,8 +129,12 @@ public sealed class ConnectorSampler : IDisposable
                 sincePreviousMs = Math.Round((uptime - _lastFrameAt).TotalMilliseconds),
             });
         _lastFrameAt = uptime;
-        if (Diag.IsOn(DiagLevel.Info) && _minute.Add(frame, Alerts.Options.MinLoadAmpsForBalance) is { } summary)
+        if (_minute.Add(frame, Alerts.Options.MinLoadAmpsForBalance) is { } summary)
+        {
             Diag.Info(DiagCategory.Connector, "connector minute", summary);
+            var today = DateOnly.FromDateTime(frame.Time);
+            if (_wear?.Add(summary, today) == true) Alerts.Connector.Wear(_wear.Check(today));
+        }
         Alerts.Connector.Process(frame);
         // A full disk ends the log, not the live readings.
         var log = Volatile.Read(ref _log);
@@ -159,5 +172,6 @@ public sealed class ConnectorSampler : IDisposable
             return; // still inside a driver call; let the background thread finish on its own
         _cts.Dispose();
         SetLog(null);
+        _wear?.Save(); // after the thread: it adds to the days
     }
 }

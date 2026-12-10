@@ -217,6 +217,7 @@ connector alerts can fire.
 | Voltage spread between pins (at 10 A or more) | 40 mV | 100 mV |
 | Current imbalance (at 10 A or more) | ×1.25 | ×1.70 |
 | Voltage falling or current rising | heading for critical within 5 s | |
+| Connector contact getting worse (over weeks, at 150 W or more) | imbalance up ×0.08 or spread up 8 mV on the first 2 hours of use | |
 | Connector sensor frozen or not answering | 10 s without new data (5 min at under 10 A) or reads failing for 3 s | |
 | Core temperature | 83 °C | 88 °C |
 | Memory temperature | 90 °C | 100 °C |
@@ -227,6 +228,10 @@ connector alerts can fire.
 
 Temperature alerts take 2–3 s; pin alerts 1–2 s. A healthy RTX 5080 has a die spread of about 4 °C at idle and around
 32 °C at full load. The hotspot thresholds haven't been load-tested yet.
+
+The wear check compares your newest hour of loaded use (from the last 30 days) with the first two hours ReTweak saw, kept
+per GPU in `connector-wear.json`. Over 17 days on the RTX 5080 the weekly averages stayed within ×0.015 and 1 mV of the
+start. After fitting a new cable that's a little worse than the old one, delete that file to start over.
 
 ## GPU hotspot
 

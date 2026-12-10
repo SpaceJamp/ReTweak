@@ -86,7 +86,8 @@ public static class AirflowStore
         return Save("fan-curves.json", gpu, named, "learned fan curves", level, folder);
     }
 
-    private static T? Load<T>(string file, string gpu, string what, string? folder = null) where T : class
+    /// <summary>Also the connector wear history's (<see cref="ConnectorWear"/>), under its own log category.</summary>
+    internal static T? Load<T>(string file, string gpu, string what, string? folder = null, DiagCategory cat = DiagCategory.Fan) where T : class
     {
         string path = Path.Combine(folder ?? AppSettings.Folder, file);
         // Elevated, never through a link in your folder, as settings.json is read (review, 2026-11-03).
@@ -99,13 +100,13 @@ public static class AirflowStore
         }
         catch (Exception ex)
         {
-            Diag.Warn(DiagCategory.Fan, $"couldn't read {what}; starting fresh", new { ex.Message });
+            Diag.Warn(cat, $"couldn't read {what}; starting fresh", new { ex.Message });
             return null;
         }
     }
 
     /// <returns>Why it wasn't saved, or null.</returns>
-    private static string? Save<T>(string file, string gpu, T value, string what, DiagLevel level, string? folder = null)
+    internal static string? Save<T>(string file, string gpu, T value, string what, DiagLevel level, string? folder = null, DiagCategory cat = DiagCategory.Fan)
     {
         string path = Path.Combine(folder ?? AppSettings.Folder, file);
         try
@@ -117,17 +118,17 @@ public static class AirflowStore
                 catch (JsonException ex)
                 {
                     // Damaged: every save failed on it until deleted by hand (audit, 2026-11-01). Start a new file.
-                    Diag.Warn(DiagCategory.Fan, $"{what}: the saved file was damaged; starting a new one", new { ex.Message });
+                    Diag.Warn(cat, $"{what}: the saved file was damaged; starting a new one", new { ex.Message });
                 }
             }
             all[gpu] = value;
             TrustedPaths.WriteFileSafely(path, JsonSerializer.Serialize(all));
-            Diag.Write(level, DiagCategory.Fan, $"saved {what}", new { gpu, value });
+            Diag.Write(level, cat, $"saved {what}", new { gpu, value });
             return null;
         }
         catch (Exception ex)
         {
-            Diag.Warn(DiagCategory.Fan, $"couldn't save {what}", new { ex.Message });
+            Diag.Warn(cat, $"couldn't save {what}", new { ex.Message });
             return $"{what}: {ex.Message}";
         }
     }
