@@ -36,6 +36,10 @@ WizardStyle=modern
 ; ReTweak is closed below, the way its tray menu does, so it hands the fans back to the driver first.
 CloseApplications=no
 
+[InstallDelete]
+; Debug symbols a tools\install.ps1 install left (101 MB, mostly SkiaSharp's): this installer ships none, so it clears them.
+Type: files; Name: "{app}\*.pdb"
+
 [Files]
 Source: "..\..\artifacts\publish\*"; DestDir: "{app}"; Excludes: "*.pdb,install-manifest.txt"; Flags: ignoreversion recursesubdirs createallsubdirs
 
