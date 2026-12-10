@@ -3912,6 +3912,20 @@ static class Simulate
                   again.Days.Count == 6 && again.Check(day0.AddDays(21)) == imbalance && edited.Days.Count == 0,
                   $"{again.Days.Count} days back; same warning {again.Check(day0.AddDays(21)) == imbalance}; edited: {edited.Days.Count} days");
 
+            // Warned at +0.08, it stays until the rise is under half that: a mean hovering at the line raised and cleared it each minute.
+            var hover = new ConnectorWear("hover", folder);
+            Days(hover, day0, 4, 30, 1.07, 24);
+            Days(hover, day0.AddDays(20), 1, 60, 1.155, 24);
+            bool on = hover.Check(day0.AddDays(20)) is not null;
+            Days(hover, day0.AddDays(21), 1, 60, 1.14, 24);  // +0.07: under the line, over half of it
+            bool held = hover.Check(day0.AddDays(21)) is not null;
+            Days(hover, day0.AddDays(22), 1, 60, 1.10, 24);  // +0.03
+            bool off = hover.Check(day0.AddDays(22)) is null;
+            Days(hover, day0.AddDays(23), 1, 60, 1.14, 24);  // +0.07 again: not back on until +0.08
+            bool stillOff = hover.Check(day0.AddDays(23)) is null;
+            Check("Connector wear: once warned it holds until the rise is under half the line, and comes back only at the line",
+                  on && held && off && stillOff, $"on {on}; held at +0.07 {held}; off at +0.03 {off}; still off at +0.07 {stillOff}");
+
             var engine = new AlertEngine();
             engine.Connector.Wear(imbalance);
             bool raised = engine.Active.Any(a => a.Key == "wear" && a.Severity == AlertSeverity.Warning && !a.CutsPower);
