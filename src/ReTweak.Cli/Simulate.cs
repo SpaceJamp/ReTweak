@@ -523,7 +523,8 @@ static class Simulate
               noHot.Statuses[^1].Why == FanWhy.LearnedCurve && noHot.Statuses[^1].Input == FanInput.Core && noHot.Curves![ActivityKind.Gaming].SequenceEqual(LearnedCurve.StartPercents),
               $"\"{noHot.Statuses[^1].Text}\"; curve {string.Join(" ", noHot.Curves![ActivityKind.Gaming].Select(x => x.ToString("0.#")))}");
 
-        // Gaming runs ~170 s (the game's 60 s hold included), then Desktop ~15 s: no single activity fills a 3-minute window.
+        // 60 s of game, 120 s of desktop: Gaming runs ~150 s (the 60 s hold and the 30 s wait included), then Desktop ~30 s,
+        // so no single activity fills a 3-minute window.
         // Both targets far above the 60 °C input, so a window carried across the switch would learn.
         var flipper = new FakeFans();
         var flipOpts = gamingOpts with
@@ -535,7 +536,7 @@ static class Simulate
             for (int t = 0; t < 1200; t++)
             {
                 flipper.Now += TimeSpan.FromSeconds(1);
-                var smp = t / 90 % 2 == 0 ? Game(t) : new ActivitySample(20, 10, 0, 0, 0.65, false, "explorer");
+                var smp = t % 180 < 60 ? Game(t) : new ActivitySample(20, 10, 0, 0, 0.65, false, "explorer");
                 fc.Tick(new FanTemps(52, 60, null, 60.5, 0.65, Activity: smp));
             }
             bool untouched = fc.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(LearnedCurve.StartPercents)
@@ -2894,7 +2895,8 @@ static class Simulate
               gapChanges == 0, $"{gapChanges} seconds not Video");
         int leftAfter = 0;
         while (leftAfter < 120 && gaps.Update(S(2, 0.04, dec: 0, app: "chrome")) == ActivityKind.Video) leftAfter++;
-        Check("Activity: a stopped video leaves Video within 80 s", leftAfter <= 80 && gaps.Current != ActivityKind.Video,
+        // The minute's hold, then the 30 s a lighter activity waits.
+        Check("Activity: a stopped video leaves Video within 95 s", leftAfter <= 95 && gaps.Current != ActivityKind.Video,
               $"left after {leftAfter} s, now {gaps.Current}");
 
         // The hold stands in for Desktop and Idle only: a fullscreen game at 45 % load right after a video is Gaming soon.
@@ -3102,7 +3104,7 @@ static class Simulate
               $"lobby {busy.HotspotC[99] - 1.33:F1} °C average against a 40 °C target");
 
         // A loading screen, a menu or an alt-tab in the middle of a game must not drop to Desktop or Video (37 of 63 drops
-        // lasted under 15 s, log 2026-11-03); a real exit does, after a quiet minute and the usual 15 s.
+        // lasted under 15 s, log 2026-11-03); a real exit does, after a quiet minute and the 30 s a lighter activity waits.
         var cls = new ActivityClassifier();
         foreach (var s in Repeat(20, i => S(75 + i % 9, 0.62 + (i % 4) * 0.06, fs: true, app: "game"))) cls.Update(s);
         foreach (var s in Repeat(10, _ => S(8, 0.1, fs: true, app: "game"))) cls.Update(s);
@@ -3110,10 +3112,10 @@ static class Simulate
         foreach (var s in Repeat(20, i => S(60 + i % 7, 0.55, app: "game"))) cls.Update(s);
         foreach (var s in Repeat(40, _ => S(15, 0.12, app: "chrome"))) cls.Update(s);                // alt-tab, 40 s
         var afterAltTab = cls.Current;
-        foreach (var s in Repeat(40, _ => S(6, 0.08, app: "explorer"))) cls.Update(s);
+        foreach (var s in Repeat(55, _ => S(6, 0.08, app: "explorer"))) cls.Update(s);
         Check("Activity: a loading screen or a 40 s alt-tab keeps Gaming; leaving the game drops it after a quiet minute",
               afterLoading == ActivityKind.Gaming && afterAltTab == ActivityKind.Gaming && cls.Current is ActivityKind.Desktop or ActivityKind.Idle,
-              $"after loading screen: {afterLoading}; after a 40 s alt-tab: {afterAltTab}; after 80 s on the desktop: {cls.Current}");
+              $"after loading screen: {afterLoading}; after a 40 s alt-tab: {afterAltTab}; after 95 s on the desktop: {cls.Current}");
 
         // The hold counts from when a game was last seen, not its last busy second (review, 2026-11-03): a calm 2-minute lobby
         // then an alt-tab still holds; a glance at a video during a game holds too, a minute of video is Video; a render after a

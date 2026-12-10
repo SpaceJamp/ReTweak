@@ -39,12 +39,12 @@ public readonly record struct ActivitySample(double? GpuLoad, double? MemoryLoad
 /// <item>Idle: next to no load or power.</item>
 /// <item>Desktop: anything else.</item>
 /// </list>
-/// Hysteresis: a heavier activity takes over after 3 consistent seconds, a lighter one after 15, so a
+/// Hysteresis: a heavier activity takes over after 3 consistent seconds, a lighter one after 30, so a
 /// loading screen doesn't drop a game to Desktop.
 /// </summary>
 public sealed class ActivityClassifier
 {
-    private const int Window = 10, HeavierAfter = 3, LighterAfter = 15;
+    private const int Window = 10, HeavierAfter = 3, LighterAfter = 30; // 30: 15 flipped Idle and Desktop back within a minute 76 times in 17 days (logs, 2026-11-23 to 12-10)
     /// <summary>A game that was busy only counts as light again after this many seconds without being busy.</summary>
     private const int LightAfterQuietSeconds = 60;
     private int _quietSeconds = LightAfterQuietSeconds; // a lobby you start in is light straight away
