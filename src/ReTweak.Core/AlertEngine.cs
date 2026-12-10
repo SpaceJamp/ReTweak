@@ -13,8 +13,10 @@ public enum AlertSource
     Stale,
     /// <summary>GPU temperatures and die spread.</summary>
     Temperature,
-    /// <summary>A fan stopped, or much slower than its sibling.</summary>
+    /// <summary>A fan stopped, or much slower than its sibling. Cuts power and clocks (<see cref="GpuControl"/>).</summary>
     Fan,
+    /// <summary>A fan slowly losing RPM over weeks (<see cref="FanWear"/>): a warning only, not <see cref="Fan"/>, which cuts.</summary>
+    FanWear,
 }
 
 /// <param name="Key">Stable: logged, in the Linux service's status file, and the dashboard's card for the alert.</param>

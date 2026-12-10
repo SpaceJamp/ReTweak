@@ -72,6 +72,14 @@ public sealed class GpuAlerts
                $"{rpm[slow]} RPM against {rpm[fast]} RPM, both set to about {percent[slow]} %: dust, a worn bearing or something in the way.", Fans);
     }
 
+    /// <summary>The weeks-long fan trend (<see cref="FanWear.Check"/>): its detail raises a warning, null clears it.</summary>
+    public void FanWear(string? detail)
+    {
+        lock (_board.Lock)
+            _board.Update(AlertSource.FanWear, "fan:wear", detail is null ? AlertSeverity.None : AlertSeverity.Warning,
+                          "Fan slowing down over time", detail ?? "", Debounce.Immediate);
+    }
+
     /// <summary>Counts the seconds (calls) <paramref name="now"/> has held for this key; true once it held <paramref name="seconds"/>.</summary>
     private bool Sustained(string key, bool now, int seconds)
     {

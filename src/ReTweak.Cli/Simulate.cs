@@ -66,6 +66,7 @@ static class Simulate
         LearnedCurveCheck();
         AlertSplitCheck();
         WearCheck();
+        FanWearCheck();
         SettingRulesCheck();
 
         if (_skipped > 0) Console.WriteLine($"\n{_skipped} check(s) skipped here (this OS or this machine can't set them up).");
@@ -3932,6 +3933,73 @@ static class Simulate
             engine.Connector.Wear(null);
             Check("Connector wear: a warning (no power cut) until the readings recover",
                   raised && engine.Active.All(a => a.Key != "wear"), $"raised {raised}; cleared {engine.Active.All(a => a.Key != "wear")}");
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    private static void FanWearCheck()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), $"retweak-sim-fanwear-{Environment.ProcessId}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            static FanMinuteSummary Minute(int percent, int[] rpm, int min = -1, int driverTicks = 0, int failsafe = 0) =>
+                new("Gaming", 70, 61, percent, percent, min < 0 ? percent : min, 0, 0, driverTicks, failsafe,
+                    null, null, null, null, null, null, null, null, FanRpmAvg: rpm);
+            var day0 = new DateOnly(2026, 11, 1);
+            void Run(FanWear w, DateOnly day, int minutes, int percent, params int[] rpm)
+            {
+                for (int m = 0; m < minutes; m++) w.Add(Minute(percent, rpm), day);
+            }
+
+            // As this RTX 5080 Astral ran at 30 %: 502 and 549 RPM, within ~1 % over weeks.
+            var steady = new FanWear("card", folder);
+            Run(steady, day0, 20, 30, 502, 549);
+            string? learning = steady.Check(day0);
+            Run(steady, day0.AddDays(1), 20, 30, 502, 549);
+            Run(steady, day0.AddDays(10), 30, 30, 499, 545);
+            string? fine = steady.Check(day0.AddDays(10));
+            bool skipped = !steady.Add(Minute(30, [502, 549], min: 28), day0) && !steady.Add(Minute(30, [502, 549], driverTicks: 5), day0)
+                           && !steady.Add(Minute(30, [502, 549], failsafe: 1), day0) && !steady.Add(Minute(30, [0, 549]), day0);
+            Check("Fan wear: no warning while it learns, nor when each fan holds its RPM; changing, driver, failsafe and 0 RPM minutes aren't counted",
+                  learning is null && fine is null && skipped, $"learning: {learning ?? "quiet"}; steady: {fine ?? "quiet"}; skipped {skipped}");
+
+            // Fan 2 slowing at the same 30 %: warned at -9 %, held at -4.4 % (over half the line), cleared at -1.6 %.
+            var worn = new FanWear("worn", folder);
+            Run(worn, day0, 40, 30, 502, 549);
+            Run(worn, day0.AddDays(20), 30, 30, 502, 500);
+            string? warned = worn.Check(day0.AddDays(20));
+            Run(worn, day0.AddDays(21), 30, 30, 502, 525);
+            bool held = worn.Check(day0.AddDays(21)) is not null;
+            Run(worn, day0.AddDays(22), 30, 30, 502, 540);
+            bool cleared = worn.Check(day0.AddDays(22)) is null;
+            // Speeds aren't mixed: a baseline at 30 % and only 40 % since says nothing.
+            var mixed = new FanWear("mixed", folder);
+            Run(mixed, day0, 40, 30, 502, 549);
+            Run(mixed, day0.AddDays(5), 40, 40, 871, 871);
+            string? apart = mixed.Check(day0.AddDays(5));
+            Check("Fan wear: a fan 9 % under its own RPM at the same speed warns, holds over half the line, clears; speeds aren't mixed",
+                  warned?.Contains("Fan 2") == true && warned.Contains("500 RPM at 30 %") && held && cleared && apart is null,
+                  $"warned: {warned ?? "quiet"} | held {held}; cleared {cleared}; 30 % against 40 %: {apart ?? "quiet"}");
+
+            // Kept between starts; nonsense dropped; a minute with a fan's reading missing isn't added to the day.
+            worn.Save();
+            var again = new FanWear("worn", folder);
+            bool shifted = !again.Add(Minute(30, [502]), day0.AddDays(22));
+            string path = Path.Combine(folder, "fan-wear.json");
+            File.WriteAllText(path, File.ReadAllText(path).Replace("\"Percent\":30", "\"Percent\":300"));
+            var edited = new FanWear("worn", folder);
+            Check("Fan wear: kept between starts; days that make no sense are dropped; a shorter RPM list isn't added",
+                  again.Days.Count == 4 && shifted && edited.Days.Count == 0, $"{again.Days.Count} days back; shorter list refused {shifted}; edited: {edited.Days.Count} days");
+
+            // Its own source: a Fan alert cuts power and clocks (GpuControl.PowerGuard), a slow trend must not.
+            var engine = new AlertEngine();
+            engine.Gpu.FanWear(warned);
+            var alert = engine.Active.FirstOrDefault(a => a.Key == "fan:wear");
+            engine.Gpu.FanWear(null);
+            Check("Fan wear: a warning of its own source (not Fan, which cuts power), cleared with the readings",
+                  alert is { Severity: AlertSeverity.Warning, Source: AlertSource.FanWear } && engine.Active.All(a => a.Key != "fan:wear"),
+                  $"source {alert?.Source}; cleared {engine.Active.All(a => a.Key != "fan:wear")}");
         }
         finally { Directory.Delete(folder, recursive: true); }
     }

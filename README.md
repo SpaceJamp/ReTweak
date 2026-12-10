@@ -225,6 +225,7 @@ connector alerts can fire.
 | Die spread (hotspot minus the coolest sensor) | 40 °C | 50 °C |
 | Fan at 0 RPM while set to 40 % or more | after ~10 s | |
 | Fan under half its sibling's RPM | after ~30 s | |
+| Fan slowing down over time (same speed setting) | 8 % under its own RPM from the first 30 minutes at that speed | |
 
 Temperature alerts take 2–3 s; pin alerts 1–2 s. A healthy RTX 5080 has a die spread of about 4 °C at idle and around
 32 °C at full load. The hotspot thresholds haven't been load-tested yet.
@@ -232,6 +233,11 @@ Temperature alerts take 2–3 s; pin alerts 1–2 s. A healthy RTX 5080 has a di
 The wear check compares your newest hour of loaded use (from the last 30 days) with the first two hours ReTweak saw, kept
 per GPU in `connector-wear.json`. Over 17 days on the RTX 5080 the weekly averages stayed within ×0.015 and 1 mV of the
 start. After fitting a new cable that's a little worse than the old one, delete that file to start over.
+
+The fan check compares each fan's RPM at a speed setting with its own first 30 steady minutes there (the setting held
+all minute, ReTweak driving the fans), kept per GPU in `fan-wear.json`. The RTX 5080 Astral held each fan within about
+1 % for 17 days. Unlike the stopped and much-slower fan alerts, it never cuts power. After replacing a fan or the card,
+delete that file to start over.
 
 ## GPU hotspot
 

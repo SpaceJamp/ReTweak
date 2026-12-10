@@ -15,6 +15,8 @@ public sealed class GpuControl : IDisposable
     private readonly ClockKnobs _clocks;
     private readonly LearnedKeeper? _learned;
     private readonly FanMinuteLog? _minuteLog;
+    private readonly FanWear? _fanWear;
+    private bool _fanWearShown;
     private readonly SessionEnergy _energy = new();
     private readonly DriverErrorWatch _driverErrors;
     private readonly Func<DateTime> _utcNow;
@@ -89,6 +91,7 @@ public sealed class GpuControl : IDisposable
         if (fan is null) return;
         _learned = new(card.Name, fan, _ticks, folder);
         _minuteLog = new(fan, ModelAccuracy);
+        _fanWear = new(card.Name, folder);
     }
 
     /// <summary>Applies settings live: fan options and the power limit.</summary>
@@ -136,7 +139,14 @@ public sealed class GpuControl : IDisposable
         _energy.Add(s.EnergyMillijoules, _ticks());
         if (_driverErrors.Check(s, _clocks.Core.Applied, _clocks.Memory.Applied, _settings.PowerLimitPercent) is var (title, text))
             Notice?.Invoke(title, text);
-        if (st is not null) _minuteLog!.Add(TimeSpan.FromMilliseconds(_ticks()), s, st);
+        var minute = st is null ? null : _minuteLog!.Add(TimeSpan.FromMilliseconds(_ticks()), s, st);
+        // Only the ReTweak driving the fans keeps their trend, as with the learning; a warning from earlier days at the first tick.
+        if (InControl && _fanWear is not null && Connector is not null)
+        {
+            var today = DateOnly.FromDateTime(nowUtc.ToLocalTime());
+            if (minute is not null && _fanWear.Add(minute, today) || !_fanWearShown) Connector.Gpu.FanWear(_fanWear.Check(today));
+            _fanWearShown = true;
+        }
         return st;
     }
 
@@ -366,7 +376,7 @@ public sealed class GpuControl : IDisposable
         if (CanWrite && !InControl) return; // the fans are the other ReTweak's: don't hand them back under it
         // Only the ReTweak driving the fans saves: an unelevated window put its stale copy back over the other's learning,
         // and over a reset (review, 2026-11-05).
-        if (InControl) _learned?.Save();
+        if (InControl) { _learned?.Save(); _fanWear?.Save(); }
         Fan?.Dispose(); // back to the driver's curve before NVML shuts down
         _claim?.Dispose();
     }

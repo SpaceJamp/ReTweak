@@ -28,18 +28,19 @@ public sealed class FanMinuteLog
         };
     }
 
-    /// <summary>One fan tick (<paramref name="now"/> monotonic); logs when a minute is full. Info and up only.</summary>
-    public void Add(TimeSpan now, GpuSnapshot s, FanStatus st)
+    /// <summary>One fan tick (<paramref name="now"/> monotonic); logs when a minute is full, Info and up. The minute's summary
+    /// at any log level (the fan wear trend's), else null.</summary>
+    public FanMinuteSummary? Add(TimeSpan now, GpuSnapshot s, FanStatus st)
     {
-        // Info and up: one summary line a minute, enough to check a tuning without the per-tick Debug log.
-        if (!Diag.IsOn(DiagLevel.Info)) return;
         var o = _fan.Options;
         double? target = o.Mode != FanMode.Smart ? null : _fan.SmartTargetC; // the one actually used, on its input's scale (light-game rule included)
+        // Info and up: one summary line a minute, enough to check a tuning without the per-tick Debug log.
+        if (!Diag.IsOn(DiagLevel.Info)) return _minute.Add(now, s, st, _fan.FailsafeActive, target);
         // The status's curve: the points and temperatures the tick used, not rebuilt from the settings (review, 2026-11-17).
         if (_fan.CurveTick is { } ct && st.Curve is { } curve && _curveMinute.Add(now, ct, st.Percent, curve.Percents, curve.TempsC[^1]) is { } curveSummary)
             Diag.Info(DiagCategory.Fan, "curve minute", curveSummary);
         if (_fan.SmartInputC is double input) _steering.Add(input);
-        if (_minute.Add(now, s, st, _fan.FailsafeActive, target) is not { } summary) return;
+        if (_minute.Add(now, s, st, _fan.FailsafeActive, target) is not { } summary) return null;
         // Auto's own input, as it picked it each tick (the average needs both readings, else the hotspot, else the core).
         double? steeringC = _steering.Count > 0 ? Math.Round(_steering.Average(), 1) : null;
         double? steeringMaxC = _steering.Count > 0 ? Math.Round(_steering.Max(), 1) : null;
@@ -69,5 +70,6 @@ public sealed class FanMinuteLog
         if (summary.PcieReplaysAdded > 0)
             Diag.Warn(DiagCategory.Driver, "PCIe link errors", new { added = summary.PcieReplaysAdded, total = summary.PcieReplays,
                 hint = "retried PCIe transfers: check the card's seating, the slot and any riser" });
+        return summary;
     }
 }
