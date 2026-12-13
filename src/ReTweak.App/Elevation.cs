@@ -9,13 +9,14 @@ public static class Elevation
     /// <summary>Passed to the elevated copy so it waits for this one to exit instead of deferring to it.</summary>
     public const string RestartArg = "--elevated-restart";
 
-    /// <summary>Starts an elevated copy (UAC prompt; Windows only). False if the user declined.</summary>
-    public static bool StartElevatedCopy()
+    /// <summary>Starts an elevated copy (UAC prompt unless already elevated; Windows only), or a normal one with
+    /// <paramref name="elevated"/> false. False if the user declined.</summary>
+    public static bool StartElevatedCopy(bool elevated = true)
     {
         if (!OperatingSystem.IsWindows()) return false;
         try
         {
-            Process.Start(new ProcessStartInfo(Environment.ProcessPath!, RestartArg) { UseShellExecute = true, Verb = "runas" });
+            Process.Start(new ProcessStartInfo(Environment.ProcessPath!, RestartArg) { UseShellExecute = true, Verb = elevated ? "runas" : "" });
             return true;
         }
         catch (Win32Exception) { return false; } // UAC prompt cancelled

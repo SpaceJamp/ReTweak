@@ -248,7 +248,7 @@ internal sealed class SettingsWindow : Window
         ToolTip.SetTip(connectorCut, "A pin over its current, current imbalance, pin voltages diverging or a pin's voltage too low: the power limit " +
                                      "drops to the driver's minimum until the pins have been normal for 60 s, then your limit comes back. " +
                                      "Like MSI's GPU Safeguard+, from the card's own pin readings (ASUS Power Detector+).");
-        var pawnIo = new ToggleSwitch { Content = "Read the RTX 50 hotspot with PawnIO (kernel driver; restart ReTweak)", IsChecked = current.UsePawnIo,
+        var pawnIo = new ToggleSwitch { Content = "Read the RTX 50 hotspot with PawnIO (kernel driver; ReTweak restarts)", IsChecked = current.UsePawnIo,
                                         IsVisible = OperatingSystem.IsWindows() };
         ToolTip.SetTip(pawnIo, "RTX 50 drivers no longer report the hotspot or the memory chips. PawnIO, an open-source signed driver, lets " +
                                "ReTweak read them from the GPU's temperature registers (read-only). Off: no kernel driver loads, and Auto " +

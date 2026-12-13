@@ -264,7 +264,12 @@ public sealed partial class MainWindow : Window
     {
         var saved = await new SettingsWindow(ViewModel.Settings, ViewModel.LogPath, ViewModel.SaveDiagnostics, ViewModel.PowerLimitInfo, ViewModel.ClockOffsetInfo, ViewModel.ResetLearning)
             .ShowDialog<AppSettings?>(this);
-        if (saved is not null) ViewModel.Apply(saved);
+        if (saved is null) return;
+        bool pawnIoChanged = saved.UsePawnIo != ViewModel.Settings.UsePawnIo;
+        ViewModel.Apply(saved);
+        // PawnIO loads only at startup: restart with it on or off (asked for 2026-12-13). On needs administrator; off keeps
+        // whatever this copy runs as. Exits only once the new copy started (a declined UAC prompt keeps this one running).
+        if (pawnIoChanged && Elevation.StartElevatedCopy(elevated: saved.UsePawnIo || TrustedPaths.IsElevated)) ExitApp();
     }
 
     /// <summary>Opens pawnio.eu through Explorer, not ShellExecute in this (possibly elevated) process.</summary>
