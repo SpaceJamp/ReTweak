@@ -103,25 +103,30 @@ public sealed class ConnectorAlerts
     public const int CrossCheckSeconds = 30;
     public const double CrossCheckMinAmps = 10, CrossCheckRatio = 0.15, CrossCheckMinDiffAmps = 2;
     private readonly Queue<(double Chip, double Nvidia)> _cross = new();
+    private bool _crossWarned;
 
     /// <summary>
     /// Once a second with the chip's last frame and NVIDIA's connector current. Under load only (<see cref="CrossCheckMinAmps"/>),
     /// so idle seconds neither count nor clear: a warning when the last <see cref="CrossCheckSeconds"/> loaded seconds
-    /// differ by more than 15 % and 2 A. A frame with a bad pin is skipped: its total leaves that pin out, which would look
-    /// like the sensors disagreeing (the pin has its own "bad read").
+    /// differ by more than 15 % and 2 A; cleared within half of both. A frame with a bad pin is skipped: its total leaves
+    /// that pin out, which would look like the sensors disagreeing (the pin has its own "bad read").
     /// </summary>
     public void CrossCheck(ConnectorReading chip, double nvidiaAmps)
     {
         if (!chip.PerPin || chip.Pins.Any(p => !p.Valid)) return;
         double chipAmps = chip.TotalAmps;
-        if (Math.Max(chipAmps, nvidiaAmps) < CrossCheckMinAmps) return;
+        // Both loaded, not either: the chip publishes ~600 ms late, so on a load rising 2 -> 10 A NVIDIA's instant reading
+        // let in seconds where the chip still read 4-9 A, and warned 8.7 against 10.8 A, twice in 7 s (log, 2026-12-13 09:54).
+        if (Math.Min(chipAmps, nvidiaAmps) < CrossCheckMinAmps) return;
         lock (_board.Lock)
         {
             _cross.Enqueue((chipAmps, nvidiaAmps));
             if (_cross.Count > CrossCheckSeconds) _cross.Dequeue();
             if (_cross.Count < CrossCheckSeconds) return;
             double chipAvg = _cross.Average(p => p.Chip), nvidiaAvg = _cross.Average(p => p.Nvidia), diff = Math.Abs(chipAvg - nvidiaAvg);
-            bool apart = diff > CrossCheckMinDiffAmps && diff > CrossCheckRatio * Math.Max(chipAvg, nvidiaAvg);
+            double scale = _crossWarned ? 0.5 : 1; // a band, so a gap near the line doesn't raise and clear it every few seconds
+            bool apart = diff > CrossCheckMinDiffAmps * scale && diff > CrossCheckRatio * scale * Math.Max(chipAvg, nvidiaAvg);
+            _crossWarned = apart;
             _board.Update(AlertSource.Connector, "crosscheck", apart ? AlertSeverity.Warning : AlertSeverity.None,
                           "Connector sensors disagree",
                           $"The ASUS chip reads {chipAvg:F1} A over its six pins, NVIDIA's own sensor {nvidiaAvg:F1} A, over the last " +

@@ -3948,6 +3948,21 @@ static class Simulate
         BitConverter.TryWriteBytes(junk.AsSpan(0x50 + 0x0C), 1_166_757_000u); // 1.17 MA, as NVML's junk in a driver reload
         BitConverter.TryWriteBytes(junk.AsSpan(0x50 + 0x10), 12_000_000u);
         var whole = ConnectorReading.WholeConnector(11.8, 20);
+        // Log, 2026-12-13 09:54: on loads rising 2 -> 10 A, NVIDIA's instant reading is there before the chip's ~600 ms late one.
+        // Eight such seconds in fifteen (chip 2-9 A, NVIDIA 10.5), the rest agreeing at 11 A: 8.1 against 10.7 A, which warned.
+        var ramps = Cross(t => t % 15 < 8 ? (2 + t % 15, 10.5) : (11, 11), 90);
+        // Once warned, it holds until within half the margin: 20 % apart, then 12 % (under the 15 % line) still warns, 5 % clears.
+        var band = new AlertEngine();
+        AlertSeverity Band(double chip, double nvidia, int seconds)
+        {
+            for (int t = 0; t < seconds; t++) band.Connector.CrossCheck(Chip(chip), nvidia);
+            return band.Active.FirstOrDefault(a => a.Key == "crosscheck")?.Severity ?? AlertSeverity.None;
+        }
+        var (wide, near, close) = (Band(20, 25, 30), Band(22, 25, 30), Band(23.8, 25, 30));
+        Check("Cross-check: a rising load the chip reports late isn't a disagreement; once warned, it clears only within half the margin",
+              ramps == AlertSeverity.None && wide == AlertSeverity.Warning && near == AlertSeverity.Warning && close == AlertSeverity.None,
+              $"ramps {ramps}; 20 % apart {wide}, then 12 % {near}, then 5 % {close}");
+
         Check("Bug check: a bad pin skips the cross-check, junk from NVIDIA's monitor reads as nothing, whole-connector frames wait 600 ms",
               badPin.Active.Count == 0 && NvidiaPowerMonitor.Channel(junk, 0) is null
               && ConnectorSampler.TooSoon(whole, whole, TimeSpan.FromMilliseconds(500))
