@@ -153,7 +153,8 @@ public sealed class GpuControl : IDisposable
     private static FanStatus FanTick(GpuSnapshot s, FanController fan)
     {
         var fg = fan.Options.UseForegroundApp ? Foreground.Read() : ForegroundApp.None;
-        try { return fan.Tick(FanTemps.From(s, fg)); }
+        var running = fan.Options.UseForegroundApp ? Foreground.Running() : null; // the same switch: which programs run is as private
+        try { return fan.Tick(FanTemps.From(s, fg, running)); }
         catch (Exception ex)
         {
             // Nothing is controlling the fans now: give them to the driver rather than leave a manual speed.

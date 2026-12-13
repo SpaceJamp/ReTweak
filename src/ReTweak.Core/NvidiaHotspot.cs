@@ -8,6 +8,8 @@ public enum HotspotAvailability
     Available,
     /// <summary>Not an RTX 50 card; older cards' drivers handle temperatures without help.</summary>
     NotApplicable,
+    /// <summary>PawnIO is turned off in Settings (the default): ReTweak loads no kernel driver.</summary>
+    TurnedOff,
     /// <summary>Optional PawnIO driver isn't installed.</summary>
     PawnIoMissing,
     /// <summary>PawnIO is installed but ReTweak isn't running as administrator.</summary>

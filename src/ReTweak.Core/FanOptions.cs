@@ -66,7 +66,7 @@ public readonly record struct FanTemps(double? CoreC, double? HotspotC = null, d
     public double? HotspotPeakC => HotspotMaxC ?? HotspotC;
 
     /// <summary>Everything fan control reads from one snapshot (the app and the CLI both use this).</summary>
-    public static FanTemps From(GpuSnapshot s, Interop.ForegroundApp fg)
+    public static FanTemps From(GpuSnapshot s, Interop.ForegroundApp fg, IReadOnlyList<RunningProcess>? running = null)
     {
         var programs = s.ProgramLoads?.Where(kv => kv.Value > 0)
             .Select(kv => (Name: Interop.Foreground.NameOf(kv.Key), Load: (double)kv.Value)).Where(x => x.Name is not null)
@@ -75,7 +75,7 @@ public readonly record struct FanTemps(double? CoreC, double? HotspotC = null, d
         return new(s.CoreTempC, s.HotspotC, s.MemoryTempC, s.HotspotMaxC, s.LoadFraction, s.MemoryChipMaxC, s.VrmMaxC,
             new ActivitySample(s.GpuUtilization, s.MemoryUtilization, s.DecoderUtilization, s.EncoderUtilization,
                                s.LoadFraction, fg.Fullscreen, fg.ProcessName, fg.ProcessPath,
-                               ForegroundShare(fg, s.ProgramLoads, programs), programs, fg.Pid),
+                               ForegroundShare(fg, s.ProgramLoads, programs), programs, fg.Pid, running),
             // Both readings must agree: a fan whose tach wire is loose reads 0 RPM while it spins (audit, 2026-10-29).
             FansStopped: Stopped(s), FanRpm: s.FanRpms is { Count: > 0 } rpms ? (int)rpms.Max() : null);
     }

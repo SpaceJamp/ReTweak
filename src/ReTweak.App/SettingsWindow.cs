@@ -248,6 +248,11 @@ internal sealed class SettingsWindow : Window
         ToolTip.SetTip(connectorCut, "A pin over its current, current imbalance, pin voltages diverging or a pin's voltage too low: the power limit " +
                                      "drops to the driver's minimum until the pins have been normal for 60 s, then your limit comes back. " +
                                      "Like MSI's GPU Safeguard+, from the card's own pin readings (ASUS Power Detector+).");
+        var pawnIo = new ToggleSwitch { Content = "Read the RTX 50 hotspot with PawnIO (kernel driver; restart ReTweak)", IsChecked = current.UsePawnIo,
+                                        IsVisible = OperatingSystem.IsWindows() };
+        ToolTip.SetTip(pawnIo, "RTX 50 drivers no longer report the hotspot or the memory chips. PawnIO, an open-source signed driver, lets " +
+                               "ReTweak read them from the GPU's temperature registers (read-only). Off: no kernel driver loads, and Auto " +
+                               "steers on the core and the memory sensor. Install PawnIO from pawnio.eu first; needs administrator.");
         var coreOffset = Num($"Core clock offset (MHz, {AppSettings.CoreOffsetMinMhz} to 0; up to +{AppSettings.CoreOffsetMaxMhz} with the undervolt)", current.CoreClockOffsetMhz, 15);
         var memoryOffset = Num($"Memory clock offset (MHz, {AppSettings.MemoryOffsetMinMhz} to 0)", current.MemoryClockOffsetMhz, 50);
         coreOffset.IsEnabled = memoryOffset.IsEnabled = clockOffsetInfo is not null;
@@ -507,7 +512,7 @@ internal sealed class SettingsWindow : Window
         ]);
         if (windows)
             items.AddRange([Section("Security"), Caption("Checks ReTweak's files, autostart, the PawnIO driver, data folders, known UAC-bypass entries, " +
-                                                         "risky drivers and Windows protections. Read-only."), runSecurity, securityResults]);
+                                                         "risky drivers and Windows protections. Read-only."), runSecurity, securityResults, pawnIo]);
         items.AddRange([
             Section("Alert thresholds"), grid, reset,
             Section("Power"), powerLimit, Caption(powerLimitInfo ?? "This card doesn't report its power limits."), connectorCut,
@@ -600,6 +605,7 @@ internal sealed class SettingsWindow : Window
                 LogFolder = (logFolder.Text ?? "").Trim(),
                 PowerLimitPercent = double.IsNaN(V(powerLimit)) ? 100 : (int)Math.Round(V(powerLimit)),
                 ConnectorPowerCut = On(connectorCut),
+                UsePawnIo = On(pawnIo),
                 CoreClockOffsetMhz = double.IsNaN(V(coreOffset)) ? 0 : (int)Math.Round(V(coreOffset)),
                 MemoryClockOffsetMhz = double.IsNaN(V(memoryOffset)) ? 0 : (int)Math.Round(V(memoryOffset)),
                 UndervoltEnabled = On(undervolt),

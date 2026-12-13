@@ -24,10 +24,14 @@ public sealed record ActivityProfile(double TargetHotspotC, SmartPriority Priori
 /// <param name="ForegroundLoad">The program in front's own GPU share (%), or null when unknown.</param>
 /// <param name="Programs">Every program using the GPU, by name, with its share (%); null when unknown.</param>
 /// <param name="Pid">The program in front's process id, so a recognised game's exit is seen at once; null when unknown.</param>
+/// <param name="Running">Every running program, so a recognised game counts without being in front; null when unknown.</param>
 public readonly record struct ActivitySample(double? GpuLoad, double? MemoryLoad, double? DecoderLoad, double? EncoderLoad,
                                              double? PowerFraction, bool Fullscreen, string? ProcessName, string? ProcessPath = null,
                                              double? ForegroundLoad = null, IReadOnlyDictionary<string, double>? Programs = null,
-                                             int? Pid = null);
+                                             int? Pid = null, IReadOnlyList<RunningProcess>? Running = null);
+
+/// <summary>A running program: its process id, name and full path (null when it can't be read).</summary>
+public readonly record struct RunningProcess(int Pid, string Name, string? Path);
 
 /// <summary>
 /// Works out what the user is doing from the last ~10 s of GPU readings and the foreground app.
@@ -286,6 +290,17 @@ public sealed class ActivityClassifier
         // After the game list: a game in front stays Gaming while an AI tool idles or does less beside it.
         if (bgCompute is not null && bgLoad >= MinForegroundLoad) return (ActivityKind.Compute, $"{bgCompute} using {bgLoad:F0}% of the GPU");
         if (enc >= 20 && !fullscreen) return (ActivityKind.Compute, $"video encoder at {enc:F0}%");
+        // A recognised game running but not in front (behind a video, minimized, on another screen) is still Gaming, asked for
+        // 2026-12-13: Roblox behind a video had flipped Gaming and Video 48 times in 17 days (logs, 2026-11-23 to 12-10).
+        // After the compute rules (a render beats it), before the video rule (it beats a video).
+        foreach (var p in latest.Running ?? [])
+            if (p.Pid != latest.Pid && GameSource(Games, GameFolders, p.Name, p.Path) is { } bgSource)
+            {
+                LightListedGame = wasLight ? !busyNow : lightNow;
+                (ListedGame, _sinceListed) = (p.Name, 0);
+                Own(ActivityKind.Gaming, p.Pid);
+                return (ActivityKind.Gaming, $"{p.Name} ({bgSource}) running, not in front, at {load:F0}% load");
+            }
         // Not from Gaming: a game still rendering at 99 % with another window in front turned into Compute after 15 s
         // and took Compute's settings (Hogwarts Legacy, 2026-10-27). Renders are still caught by name above.
         if (load >= 85 && swing < 0.03 && !fullscreen && _current != ActivityKind.Gaming)

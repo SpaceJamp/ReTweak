@@ -23,7 +23,8 @@ public sealed class GpuMonitor : IDisposable
     public string DriverVersion { get; } = "?";
     public IReadOnlyList<GpuInfo> Gpus => _devices.Select(d => d.Info).ToList();
 
-    public GpuMonitor()
+    /// <param name="usePawnIo">Read the RTX 50 hotspot through PawnIO on Windows (<see cref="AppSettings.UsePawnIo"/>).</param>
+    public GpuMonitor(bool usePawnIo = false)
     {
         try
         {
@@ -34,7 +35,7 @@ public sealed class GpuMonitor : IDisposable
             throw new InvalidOperationException("nvml.dll not found. Is an NVIDIA driver installed?");
         }
 
-        try { DriverVersion = Nvml.GetDriverVersion(); Enumerate(); }
+        try { DriverVersion = Nvml.GetDriverVersion(); Enumerate(usePawnIo); }
         catch
         {
             foreach (var d in _devices) d.Hotspot?.Dispose(); // stop sampler threads already started
@@ -43,7 +44,7 @@ public sealed class GpuMonitor : IDisposable
         }
     }
 
-    private void Enumerate()
+    private void Enumerate(bool usePawnIo)
     {
         var nvapi = NvApi.TryLoad();
         var nvapiByBus = nvapi?.GpusByBus() ?? [];
@@ -97,7 +98,9 @@ public sealed class GpuMonitor : IDisposable
             else if (powerMonitor?.HasConnector == true) connectorNote = $"{connectorNote}; whole connector from NVIDIA's power monitor";
             // RTX 50 dropped the hotspot from the driver APIs; read the GPU register instead: through PawnIO on
             // Windows, a read-only mapping of BAR0 from sysfs on Linux.
-            if (arch == Nvml.ArchBlackwell && (OperatingSystem.IsWindows() || OperatingSystem.IsLinux()))
+            if (arch == Nvml.ArchBlackwell && OperatingSystem.IsWindows() && !usePawnIo)
+                (hotspotState, hotspotNote) = (HotspotAvailability.TurnedOff, "Off: turn on PawnIO in Settings to read it");
+            else if (arch == Nvml.ArchBlackwell && (OperatingSystem.IsWindows() || OperatingSystem.IsLinux()))
             {
                 var reader = OperatingSystem.IsWindows()
                     ? NvidiaHotspot.TryCreate(pci.Bus, pci.Device, PciFunction(pci), out hotspotState, out string why)

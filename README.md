@@ -130,8 +130,9 @@ video-engine and memory load, power swings, and which programs use the GPU, in t
 window in front. A line under the fan status says why, such as `Gaming: RobloxPlayerBeta 78 % load`.
 
 - Games come from your games list, a Steam library or a game folder (`C:\Games` by default; add more in Settings →
-  Auto). A game stays Gaming through loading screens, menus and alt-tabs, and drops to Desktop only a minute after it
-  was last seen.
+  Auto). A game counts as Gaming from its first second running, in front or not (behind a video, minimized), and
+  until the second it closes. A compute program in front, or a browser or player showing a video, switches the same
+  way. Anything found by load alone switches after 3 s, and back to a lighter activity after 30 s.
 - AI tools (llama.cpp, KoboldCpp, vLLM and others) are Compute. Wallpaper Engine is never a game.
 - Wayland doesn't say which window is in front, so on Linux a Steam game (native or Proton) counts while it runs.
 
@@ -287,7 +288,8 @@ thresholds changes every line above.
 RTX 50 drivers no longer hand the hotspot to applications. It's still in the GPU's registers, but only a kernel driver
 can read them, so every tool that shows it uses one.
 
-- **Windows:** install [PawnIO](https://pawnio.eu/) and run ReTweak as admin. ReTweak loads only PawnIO's own signed
+- **Windows:** install [PawnIO](https://pawnio.eu/), turn on **Read the RTX 50 hotspot with PawnIO** in Settings (off by
+  default, so no kernel driver loads unless you choose it), and run ReTweak as admin. ReTweak loads only PawnIO's own signed
   NVIDIA module (LGPL-2.1, bundled unchanged in `src/ReTweak.Core/PawnIo`), which can read nothing but a 24-byte block
   of temperature registers on GB202–GB207 chips. Without PawnIO, everything else still works.
 - **Linux:** the read-only DKMS module in [linux/retweak-hotspot](linux/retweak-hotspot). RTX 30/40 hotspots aren't

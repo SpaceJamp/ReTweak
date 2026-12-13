@@ -339,6 +339,7 @@ public sealed class MainViewModel : Observable, IDisposable
         {
             HotspotAvailability.Available => "", // the normal case needs no line on the tile; the tooltip says where it comes from
             HotspotAvailability.PawnIoMissing => "Needs the optional PawnIO driver",
+            HotspotAvailability.TurnedOff => "Off: turn on PawnIO in Settings",
             HotspotAvailability.NeedsAdmin => "Run ReTweak as administrator to read it",
             _ => monitor.HotspotNote(_gpu),
         };
@@ -350,7 +351,8 @@ public sealed class MainViewModel : Observable, IDisposable
             : "RTX 50 drivers no longer report the hotspot. ReTweak can read it from the GPU's temperature " +
               "registers through PawnIO, an open-source, signed driver also used by LibreHardwareMonitor and " +
               "FanControl. ReTweak only loads PawnIO's signed NVIDIA module, which can only read those registers. " +
-              "PawnIO is optional: everything else in ReTweak works without it. It needs ReTweak to run as administrator.";
+              "PawnIO is optional and off by default: everything else in ReTweak works without it. Turn it on in Settings; " +
+              "it needs ReTweak to run as administrator.";
 
         _session = new GpuSession(monitor, _gpu, settings.Alerts);
         // Raised on the sampler thread or the UI thread; always marshal so handlers run on the UI thread.
@@ -567,7 +569,7 @@ public sealed class MainViewModel : Observable, IDisposable
         if (_fan.Options.UseForegroundApp) inputs.Add(OperatingSystem.IsWindows() ? "foreground app" : "running Steam games");
         FanInputs = _fan.Options.Mode != FanMode.Smart ? "" // only Auto uses them
             : (s.HotspotC is not null ? (OperatingSystem.IsWindows() ? "Auto sees (PawnIO): " : "Auto sees: ")
-               : OperatingSystem.IsWindows() ? "Auto sees (install PawnIO for more): " : "Auto sees (load retweak-hotspot for more): ")
+               : OperatingSystem.IsWindows() ? "Auto sees (PawnIO adds more): " : "Auto sees (load retweak-hotspot for more): ")
               + string.Join(", ", inputs);
         // The restart button is a UAC prompt: Windows only (on Linux the status says it needs root).
         FanNeedsAdmin = st.NeedsAdmin && !autoUnelevated && !TrustedPaths.IsElevated && OperatingSystem.IsWindows();

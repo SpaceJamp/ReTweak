@@ -145,7 +145,7 @@ if (args.Contains("--diagnostics-bundle"))
     string folder = Args.Value(args, "--diagnostics-bundle") is { } given ? Path.GetFullPath(given)
                   : Directory.Exists(desktop) ? desktop : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     GpuMonitor? gpus = null;
-    try { gpus = new GpuMonitor(); } catch (Exception ex) { Console.WriteLine($"No GPU readings for the summary: {ex.Message}"); }
+    try { gpus = new GpuMonitor(AppSettings.Load(ServiceLink.SettingsFileInUse()).Settings.UsePawnIo); } catch (Exception ex) { Console.WriteLine($"No GPU readings for the summary: {ex.Message}"); }
     try { Console.WriteLine($"Saved {DiagnosticsBundle.Save(folder, gpus, AppSettings.Load(ServiceLink.SettingsFileInUse()).Settings)}"); return 0; }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Console.WriteLine($"Not saved: {ex.Message}"); return 1; }
     finally { gpus?.Dispose(); }
@@ -243,7 +243,7 @@ if (args.Contains("--set"))
     catch (ArgumentException ex) { Console.WriteLine($"Not saved: {ex.Message}"); return 1; }
 }
 
-using var monitor = new GpuMonitor();
+using var monitor = new GpuMonitor(AppSettings.Load(ServiceLink.SettingsFileInUse()).Settings.UsePawnIo);
 
 if (args.Contains("--bench")) return Bench.Run(monitor);
 

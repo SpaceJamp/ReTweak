@@ -107,7 +107,7 @@ public partial class App : Application
         MainViewModel? vm = null;
         try
         {
-            monitor = new GpuMonitor();
+            monitor = new GpuMonitor(settings.UsePawnIo);
             Diag.Info(DiagCategory.App, "started", DiagnosticsBundle.Describe(monitor, settings));
             vm = new MainViewModel(monitor, settings);
             _window = new MainWindow(vm);

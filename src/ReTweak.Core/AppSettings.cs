@@ -48,6 +48,12 @@ public sealed record AppSettings
     /// Like MSI's GPU Safeguard+, but from the card's own pin readings (ASUS Power Detector+). Off by default.
     /// </summary>
     public bool ConnectorPowerCut { get; init; }
+    /// <summary>
+    /// Read the RTX 50 hotspot and memory chips through PawnIO, a kernel driver (Windows). Off by default, asked for
+    /// 2026-12-13: no kernel driver loads unless the user turns it on. Read when ReTweak starts.
+    /// </summary>
+    [Setting(SettingPolicy.ThisPc)] // whether this PC has the driver
+    public bool UsePawnIo { get; init; }
     /// <summary>The range accepted on load and in the Settings dialog (the driver's own range applies on top).</summary>
     // Never above the card's default: more power is overclocking, and more current through the 12V-2x6 connector ReTweak
     // watches. The user's rule (2026-11-03); 150 was the driver's range.

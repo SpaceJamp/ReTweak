@@ -65,6 +65,43 @@ public static unsafe partial class Foreground
         return name;
     }
 
+    private static readonly Lock RunLock = new();
+    private static IReadOnlyList<RunningProcess> _running = [];
+    private static long _runningAt = long.MinValue;
+    private static readonly Dictionary<int, string?> Paths = [];
+
+    /// <summary>
+    /// Every running program with its path (Windows; empty elsewhere), refreshed every 5 s: a game runs as Gaming without
+    /// being in front (asked for 2026-12-13). Paths cached by process id, dropped when it exits. shortcut: a process id
+    /// reused within 5 s keeps the old path until the next exit; key on the start time if that ever matters.
+    /// </summary>
+    public static IReadOnlyList<RunningProcess> Running()
+    {
+        if (!OperatingSystem.IsWindows()) return [];
+        long now = Environment.TickCount64;
+        lock (RunLock)
+        {
+            if (now - _runningAt < 5000) return _running;
+            var list = new List<RunningProcess>();
+            var alive = new HashSet<int>();
+            foreach (var p in Process.GetProcesses())
+                using (p)
+                {
+                    try
+                    {
+                        int id = p.Id;
+                        alive.Add(id);
+                        if (!Paths.TryGetValue(id, out var path)) Paths[id] = path = ImagePath((uint)id);
+                        list.Add(new(id, p.ProcessName, path));
+                    }
+                    catch (InvalidOperationException) { } // exited while listed
+                }
+            foreach (int gone in Paths.Keys.Where(k => !alive.Contains(k)).ToList()) Paths.Remove(gone);
+            (_running, _runningAt) = (list, now);
+            return list;
+        }
+    }
+
     private static readonly Lock ProcLock = new();
     private static readonly Dictionary<int, string?> ProcGames = []; // pid -> the Steam game path in its command line, or null
     private static string? _procRoot;

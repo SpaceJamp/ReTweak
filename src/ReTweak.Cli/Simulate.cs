@@ -2011,6 +2011,11 @@ static class Simulate
         Check("Settings: the default game folder passes the checks on this OS", new FanOptions().Validate() is null, new FanOptions().Validate() ?? "valid");
         // A missing ~/.local/share once made it the relative "ReTweak", under whatever folder ReTweak started in.
         Check("Settings: the settings folder is a full path", Path.IsPathFullyQualified(AppSettings.Folder), AppSettings.Folder);
+        // PawnIO is a kernel driver: off unless turned on (asked for 2026-12-13), including for a settings file from before the switch.
+        var pawnOld = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{\"CloseToTray\": true}")!;
+        var pawnOn = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{\"UsePawnIo\": true}")!;
+        Check("Settings: PawnIO is off by default and in an older settings file, and stays on once turned on",
+              !new AppSettings().UsePawnIo && !pawnOld.UsePawnIo && pawnOn.UsePawnIo, $"default {new AppSettings().UsePawnIo}, older file {pawnOld.UsePawnIo}, turned on {pawnOn.UsePawnIo}");
         Check("--set refuses unknown names, bad values and settings the checks would reset", !refusals.Contains("accepted"),
               string.Join(" | ", refusals));
 
@@ -3137,6 +3142,24 @@ static class Simulate
               beforeGame != ActivityKind.Gaming && firstSecond == ActivityKind.Gaming && alongside == ActivityKind.Gaming
               && closed != ActivityKind.Gaming && quick.ListedGame is null && quick.Reason.StartsWith("game closed"),
               $"before {beforeGame}; first second {firstSecond}; alt-tabbed 10 s {alongside}; closed {closed} ({quick.Reason})");
+
+        // A recognised game counts while it runs, in front or not (asked for 2026-12-13): a Steam game started behind a video
+        // is Gaming its first second, stays Gaming under the video, and ends the second it closes.
+        bool steamRuns = true;
+        var steamGame = new RunningProcess(70, "Hades", @"D:\SteamLibrary\steamapps\common\Hades\Hades.exe");
+        RunningProcess[] withGame = [new(60, "chrome", @"C:\Program Files\Google\Chrome\chrome.exe"), steamGame];
+        var behind = new ActivityClassifier { IsRunning = pid => pid != 70 || steamRuns };
+        foreach (var s in Repeat(15, _ => S(17, 0.17, dec: 1, app: "chrome") with { Pid = 60, Running = withGame[..1] })) behind.Update(s);
+        var videoFirst = behind.Current;
+        var startedBehind = behind.Update(S(20, 0.2, dec: 1, app: "chrome") with { Pid = 60, Running = withGame });
+        foreach (var s in Repeat(90, _ => S(20, 0.2, dec: 1, app: "chrome") with { Pid = 60, Running = withGame })) behind.Update(s);
+        var underVideo = behind.Current;
+        steamRuns = false;
+        var gameClosed = behind.Update(S(17, 0.17, dec: 1, app: "chrome") with { Pid = 60, Running = withGame[..1] });
+        Check("Activity: a recognised game running behind another window is Gaming at once and ends when it closes",
+              videoFirst == ActivityKind.Video && startedBehind == ActivityKind.Gaming && underVideo == ActivityKind.Gaming
+              && behind.ListedGame is null && gameClosed != ActivityKind.Gaming && behind.Reason.StartsWith("game closed"),
+              $"video {videoFirst}; game started behind it {startedBehind}; 90 s later {underVideo}; closed {gameClosed} ({behind.Reason})");
 
         // The same for compute and video: Blender in front is Compute its first second and ends when it closes; a browser
         // playing a video is Video once the decoder shows it (3 of 10 s) and ends when the browser closes, inside the
