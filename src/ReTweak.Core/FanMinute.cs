@@ -14,7 +14,8 @@ public sealed record FanMinuteSummary(
     IReadOnlyList<int>? FanRpmAvg = null,                    // each fan's average RPM: one far below the others is failing or blocked
     uint? PcieReplays = null, uint PcieReplaysAdded = 0,     // the card's PCIe retry counter, and how much it rose this minute
     double? EnergyWh = null,                                 // energy the card used this minute (its own counter)
-    IReadOnlyList<ProgramShare>? TopPrograms = null);        // the programs using the GPU most this minute
+    IReadOnlyList<ProgramShare>? TopPrograms = null,         // the programs using the GPU most this minute
+    double? SlotAvgA = null, double? SlotMaxA = null);       // PCIe slot 12 V current (NVIDIA's power monitor), rated 5.5 A
 
 /// <summary>A program's average GPU share (SM %) over a minute. Name null when the process has exited or can't be read.</summary>
 public sealed record ProgramShare(string? Name, int Pid, double SmAvg);
@@ -31,7 +32,7 @@ public sealed class FanMinute
     private TimeSpan? _start;
     private readonly Dictionary<ActivityKind, int> _activities = [];
     private readonly List<int> _fans = [];
-    private readonly List<double> _core = [], _hotspot = [], _average = [], _power = [];
+    private readonly List<double> _core = [], _hotspot = [], _average = [], _power = [], _slot = [];
     private int _ticks, _driver, _failsafe, _limitTicks;
     private double? _target;
     private readonly Dictionary<string, int> _limits = [];
@@ -56,6 +57,7 @@ public sealed class FanMinute
         if (s.HotspotC is double h) _hotspot.Add(h);
         if (s.CoreTempC is double c2 && s.HotspotC is double h2) _average.Add((c2 + h2) / 2);
         if (s.PowerWatts is double w) _power.Add(w);
+        if (s.SlotAmps is double slot) _slot.Add(slot);
         _target = targetC ?? _target;
         if (s.ClockLimitReasons is ulong reasons)
         {
@@ -101,9 +103,10 @@ public sealed class FanMinute
             _programTicks > 0
                 ? _programs.Select(kv => (Pid: kv.Key, Avg: kv.Value / _programTicks)).Where(x => x.Avg >= 1).OrderByDescending(x => x.Avg).Take(3)
                            .Select(x => new ProgramShare(ProgramName(x.Pid), x.Pid, Math.Round(x.Avg, 1))).ToList()
-                : null);
+                : null,
+            _slot.Count > 0 ? Math.Round(_slot.Average(), 2) : null, _slot.Count > 0 ? Math.Round(_slot.Max(), 2) : null);
         _start = null;
-        _activities.Clear(); _fans.Clear(); _core.Clear(); _hotspot.Clear(); _average.Clear(); _power.Clear();
+        _activities.Clear(); _fans.Clear(); _core.Clear(); _hotspot.Clear(); _average.Clear(); _power.Clear(); _slot.Clear();
         _limits.Clear(); _rpmSums.Clear();
         _ticks = _driver = _failsafe = _limitTicks = _rpmTicks = 0;
         _replaysAtStart = null;

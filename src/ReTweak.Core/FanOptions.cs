@@ -75,7 +75,7 @@ public readonly record struct FanTemps(double? CoreC, double? HotspotC = null, d
         return new(s.CoreTempC, s.HotspotC, s.MemoryTempC, s.HotspotMaxC, s.LoadFraction, s.MemoryChipMaxC, s.VrmMaxC,
             new ActivitySample(s.GpuUtilization, s.MemoryUtilization, s.DecoderUtilization, s.EncoderUtilization,
                                s.LoadFraction, fg.Fullscreen, fg.ProcessName, fg.ProcessPath,
-                               ForegroundShare(fg, s.ProgramLoads, programs), programs),
+                               ForegroundShare(fg, s.ProgramLoads, programs), programs, fg.Pid),
             // Both readings must agree: a fan whose tach wire is loose reads 0 RPM while it spins (audit, 2026-10-29).
             FansStopped: Stopped(s), FanRpm: s.FanRpms is { Count: > 0 } rpms ? (int)rpms.Max() : null);
     }

@@ -23,9 +23,11 @@ public sealed record ActivityProfile(double TargetHotspotC, SmartPriority Priori
 /// <summary>One second of the readings activity detection uses; any may be missing.</summary>
 /// <param name="ForegroundLoad">The program in front's own GPU share (%), or null when unknown.</param>
 /// <param name="Programs">Every program using the GPU, by name, with its share (%); null when unknown.</param>
+/// <param name="Pid">The program in front's process id, so a recognised game's exit is seen at once; null when unknown.</param>
 public readonly record struct ActivitySample(double? GpuLoad, double? MemoryLoad, double? DecoderLoad, double? EncoderLoad,
                                              double? PowerFraction, bool Fullscreen, string? ProcessName, string? ProcessPath = null,
-                                             double? ForegroundLoad = null, IReadOnlyDictionary<string, double>? Programs = null);
+                                             double? ForegroundLoad = null, IReadOnlyDictionary<string, double>? Programs = null,
+                                             int? Pid = null);
 
 /// <summary>
 /// Works out what the user is doing from the last ~10 s of GPU readings and the foreground app.
@@ -40,7 +42,9 @@ public readonly record struct ActivitySample(double? GpuLoad, double? MemoryLoad
 /// <item>Desktop: anything else.</item>
 /// </list>
 /// Hysteresis: a heavier activity takes over after 3 consistent seconds, a lighter one after 30, so a
-/// loading screen doesn't drop a game to Desktop.
+/// loading screen doesn't drop a game to Desktop. A program in front that names its activity is the exception, asked for
+/// 2026-12-13: a recognised game (list, folder or Steam), a compute program, or a browser or player showing a video switches
+/// the second it's found, and its activity ends the second its process exits.
 /// </summary>
 public sealed class ActivityClassifier
 {
@@ -56,6 +60,18 @@ public sealed class ActivityClassifier
     /// <summary>Seconds since a recognised game was last in front: its name outlives it by the hold.</summary>
     private int _sinceListed = GameHoldSeconds;
     private int _sinceDecoder = VideoHoldSeconds + 1;
+    /// <summary>The process that named the current activity, last seen in front: its exit ends it at once, hold or not.</summary>
+    private int? _ownerPid;
+    private ActivityKind _ownerKind;
+    private bool _namedNow;
+    private void Own(ActivityKind kind, int? pid) => (_ownerKind, _ownerPid, _namedNow) = (kind, pid, true);
+    /// <summary>Whether a process still runs. Replaceable for the simulation.</summary>
+    public Func<int, bool> IsRunning { get; set; } = pid =>
+    {
+        try { using var p = System.Diagnostics.Process.GetProcessById(pid); return true; }
+        catch (ArgumentException) { return false; } // not running
+        catch (InvalidOperationException) { return false; }
+    };
 
     /// <summary>Programs whose GPU use is long, steady work: renderers, AI, video encoders.</summary>
     private static readonly string[] ComputeApps =
@@ -146,8 +162,19 @@ public sealed class ActivityClassifier
     {
         _recent.Enqueue(s);
         while (_recent.Count > Window) _recent.Dequeue();
+        // shortcut: a pid reused within a second of the game's exit reads as still running; rare, and the hold then ends as before.
+        bool exited = _ownerPid is int pid && _current == _ownerKind && pid != s.Pid && !IsRunning(pid);
+        if (exited)
+        {
+            // Its own seconds would find it again by load or decoder: judged on this second alone, its hold ended.
+            while (_recent.Count > 1) _recent.Dequeue();
+            (ListedGame, LightListedGame, _sinceListed, _sinceGame) = (null, false, GameHoldSeconds, GameHoldSeconds);
+            (_sinceDecoder, _ownerPid) = (VideoHoldSeconds + 1, null);
+        }
 
+        _namedNow = false;
         var (raw, why) = Classify();
+        if (exited) why = (_current == ActivityKind.Gaming ? "game" : _current == ActivityKind.Video ? "player" : "program") + $" closed · {why}";
         // Counted every second, readings or not: a stretch without them used to freeze the hold (review, 2026-11-03).
         _sinceGame = raw == ActivityKind.Gaming && !why.StartsWith(HeldWhy, StringComparison.Ordinal) ? 0 : _sinceGame + 1;
         if (raw == _current) { _candidateFor = 0; Reason = why; return _current; }
@@ -155,11 +182,14 @@ public sealed class ActivityClassifier
         _candidateFor++;
         bool heavier = Rank(raw) > Rank(_current);
         // Unknown -> anything is immediate: there's nothing to protect yet.
-        if (_current == ActivityKind.Unknown || _candidateFor >= (heavier ? HeavierAfter : LighterAfter))
+        if (_current == ActivityKind.Unknown || exited || (_namedNow && raw == _ownerKind)
+            || _candidateFor >= (heavier ? HeavierAfter : LighterAfter))
         {
             _current = raw;
             _candidateFor = 0;
             Reason = why;
+            // An activity found later another way isn't this one: the old process mustn't end that.
+            if (_current != _ownerKind) _ownerPid = null;
         }
         return _current;
     }
@@ -246,11 +276,13 @@ public sealed class ActivityClassifier
             // Desktop and Gaming profiles, swinging the fans 55 -> 71 -> 30 % in 12 s (log, 2026-10-27).
             LightListedGame = wasLight ? !busyNow : lightNow;
             (ListedGame, _sinceListed) = (app, 0);
+            Own(ActivityKind.Gaming, latest.Pid);
             return (ActivityKind.Gaming, $"{app} ({source}) at {load:F0}% load");
         }
         // After the game list: a game the user listed whose name holds "python" or "unreal" (Ren'Py, Unreal Gold) read as
         // Compute however it was listed (bug check, 2026-12-07).
-        if (computeApp is not null && load >= 20) return (ActivityKind.Compute, $"{app} with {load:F0}% GPU load");
+        // This second too, not only the 10 s average: a render starting at 90 % took ~10 s to average 20 %.
+        if (computeApp is not null && (load >= 20 || latest.GpuLoad >= 20)) { Own(ActivityKind.Compute, latest.Pid); return (ActivityKind.Compute, $"{app} with {load:F0}% GPU load"); }
         // After the game list: a game in front stays Gaming while an AI tool idles or does less beside it.
         if (bgCompute is not null && bgLoad >= MinForegroundLoad) return (ActivityKind.Compute, $"{bgCompute} using {bgLoad:F0}% of the GPU");
         if (enc >= 20 && !fullscreen) return (ActivityKind.Compute, $"video encoder at {enc:F0}%");
@@ -265,7 +297,12 @@ public sealed class ActivityClassifier
         // Not within a game's hold: playing Roblox beside a video, a glance at the video flipped Gaming -> Video -> Gaming 20
         // times in 2 days, back within a minute each time (logs, 2026-11-26 to 11-28). A minute of video alone is Video.
         bool gameHeld = _current == ActivityKind.Gaming && _sinceGame < GameHoldSeconds;
-        if (decActive >= 3 && load < 50 && !gameHeld) return (ActivityKind.Video, $"video decoder active {decActive} of the last {_recent.Count} s");
+        if (decActive >= 3 && load < 50 && !gameHeld)
+        {
+            // Owned only by a browser or player in front: a video playing behind another program isn't that program's.
+            if (NotAGame(app)) Own(ActivityKind.Video, latest.Pid);
+            return (ActivityKind.Video, $"video decoder active {decActive} of the last {_recent.Count} s");
+        }
         bool notGame = NotAGame(app);
         // Not the listed game any more: a lobby's "light" stayed on another app at 40-44 % and gave it Desktop's profile (review).
         if (fullscreen && load >= 25 && !notGame && frontIsWorking) { (LightListedGame, ListedGame) = (false, keptGame); return (ActivityKind.Gaming, $"fullscreen {app} at {load:F0}% load"); }

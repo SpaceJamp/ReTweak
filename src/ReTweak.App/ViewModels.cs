@@ -164,6 +164,9 @@ public sealed class MainViewModel : Observable, IDisposable
     public ObservableCollection<PinViewModel> Pins { get; } = new(Enumerable.Range(1, ConnectorReading.PinCount).Select(i => new PinViewModel(i)));
     public string ConnectorAmps { get => _connAmps; private set => Set(ref _connAmps, value); }
     public string ConnectorWatts { get => _connWatts; private set => Set(ref _connWatts, value); }
+    private string _secondOpinion = "";
+    /// <summary>NVIDIA's own reading of the connector beside the chip's, and the PCIe slot's current; empty when neither is read.</summary>
+    public string SecondOpinion { get => _secondOpinion; private set => Set(ref _secondOpinion, value); }
     public string Spread { get => _spread; private set => Set(ref _spread, value); }
     public string Imbalance { get => _imbalance; private set => Set(ref _imbalance, value); }
     public string Status { get => _status; private set => Set(ref _status, value); }
@@ -524,6 +527,11 @@ public sealed class MainViewModel : Observable, IDisposable
             VramPercent = (double)used / total * 100;
         }
         else (Vram, VramPercent) = ("-", 0);
+        SecondOpinion = string.Join("  ·  ", new[]
+        {
+            PerPin && s.MonitorConnectorAmps is double nv ? $"NVIDIA's sensor {nv:F1} A" : null, // without the chip, the total is NVIDIA's already
+            s.SlotAmps is double slot ? $"PCIe slot {slot:F2} A" : null,
+        }.OfType<string>());
         // The connector sensor stopped answering: its tiles say so, not the last frame's numbers (review, 2026-11-03).
         if (_sampler is not null && _alerts.Active.Any(a => a.Source == AlertSource.Sensor)) 
         {

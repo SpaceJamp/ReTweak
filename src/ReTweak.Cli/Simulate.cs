@@ -1935,7 +1935,8 @@ static class Simulate
             if (t < 30) programs[200] = 10;
             var snap = new GpuSnapshot(DateTime.Now, gpu, null, null, null, null, null, 300, 360, [50, 50], null, null, null,
                                        ClockLimitReasons: t < 30 ? 0x4UL | 0x400 : 0x400UL, FanRpms: [1500, (uint)(t % 2 == 0 ? 1180 : 1220)],
-                                       PcieReplays: t < 40 ? 5u : t <= 60 ? 8u : 9u, EnergyMillijoules: (ulong)t * 300_000, ProgramLoads: programs);
+                                       PcieReplays: t < 40 ? 5u : t <= 60 ? 8u : 9u, EnergyMillijoules: (ulong)t * 300_000, ProgramLoads: programs,
+                                       SlotAmps: t is >= 10 and < 13 ? 5.0 : 0.8);
             var done = diag.Add(TimeSpan.FromSeconds(t), snap, new FanStatus(FanMode.Smart, 50, ""), failsafe: false, targetC: 65);
             if (done is not null) { if (first is null) first = done; else second = done; }
         }
@@ -1949,6 +1950,9 @@ static class Simulate
         Check("Logs: the minute summary has the energy used and the programs using the GPU most",
               first is { EnergyWh: 5 } && first.TopPrograms is [{ Name: "game", SmAvg: 60 }, { Name: "browser", SmAvg: 4.9 }],
               $"{first?.EnergyWh} Wh; {Programs(first)}");
+        // The slot at 0.8 A with a 3-second 5 A surge: (58 x 0.8 + 3 x 5) / 61 ticks.
+        Check("Logs: the minute summary has the PCIe slot's average and peak current",
+              first is { SlotAvgA: 1.01, SlotMaxA: 5 }, $"slot {first?.SlotAvgA} A average, {first?.SlotMaxA} A peak");
 
         // Connector health per minute: a 3-second 8.4 A peak on pin 3 (x1.40 the average, a real imbalance under load) and one
         // 11.80 V frame on pin 5; at idle, x4.5 on a 2 A total that mustn't count (the alerts ignore it too). Frames are 0.6 s apart.
@@ -3116,6 +3120,45 @@ static class Simulate
         Check("Activity: a loading screen or a 40 s alt-tab keeps Gaming; leaving the game drops it after a quiet minute",
               afterLoading == ActivityKind.Gaming && afterAltTab == ActivityKind.Gaming && cls.Current is ActivityKind.Desktop or ActivityKind.Idle,
               $"after loading screen: {afterLoading}; after a 40 s alt-tab: {afterAltTab}; after 95 s on the desktop: {cls.Current}");
+
+        // A recognised game switches at once both ways (asked for 2026-12-13): Gaming its first second in front at lobby load,
+        // still held through an alt-tab while it runs, and gone the second its process exits, the hold and the wait skipped.
+        bool robloxRuns = true;
+        var quick = new ActivityClassifier { Games = ["RobloxPlayerBeta"], IsRunning = pid => pid != 42 || robloxRuns };
+        foreach (var s in Repeat(15, _ => S(6, 0.08, app: "explorer") with { Pid = 7 })) quick.Update(s);
+        var beforeGame = quick.Current;
+        var firstSecond = quick.Update(S(10, 0.1, app: "RobloxPlayerBeta") with { Pid = 42 });
+        foreach (var s in Repeat(20, _ => S(60, 0.5, app: "RobloxPlayerBeta") with { Pid = 42 })) quick.Update(s);
+        foreach (var s in Repeat(10, _ => S(15, 0.12, app: "chrome") with { Pid = 9 })) quick.Update(s);
+        var alongside = quick.Current;
+        robloxRuns = false;
+        var closed = quick.Update(S(6, 0.08, app: "chrome") with { Pid = 9 });
+        Check("Activity: a recognised game is Gaming its first second in front and leaves the second it closes",
+              beforeGame != ActivityKind.Gaming && firstSecond == ActivityKind.Gaming && alongside == ActivityKind.Gaming
+              && closed != ActivityKind.Gaming && quick.ListedGame is null && quick.Reason.StartsWith("game closed"),
+              $"before {beforeGame}; first second {firstSecond}; alt-tabbed 10 s {alongside}; closed {closed} ({quick.Reason})");
+
+        // The same for compute and video: Blender in front is Compute its first second and ends when it closes; a browser
+        // playing a video is Video once the decoder shows it (3 of 10 s) and ends when the browser closes, inside the
+        // minute's video hold. A video that only stops still waits out the hold (the decoder reads 0 % mid-playback).
+        bool blenderRuns = true, chromeRuns = true;
+        var named = new ActivityClassifier { IsRunning = pid => pid switch { 50 => blenderRuns, 60 => chromeRuns, _ => true } };
+        foreach (var s in Repeat(15, _ => S(6, 0.08, app: "explorer") with { Pid = 7 })) named.Update(s);
+        var renderFirst = named.Update(S(90, 0.8, app: "blender") with { Pid = 50 });
+        foreach (var s in Repeat(20, _ => S(95, 0.8, app: "blender") with { Pid = 50 })) named.Update(s);
+        blenderRuns = false;
+        var renderClosed = named.Update(S(6, 0.08, app: "explorer") with { Pid = 7 });
+        string renderWhy = named.Reason;
+        foreach (var s in Repeat(15, _ => S(6, 0.08, app: "explorer") with { Pid = 7 })) named.Update(s);
+        int videoAfter = 0;
+        while (videoAfter < 10 && named.Update(S(17, 0.17, dec: 1, app: "chrome") with { Pid = 60 }) != ActivityKind.Video) videoAfter++;
+        foreach (var s in Repeat(20, _ => S(17, 0.17, dec: 1, app: "chrome") with { Pid = 60 })) named.Update(s);
+        chromeRuns = false;
+        var videoClosed = named.Update(S(6, 0.08, app: "explorer") with { Pid = 7 });
+        Check("Activity: a compute program or a video in a browser switches at once and ends the second its program closes",
+              renderFirst == ActivityKind.Compute && renderClosed != ActivityKind.Compute && renderWhy.StartsWith("program closed")
+              && videoAfter <= 3 && videoClosed != ActivityKind.Video && named.Reason.StartsWith("player closed"),
+              $"Blender's first second {renderFirst}, closed {renderClosed} ({renderWhy}); video after {videoAfter + 1} s, browser closed {videoClosed} ({named.Reason})");
 
         // The hold counts from when a game was last seen, not its last busy second (review, 2026-11-03): a calm 2-minute lobby
         // then an alt-tab still holds; a glance at a video during a game holds too, a minute of video is Video; a render after a
