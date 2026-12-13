@@ -49,6 +49,12 @@
             <Setter Property="CornerRadius" Value="6" />
             <Setter Property="Padding" Value="16,6" />
         </Style>
+        <!-- Settings' page list: rounded rows like the fan mode picker's pills. -->
+        <Style Selector="ListBox.nav ListBoxItem">
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="12,8" />
+            <Setter Property="Margin" Value="0,1" />
+        </Style>
         <!-- Stands in for WinUI's InfoBar: a tinted card with a coloured edge (BorderBrush set where it's used). -->
         <Style Selector="Border.infobar">
             <Setter Property="Background" Value="{x:Static local:Palette.Card}" />

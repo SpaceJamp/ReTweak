@@ -17,7 +17,7 @@ internal sealed class SettingsWindow : Window
                           Func<string?> resetLearning)
     {
         Title = "ReTweak settings";
-        Width = 640;
+        Width = 860;
         Height = 760;
         Icon = new WindowIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "ReTweak.ico"));
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -444,7 +444,6 @@ internal sealed class SettingsWindow : Window
         var error = InfoBox(Palette.Critical, "Can't save", "");
         error.Box.IsVisible = false;
 
-        static TextBlock Section(string text) => new() { Text = text, FontSize = 14, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 0) };
         // Folded unless their mode is in use: settings you don't see were blocking saves you did make (log, 2026-10-21).
         Expander Fold(string header, bool open, params Control[] items)
         {
@@ -498,55 +497,72 @@ internal sealed class SettingsWindow : Window
                 Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = Dialogs.Message(importOwner, "Settings in use, not saved", saveWhy));
             Close(saved);
         };
-        var panel = new StackPanel { Spacing = 8, Margin = new Thickness(20, 12, 24, 12) };
-        // Start at logon, the tray and notifications on both; the security check (registry, ACLs) on Windows only.
-        var items = new List<Control> { error.Box, Section("General"), autostart, autostartNote, tray, toasts };
-        items.AddRange([
-            Section("Logging"), log, logFolder, logNote,
-            Section("Diagnostics"), diagLevel, diagNote, diagButtons,
-            Section("Settings file"), settingsFileButtons,
-            Caption("Export saves your saved settings to a file: a backup, or to bring them to another PC (Windows or Linux). " +
-                    "Import replaces them with a file's, checked first; this PC's disclaimer, log folder, diagnostics level and game folders stay."),
-            Section("About"), Caption($"ReTweak {BuildInfo.Display}"),
-            Section("License"), Caption(Core.License.Notice), Caption(Core.License.Exceptions), viewLicense,
-        ]);
+        // Pages picked from a sidebar, each section a card like the main window's (asked for 2026-12-13): one page of ~70
+        // controls was a long scroll to find anything.
+        Border Card(string title, params Control?[] body)
+        {
+            var stack = new StackPanel { Spacing = 8, Children = { new TextBlock { Text = title, Classes = { "strong" } } } };
+            foreach (var c in body) if (c is not null) stack.Children.Add(Field(c));
+            return new Border { Classes = { "card" }, Child = stack };
+        }
+        var pages = new List<(string Name, Control[] Cards)>
+        {
+            ("Fans", [
+                Card("Fan control", fanNote, Pairs((fanMode, fanSource)), fanFixed, curveFold),
+                Card("Auto", ceiling, adapt, foreground, activityGrid, activityPower, activityCap,
+                     Pairs((smartStyle, smartInput), (curveTopC, curveTopPct)), smartIdle, Pairs((smartIdleBelow, smartIdleGap)), resetLearned,
+                     Caption("When Auto can't tell what you're doing (no load readings), it uses this target:"), Pairs((smartHot, null)), advancedFold),
+                // Windows only: Linux finds Steam games by their path, so names and folders never match there. Hidden, they still
+                // save as they were, so a settings.json brought over from Windows keeps them.
+                .. windows ? [Card("Games", games, gameFolders, addGameFolder)] : Array.Empty<Control>(),
+                Card("Failsafes (all modes that write)", Pairs((failCore, failHot), (failMem, null)), assistFold, fanReset),
+            ]),
+            ("Power & clocks", [
+                Card("Power", powerLimit, Caption(powerLimitInfo ?? "This card doesn't report its power limits."), connectorCut),
+                Card("Clocks", Pairs((coreOffset, memoryOffset)),
+                     Caption((clockOffsetInfo ?? "This card's driver can't set clock offsets.") + " Shifts the clocks at full performance; " +
+                             "voltages stay the driver's. The memory clock ReTweak shows is the effective rate, like GPU Tweak III's, and moves by the memory offset (-200 → 200 MHz lower). They stay set after " +
+                             "ReTweak exits: set 0 here to remove them. ReTweak doesn't overclock: offsets are 0 or below, except the core offset with the undervolt on."),
+                     boostCap, undervolt, clockCap,
+                     Caption("The undervolt caps the core clock and lets the core offset go positive: the offset lifts the voltage-frequency curve, " +
+                             "so the card reaches the cap at a lower voltage, and the cap stops it going faster. Less voltage means less heat and power " +
+                             "at about the same clock. ReTweak never sets a voltage; the driver picks it. Start with a cap a little under your card's usual " +
+                             "game clock and the offset at 0, then raise the offset in small steps: too much crashes games or the driver. The cap stays set " +
+                             "after ReTweak exits, until you turn the undervolt off or restart the PC.")),
+            ]),
+            ("Alerts", [Card("Alert thresholds", grid, reset)]),
+        };
+        // The security check (registry, ACLs) and PawnIO are Windows only.
         if (windows)
-            items.AddRange([Section("Security"), Caption("Checks ReTweak's files, autostart, the PawnIO driver, data folders, known UAC-bypass entries, " +
-                                                         "risky drivers and Windows protections. Read-only."), runSecurity, securityResults, pawnIo]);
-        items.AddRange([
-            Section("Alert thresholds"), grid, reset,
-            Section("Power"), powerLimit, Caption(powerLimitInfo ?? "This card doesn't report its power limits."), connectorCut,
-            // Folded like Curve: out of the way unless something here differs from the default, so a choice in it is never hidden.
-            Fold("Clocks", current.CoreClockOffsetMhz != 0 || current.MemoryClockOffsetMhz != 0 || current.UndervoltEnabled || !current.CapAtRatedBoost,
-                Pairs((coreOffset, memoryOffset)),
-            Caption((clockOffsetInfo ?? "This card's driver can't set clock offsets.") + " Shifts the clocks at full performance; " +
-                    "voltages stay the driver's. The memory clock ReTweak shows is the effective rate, like GPU Tweak III's, and moves by the memory offset (-200 → 200 MHz lower). They stay set after " +
-                    "ReTweak exits: set 0 here to remove them. ReTweak doesn't overclock: offsets are 0 or below, except the core offset with the undervolt on."),
-            boostCap, undervolt, clockCap,
-            Caption("The undervolt caps the core clock and lets the core offset go positive: the offset lifts the voltage-frequency curve, " +
-                    "so the card reaches the cap at a lower voltage, and the cap stops it going faster. Less voltage means less heat and power " +
-                    "at about the same clock. ReTweak never sets a voltage; the driver picks it. Start with a cap a little under your card's usual " +
-                    "game clock and the offset at 0, then raise the offset in small steps: too much crashes games or the driver. The cap stays set " +
-                    "after ReTweak exits, until you turn the undervolt off or restart the PC.")),
-            Section("Fan control"), fanNote, Pairs((fanMode, fanSource)), fanFixed,
-            Section("Auto"), ceiling, adapt, foreground,
-        ]);
-        // Windows only: Linux finds Steam games by their path, so names and folders never match there. Hidden, they still
-        // save as they were, so a settings.json brought over from Windows keeps them.
-        if (windows) items.AddRange([games, gameFolders, addGameFolder]);
-        items.AddRange([
-            activityGrid,
-            activityPower, activityCap,
-            Pairs((smartStyle, smartInput), (curveTopC, curveTopPct)), smartIdle, Pairs((smartIdleBelow, smartIdleGap)), resetLearned,
-            Caption("When Auto can't tell what you're doing (no load readings), it uses this target:"),
-            Pairs((smartHot, null)),
-            advancedFold,
-            curveFold,
-            Section("Failsafes (all modes that write)"), Pairs((failCore, failHot), (failMem, null)),
-            assistFold,
-            fanReset,
-        ]);
-        foreach (var e in items) panel.Children.Add(Field(e));
+            pages.Add(("Security", [
+                Card("Security check", Caption("Checks ReTweak's files, autostart, the PawnIO driver, data folders, known UAC-bypass entries, " +
+                                               "risky drivers and Windows protections. Read-only."), runSecurity, securityResults),
+                Card("Hotspot", pawnIo),
+            ]));
+        pages.Add(("App", [
+            Card("General", autostart, autostartNote, tray, toasts),
+            Card("Logging", log, logFolder, logNote),
+            Card("Diagnostics", diagLevel, diagNote, diagButtons),
+            Card("Settings file", settingsFileButtons,
+                 Caption("Export saves your saved settings to a file: a backup, or to bring them to another PC (Windows or Linux). " +
+                         "Import replaces them with a file's, checked first; this PC's disclaimer, log folder, diagnostics level and game folders stay.")),
+        ]));
+        pages.Add(("About", [
+            Card("About", Caption($"ReTweak {BuildInfo.Display}")),
+            Card("License", Caption(Core.License.Notice), Caption(Core.License.Exceptions), viewLicense),
+        ]));
+        // Built once: a control can only have one parent, and switching pages keeps what was typed.
+        var pagePanels = pages.Select(pg =>
+        {
+            var stack = new StackPanel { Spacing = 12, Margin = new Thickness(16, 12, 20, 16) };
+            stack.Children.AddRange(pg.Cards);
+            return stack;
+        }).ToList();
+        var pageView = new ScrollViewer { Content = pagePanels[0] };
+        var sidebar = new ListBox { Classes = { "nav" }, ItemsSource = pages.Select(pg => pg.Name).ToList(), SelectedIndex = 0, Width = 170,
+                                    Margin = new Thickness(12, 12, 0, 12), Background = Brushes.Transparent };
+        AutomationProperties.SetName(sidebar, "Settings pages");
+        sidebar.SelectionChanged += (_, _) => { if (sidebar.SelectedIndex >= 0) pageView.Content = pagePanels[sidebar.SelectedIndex]; };
 
         Closing += (_, e) => { if (_busy) e.Cancel = true; };
         var save = new Button { Content = "Save", Classes = { "accent" }, IsDefault = true, MinWidth = 90 };
@@ -555,7 +571,11 @@ internal sealed class SettingsWindow : Window
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center,
                                        Margin = new Thickness(20, 12), Children = { save, cancel } };
         DockPanel.SetDock(buttons, Dock.Bottom);
-        Content = new DockPanel { Children = { buttons, new ScrollViewer { Content = panel } } };
+        DockPanel.SetDock(sidebar, Dock.Left);
+        // The save error above the pages: the field at fault can be on any of them.
+        error.Box.Margin = new Thickness(16, 12, 20, 0);
+        DockPanel.SetDock(error.Box, Dock.Top);
+        Content = new DockPanel { Children = { buttons, sidebar, error.Box, pageView } };
 
         save.Click += async (_, _) =>
         {
@@ -661,8 +681,6 @@ internal sealed class SettingsWindow : Window
                 error.Message.Text = problem;
                 error.Box.IsVisible = true;
                 curveFold.IsExpanded = assistFold.IsExpanded = advancedFold.IsExpanded = true; // the box at fault may be folded away
-                // It sits at the top of a long, scrolled window: Save was pressed 20+ times with it out of sight (log, 2026-10-21).
-                error.Box.BringIntoView();
                 return; // stay open so the user can fix it
             }
             // Said once, after any start-up message: a second one over the first hid it (review, 2026-11-10).
