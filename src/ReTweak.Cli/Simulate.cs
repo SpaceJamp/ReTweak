@@ -628,10 +628,10 @@ static class Simulate
             bool behind = fc.Status.CurveGame == "RobloxPlayerBeta";
             Check("Curve: a listed game still busy behind another window keeps its own curve", behind, $"curve {fc.Status.CurveGame ?? "Gaming's"}");
             for (int t = 0; t < 60; t++) { ownFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(52, 60, null, 60.5, 0.65, Activity: Game(t))); }
-            var gameCurve = fc.CurveCopy(ActivityKind.Gaming, "RobloxPlayerBeta");
+            var gameCurve = fc.CurveFor(ActivityKind.Gaming, "RobloxPlayerBeta").Percents.ToArray();
             for (int t = 0; t < 400; t++) { ownFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(52, 60, null, 60.5, 0.65, Activity: Game(t))); }
             bool shared = fc.Status.CurveGame is null && !fc.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(LearnedCurve.StartPercents);
-            bool gameSame = fc.CurveCopy(ActivityKind.Gaming, "RobloxPlayerBeta").SequenceEqual(gameCurve);
+            bool gameSame = fc.CurveFor(ActivityKind.Gaming, "RobloxPlayerBeta").Percents.ToArray().SequenceEqual(gameCurve);
             Check("Curve: an unlisted game after it learns Gaming's shared curve and leaves the listed game's as it was",
                   shared && gameSame, $"on Gaming's {shared}, listed game's kept {gameSame}");
             fc.ResetLearning();
@@ -915,7 +915,7 @@ static class Simulate
             using var fc = new FanController(_ => CardWrite.Ok, () => null, () => null, (30, 100), () => at,
                 new LearnedState(null, null, null, new Dictionary<ActivityKind, double[]> { [ActivityKind.Gaming] = learnedPts }, learnedOn)); // as GpuControl: load, then settings
             then(fc);
-            return fc.CurveCopy(ActivityKind.Gaming).SequenceEqual(learnedPts);
+            return fc.CurveFor(ActivityKind.Gaming).Percents.SequenceEqual(learnedPts);
         }
         bool keptAtStart = Starts(SmartInput.Average, fc => fc.Options = gamingOpts with { SmartInput = SmartInput.Average });
         bool keptOldFile = Starts(null, fc => fc.Options = gamingOpts with { SmartInput = SmartInput.Average });
@@ -1102,7 +1102,7 @@ static class Simulate
             // The refused write's status carries the curve too: the one the chart shows must be the lobby's (Desktop's).
             Check("Chart: after a refused write the curve to show is still the lobby's (Desktop's), not Unknown's",
                   fc.Status.Why == FanWhy.Blocked && fc.Status.CurveActivity == ActivityKind.Desktop
-                  && fc.Status.Curve?.Percents.SequenceEqual(fc.CurveCopy(ActivityKind.Desktop)) == true,
+                  && fc.Status.Curve?.Percents.SequenceEqual(fc.CurveFor(ActivityKind.Desktop).Percents) == true,
                   $"why {fc.Status.Why}, curve activity {fc.Status.CurveActivity}, curve {(fc.Status.Curve is null ? "none" : "set")}");
         }
         var coreZero = new FakeFans();
@@ -1161,14 +1161,6 @@ static class Simulate
         finally { try { Directory.Delete(dupDir, recursive: true); } catch (IOException) { } }
 
         // Deferred minors (2026-11-09).
-        var copier = new FakeFans();
-        using (var fc = copier.Make(gamingOpts, range: (30, 100)))
-        {
-            double[] snap = fc.CurveCopy(ActivityKind.Gaming);
-            fc.CurveFor(ActivityKind.Gaming).Learn(64, 68);
-            Check("Curve: CurveCopy is a copy, not the live points",
-                  snap.SequenceEqual(LearnedCurve.StartPercents) && !fc.CurveCopy(ActivityKind.Gaming).SequenceEqual(snap), "the copy kept the points it was taken with");
-        }
         var huge = new string('x', 3 * 1024 * 1024);
         var read = CurveReport.ReadLines(new StringReader(huge + "\n" + "{\"msg\":\"curve kept\"}\n"), 1024 * 1024).ToList();
         var atCap = CurveReport.ReadLines(new StringReader(new string('y', 1024 * 1024) + "\r\n" + "z\r\n"), 1024 * 1024).ToList();

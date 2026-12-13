@@ -106,13 +106,6 @@ public sealed partial class FanController : IDisposable
         }
     }
 
-    /// <summary>A copy of <paramref name="activity"/>'s points, taken under the lock: for logging and the dashboard, which run
-    /// on other threads than the tick that learns into them.</summary>
-    public double[] CurveCopy(ActivityKind activity, string? game = null)
-    {
-        lock (_gate) return [.. CurveFor(activity, game).Percents];
-    }
-
     /// <summary><paramref name="activity"/>'s curve with its own temperatures, copied under the lock (for the status).</summary>
     private CurvePoints CurveNow(ActivityKind activity, string? game)
     {
