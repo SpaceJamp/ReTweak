@@ -72,6 +72,8 @@ public sealed class ActivityClassifier
     /// back within 1-14 s, and each close flipped the profile out and back (12 times in a week, logs 2026-12-13 to 12-20).</summary>
     public const int CloseGraceSeconds = 20;
     private int _closeGrace;
+    /// <summary>A game closed and Gaming waits for it to reopen: not play time.</summary>
+    public bool GameClosing => _closeGrace > 0;
     private void Own(ActivityKind kind, int? pid) => (_ownerKind, _ownerPid, _namedNow) = (kind, pid, true);
     /// <summary>Whether a process still runs. Replaceable for the simulation.</summary>
     public Func<int, bool> IsRunning { get; set; } = pid =>

@@ -612,6 +612,10 @@ static class Simulate
             bool gameKept = fc.CurveFor(ActivityKind.Gaming, "RobloxPlayerBeta").Percents.SequenceEqual(LearnedCurve.StartPercents);
             Check("Curve: a light lobby (Desktop's profile) teaches Desktop's curve and leaves Gaming's and the game's own alone",
                   gamingKept && desktopLearned && gameKept, $"Gaming untouched {gamingKept}, Desktop learned {desktopLearned}, game's own untouched {gameKept}");
+            // Still named for the game history: a session of nothing but a quiet lobby went unrecorded (bug check, 2026-12-20).
+            Check("Game sessions: a light lobby is still Gaming and named, so its session is kept",
+                  fc.Status.Activity == ActivityKind.Gaming && fc.Status.Game == "RobloxPlayerBeta" && fc.Status.CurveGame is null,
+                  $"{fc.Status.Activity}, game {fc.Status.Game ?? "none"}, curve's game {fc.Status.CurveGame ?? "none"}");
         }
         // A recognised game learns its own curve from the default; other games share Gaming's (asked for 2026-11-20).
         var ownFans = new FakeFans();
@@ -4149,26 +4153,27 @@ static class Simulate
             var info = new GpuInfo(0, "Simulated card", 0, 0, 0, 0);
             var t0 = new DateTime(2026, 12, 20, 20, 0, 0);
             var log = new GameSessions("card", folder);
-            GameSession? Play(int from, int seconds, bool gaming, string? game, double core = 60, double watts = 200, int fan = 40)
+            GameSession? Play(int from, int seconds, bool gaming, string? game, double core = 60, double watts = 200, int fan = 40, bool closing = false)
             {
                 GameSession? last = null;
                 for (int i = from; i < from + seconds; i++)
                     last ??= log.Add(t0.AddSeconds(i), gaming, game,
-                                     new GpuSnapshot(t0, info, null, null, null, null, null, watts, null, [], null, null, null, CoreTempPreciseC: core), fan);
+                                     new GpuSnapshot(t0, info, null, null, null, null, null, watts, null, [], null, null, null, CoreTempPreciseC: core), fan, closing);
                 return last;
             }
             Play(0, 89, true, "Roblox", core: 65, watts: 180, fan: 45);
             Play(89, 1, true, null, core: 71, watts: 220, fan: 55); // a lobby second: no name, the session goes on
-            var roblox = Play(90, 1, false, null);
-            Play(91, 30, true, "Roblox");
-            var tooShort = Play(121, 1, false, null);
-            Play(122, 70, true, "Roblox");
-            var switched = Play(192, 1, true, "KINGDOM HEARTS II FINAL MIX"); // another game: Roblox's session ends
-            Play(193, 80, true, "KINGDOM HEARTS II FINAL MIX");
-            var unnamed = Play(273, 1, false, null) is not null && Play(274, 120, true, null) is null && Play(394, 1, false, null) is null; // KH ends; a benchmark by load
+            Play(90, 20, true, "Roblox", core: 40, watts: 40, fan: 30, closing: true); // closed, Gaming waits 20 s: not play time
+            var roblox = Play(110, 1, false, null);
+            Play(91 + 20, 30, true, "Roblox");
+            var tooShort = Play(121 + 20, 1, false, null);
+            Play(122 + 20, 70, true, "Roblox");
+            var switched = Play(192 + 20, 1, true, "KINGDOM HEARTS II FINAL MIX"); // another game: Roblox's session ends
+            Play(193 + 20, 80, true, "KINGDOM HEARTS II FINAL MIX");
+            var unnamed = Play(273 + 20, 1, false, null) is not null && Play(274 + 20, 120, true, null) is null && Play(394 + 20, 1, false, null) is null; // KH ends; a benchmark by load
             log.End();
             var reloaded = new GameSessions("card", folder).All;
-            Check("Game sessions: one per game played, its peaks and average power; under a minute or no game named dropped; kept across starts",
+            Check("Game sessions: one per game played, its peaks and average power, the 20 s wait after closing left out; under a minute or no game named dropped; kept across starts",
                   roblox is { Game: "Roblox", Seconds: 90, CoreMaxC: 71, FanMaxPercent: 55 } && roblox.PowerAvgW == 180
                   && unnamed && tooShort is null && switched is { Game: "Roblox", Seconds: 70 }
                   && reloaded.Select(g => g.Game).SequenceEqual(["KINGDOM HEARTS II FINAL MIX", "Roblox", "Roblox"]),

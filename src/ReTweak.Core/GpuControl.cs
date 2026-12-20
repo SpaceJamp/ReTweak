@@ -131,7 +131,7 @@ public sealed class GpuControl : IDisposable
                       Why: FanWhy.NotControlling);
         FanStatus? st = Fan is null ? null : FanTick(s, Fan);
         // Only the ReTweak driving the fans keeps them, as with the learning: two would write over each other's file.
-        if (InControl && st is not null && _sessions?.Add(nowUtc.ToLocalTime(), st.Activity == ActivityKind.Gaming, st.CurveGame, s, st.Percent) is { } played)
+        if (InControl && st is not null && _sessions?.Add(nowUtc.ToLocalTime(), st.Activity == ActivityKind.Gaming, st.Game, s, st.Percent, st.GameClosing) is { } played)
             Notice?.Invoke($"ReTweak: {played.Game} closed", Core.GameSessions.Describe(played));
         // The ReTweak driving the card cuts. One without admin rights still runs it when nothing else drives the card, so you
         // hear that a cut was needed and couldn't be made; not beside another ReTweak, whose cut that is (review, 2026-11-03).

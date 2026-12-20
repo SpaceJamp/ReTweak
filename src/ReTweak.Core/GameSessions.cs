@@ -42,13 +42,14 @@ public sealed class GameSessions
 
     /// <summary>One second. Returns the session that just ended (and was kept), or null.</summary>
     /// <param name="game">The recognised game's name, or null (a game found by its load, or a lobby): the last name stays.</param>
-    public GameSession? Add(DateTime now, bool gaming, string? game, GpuSnapshot s, int? fanPercent)
+    /// <param name="closing">The game closed and Gaming waits 20 s for it to reopen: not counted, the session kept open.</param>
+    public GameSession? Add(DateTime now, bool gaming, string? game, GpuSnapshot s, int? fanPercent, bool closing = false)
     {
         lock (_gate)
         {
             GameSession? ended = null;
             if (!gaming || (game is not null && _game is not null && !game.Equals(_game, StringComparison.OrdinalIgnoreCase))) ended = EndLocked();
-            if (!gaming) return ended;
+            if (!gaming || closing) return ended;
             _start ??= now;
             _seconds++;
             _game = game ?? _game;
