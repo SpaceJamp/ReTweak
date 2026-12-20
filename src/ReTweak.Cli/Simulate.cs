@@ -3130,11 +3130,25 @@ static class Simulate
         foreach (var s in Repeat(10, _ => S(15, 0.12, app: "chrome") with { Pid = 9 })) quick.Update(s);
         var alongside = quick.Current;
         robloxRuns = false;
+        // Waits 20 s for it to reopen (Roblox restarts to join another experience), then leaves at once (asked for 2026-12-20).
+        var waiting = Enumerable.Range(0, ActivityClassifier.CloseGraceSeconds).Select(_ => quick.Update(S(6, 0.08, app: "chrome") with { Pid = 9 })).ToList();
         var closed = quick.Update(S(6, 0.08, app: "chrome") with { Pid = 9 });
-        Check("Activity: a recognised game is Gaming its first second in front and leaves the second it closes",
+        Check("Activity: a recognised game is Gaming its first second in front and leaves 20 s after it closes",
               beforeGame != ActivityKind.Gaming && firstSecond == ActivityKind.Gaming && alongside == ActivityKind.Gaming
-              && closed != ActivityKind.Gaming && quick.ListedGame is null && quick.Reason.StartsWith("game closed"),
-              $"before {beforeGame}; first second {firstSecond}; alt-tabbed 10 s {alongside}; closed {closed} ({quick.Reason})");
+              && waiting.All(a => a == ActivityKind.Gaming) && closed != ActivityKind.Gaming && quick.ListedGame is null && quick.Reason.StartsWith("game closed"),
+              $"before {beforeGame}; first second {firstSecond}; alt-tabbed 10 s {alongside}; 20 s after closing {waiting[^1]}; then {closed} ({quick.Reason})");
+        // Reopened inside the 20 s (a new process): Gaming throughout, and its own close still ends it.
+        var reopen = new ActivityClassifier { Games = ["RobloxPlayerBeta"], IsRunning = pid => pid != 42 };
+        foreach (var s in Repeat(20, _ => S(60, 0.5, app: "RobloxPlayerBeta") with { Pid = 42 })) reopen.Update(s);
+        bool newRuns = true;
+        reopen.IsRunning = pid => pid != 42 && (pid != 43 || newRuns);
+        var reopenGap = Enumerable.Range(0, 12).Select(_ => reopen.Update(S(6, 0.08, app: "explorer") with { Pid = 7 })).ToList();
+        foreach (var s in Repeat(30, _ => S(60, 0.5, app: "RobloxPlayerBeta") with { Pid = 43 })) reopenGap.Add(reopen.Update(s));
+        newRuns = false;
+        var afterClose = Enumerable.Range(0, ActivityClassifier.CloseGraceSeconds + 1).Select(_ => reopen.Update(S(6, 0.08, app: "explorer") with { Pid = 7 })).ToList();
+        Check("Activity: a game that reopens within 20 s (Roblox joining another experience) stays Gaming; its next close ends it",
+              reopenGap.All(a => a == ActivityKind.Gaming) && afterClose[^2] == ActivityKind.Gaming && afterClose[^1] != ActivityKind.Gaming,
+              $"through the gap: {string.Join(",", reopenGap.Distinct())}; after the new one closed: {afterClose[^2]} then {afterClose[^1]} ({reopen.Reason})");
 
         // A recognised game counts while it runs, in front or not (asked for 2026-12-13): a Steam game started behind a video
         // is Gaming its first second, stays Gaming under the video, and ends the second it closes.
@@ -3148,6 +3162,7 @@ static class Simulate
         foreach (var s in Repeat(90, _ => S(20, 0.2, dec: 1, app: "chrome") with { Pid = 60, Running = withGame })) behind.Update(s);
         var underVideo = behind.Current;
         steamRuns = false;
+        foreach (var s in Repeat(ActivityClassifier.CloseGraceSeconds, _ => S(17, 0.17, dec: 1, app: "chrome") with { Pid = 60, Running = withGame[..1] })) behind.Update(s);
         var gameClosed = behind.Update(S(17, 0.17, dec: 1, app: "chrome") with { Pid = 60, Running = withGame[..1] });
         Check("Activity: a recognised game running behind another window is Gaming at once and ends when it closes",
               videoFirst == ActivityKind.Video && startedBehind == ActivityKind.Gaming && underVideo == ActivityKind.Gaming

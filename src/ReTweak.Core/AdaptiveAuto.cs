@@ -68,6 +68,10 @@ public sealed class ActivityClassifier
     private int? _ownerPid;
     private ActivityKind _ownerKind;
     private bool _namedNow;
+    /// <summary>A closed game's Gaming waits this long for it to reopen: Roblox restarts its process to join another experience,
+    /// back within 1-14 s, and each close flipped the profile out and back (12 times in a week, logs 2026-12-13 to 12-20).</summary>
+    public const int CloseGraceSeconds = 20;
+    private int _closeGrace;
     private void Own(ActivityKind kind, int? pid) => (_ownerKind, _ownerPid, _namedNow) = (kind, pid, true);
     /// <summary>Whether a process still runs. Replaceable for the simulation.</summary>
     public Func<int, bool> IsRunning { get; set; } = pid =>
@@ -168,6 +172,9 @@ public sealed class ActivityClassifier
         while (_recent.Count > Window) _recent.Dequeue();
         // shortcut: a pid reused within a second of the game's exit reads as still running; rare, and the hold then ends as before.
         bool exited = _ownerPid is int pid && _current == _ownerKind && pid != s.Pid && !IsRunning(pid);
+        // A game waits out the grace first (asked for 2026-12-20); video and compute programs end at once.
+        if (exited && _current == ActivityKind.Gaming) (_closeGrace, _ownerPid, exited) = (CloseGraceSeconds + 1, null, false);
+        if (_closeGrace > 0 && --_closeGrace == 0) exited = true;
         if (exited)
         {
             // Its own seconds would find it again by load or decoder: judged on this second alone, its hold ended.
@@ -178,6 +185,11 @@ public sealed class ActivityClassifier
 
         _namedNow = false;
         var (raw, why) = Classify();
+        if (_closeGrace > 0)
+        {
+            if (raw == ActivityKind.Gaming && _namedNow) _closeGrace = 0; // it (or another game) is back
+            else (raw, why) = (ActivityKind.Gaming, $"game closed, waiting {_closeGrace} s in case it reopens");
+        }
         if (exited) why = (_current == ActivityKind.Gaming ? "game" : _current == ActivityKind.Video ? "player" : "program") + $" closed · {why}";
         // Counted every second, readings or not: a stretch without them used to freeze the hold (review, 2026-11-03).
         _sinceGame = raw == ActivityKind.Gaming && !why.StartsWith(HeldWhy, StringComparison.Ordinal) ? 0 : _sinceGame + 1;

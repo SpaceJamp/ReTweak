@@ -131,8 +131,11 @@ window in front. A line under the fan status says why, such as `Gaming: RobloxPl
 
 - Games come from your games list, a Steam library or a game folder (`C:\Games` by default; add more in Settings →
   Auto). A game counts as Gaming from its first second running, in front or not (behind a video, minimized), and
-  until the second it closes. A compute program in front, or a browser or player showing a video, switches the same
-  way. Anything found by load alone switches after 3 s, and back to a lighter activity after 30 s.
+  until 20 s after it closes (Roblox reopens to join another experience). A compute program in front, or a browser or
+  player showing a video, switches at once both ways. Anything found by load alone switches after 3 s, and back to a
+  lighter activity after 30 s.
+- History lists each game you played in Auto: how long, the peak core, hotspot and memory temperatures, the average
+  power and the fastest fan speed. A notification sums it up when the game closes.
 - AI tools (llama.cpp, KoboldCpp, vLLM and others) are Compute. Wallpaper Engine is never a game.
 - Wayland doesn't say which window is in front, so on Linux a Steam game (native or Proton) counts while it runs.
 
