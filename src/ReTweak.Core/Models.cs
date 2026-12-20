@@ -46,6 +46,9 @@ public static class Plausible
 {
     /// <summary>Above 0 °C and below 150 °C (no GPU sensor reads 0 or less on a running card, and 150 is past any limit).</summary>
     public static bool Celsius(double c) => c is > 0 and < 150;
+    /// <summary>The core's: under 130 °C, like NVAPI's. The card shuts itself down well before, and NVML read 145 °C while a
+    /// driver was being replaced, which raised a critical alert (log, 2026-12-19).</summary>
+    public static bool CoreCelsius(double c) => Celsius(c) && c < 130;
 
     // While a driver update reloads it, NVML answered "success" with junk for ~15 s: 1,166,757 W, 251,721,853 % load,
     // 3,170,924 MHz, and Auto took them as real (log, 2026-11-24 21:02). No card draws 2 kW, and no clock reaches 20 GHz

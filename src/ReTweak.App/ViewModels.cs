@@ -452,9 +452,15 @@ public sealed class MainViewModel : Observable, IDisposable
     /// <summary>Forgets what Auto learned about this card; the error, or null.</summary>
     public string? ResetLearning() => _control.ResetLearned();
 
+    private readonly DriverLoss _driverLoss = new();
+    /// <summary>The driver was replaced and works again, but not for this process: only a restart reads the card.</summary>
+    public event Action? DriverReplaced;
+
     private void PollGpu()
     {
         var (s, st) = _session.Tick();
+        if (OperatingSystem.IsWindows() && _driverLoss.Update(s, TimeSpan.FromMilliseconds(Environment.TickCount64)))
+            _ = Task.Run(() => { if (DriverLoss.DriverIsBack()) Dispatcher.UIThread.Post(() => DriverReplaced?.Invoke()); });
         // Linux, as you: the service (root) controls the fans. Its status is read once a tick, before the tiles: its clock cap
         // showed a tick late, read after them.
         var svc = OperatingSystem.IsLinux() && !TrustedPaths.IsElevated ? ServiceLink.ReadStatus(DateTime.UtcNow) : null;

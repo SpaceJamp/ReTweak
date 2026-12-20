@@ -185,7 +185,7 @@ public sealed class GpuMonitor : IDisposable
         Nvml.Memory vram = default;
         // Checked like every other sensor: just after a wake from sleep NVML read the core as 0 °C, and with NVAPI not
         // ready yet Auto steered on it (log, 2026-11-26 14:04).
-        uint? temp = Get(Timed("nvml.temperature", () => Nvml.DeviceGetTemperature(h, 0, out t)), t) is uint tc && Plausible.Celsius(tc) ? tc : null;
+        uint? temp = Get(Timed("nvml.temperature", () => Nvml.DeviceGetTemperature(h, 0, out t)), t) is uint tc && Plausible.CoreCelsius(tc) ? tc : null;
         uint? core = Get(Timed("nvml.clock.graphics", () => Nvml.DeviceGetClockInfo(h, Nvml.ClockType.Graphics, out c)), c) is uint cc && Plausible.Mhz(cc) ? cc : null;
         uint? mem = Get(Timed("nvml.clock.memory", () => Nvml.DeviceGetClockInfo(h, Nvml.ClockType.Memory, out m)), m) is uint mc && Plausible.Mhz(mc) ? mc : null;
         int utilRc = Timed("nvml.utilization", () => Nvml.DeviceGetUtilizationRates(h, out util));

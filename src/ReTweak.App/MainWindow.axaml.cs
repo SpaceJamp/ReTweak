@@ -61,6 +61,11 @@ public sealed partial class MainWindow : Window
             _tray = new TrayIcon();
             Notifications.Tray = _tray;
             ViewModel.StatusChanged += UpdateTray;
+            ViewModel.DriverReplaced += () =>
+            {
+                Diag.Warn(DiagCategory.Driver, "the NVIDIA driver was replaced: restarting ReTweak");
+                if (Elevation.StartElevatedCopy(TrustedPaths.IsElevated, minimized: !IsVisible)) ExitApp();
+            };
             // And with each fan tick (once a second while the card has fans): a change throttled away (two within 2 s) waited
             // for the next status change, which may not come (review).
             ViewModel.FanChanged += UpdateTray;

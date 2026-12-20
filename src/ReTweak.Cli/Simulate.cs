@@ -3730,6 +3730,25 @@ static class Simulate
               Plausible.Celsius(140) && Plausible.Celsius(0.5) && !Plausible.Celsius(0) && !Plausible.Celsius(-5) && !Plausible.Celsius(150)
               && NvidiaHotspot.Decode(0x40000000 | 140 * 256) == 140,
               $"140 °C: {Plausible.Celsius(140)}, 0 °C: {Plausible.Celsius(0)}, -5 °C: {Plausible.Celsius(-5)}, 150 °C: {Plausible.Celsius(150)}");
+        Check("Temperatures: the core's 145 °C from a driver being replaced is refused, a real 105 °C kept",
+              !Plausible.CoreCelsius(145) && Plausible.CoreCelsius(105) && !Plausible.CoreCelsius(0), "");
+        {
+            // A driver update on 2026-12-19 left NVML failing for good: no core temperature or fan control until a restart.
+            var loss = new DriverLoss();
+            var info = new GpuInfo(0, "Simulated card", 0, 0, 0, 0);
+            bool Feed(uint? temp, int second) => loss.Update(new GpuSnapshot(DateTime.Now, info, temp, null, null, null, null, null, null, [], null, null, null), TimeSpan.FromSeconds(second));
+            bool never = Enumerable.Range(0, 100).Any(i => Feed(null, i)); // no reading yet: not a replaced driver
+            Feed(40, 100);
+            bool glitch = Enumerable.Range(101, 20).Any(i => Feed(null, i));
+            Feed(40, 121);
+            var due = Enumerable.Range(122, 70).Where(i => Feed(null, i)).ToList();
+            Check("Driver replaced: checked 30 s after the last reading and every 30 s, not for a short gap or before any reading",
+                  !never && !glitch && due.SequenceEqual([151, 181]), $"due at {string.Join(", ", due)} s after a reading at 121 s");
+        }
+        // The real list, not one passed in: an overflow kept it empty from b408 to b411 and no test saw it (2026-12-19).
+        if (OperatingSystem.IsWindows())
+            Check("Running programs: the list really has what's running, this program included",
+                  ReTweak.Core.Interop.Foreground.Running().Any(p => p.Pid == Environment.ProcessId), $"{ReTweak.Core.Interop.Foreground.Running().Count} programs");
         // The junk NVML returned with "success" during a driver update (log, 2026-11-24 21:02) is refused; real readings pass.
         Check("Readings: the junk from a driver reload (1,166,757 W, 251,721,853 %, 3,170,924 MHz) is refused, real ones kept",
               !Plausible.Watts(1166757.072) && !Plausible.Percent(251721853) && !Plausible.Mhz(3170924)

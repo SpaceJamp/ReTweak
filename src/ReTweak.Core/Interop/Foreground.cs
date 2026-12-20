@@ -67,7 +67,8 @@ public static unsafe partial class Foreground
 
     private static readonly Lock RunLock = new();
     private static IReadOnlyList<RunningProcess> _running = [];
-    private static long _runningAt = long.MinValue;
+    // Not long.MinValue: now minus that overflows to a negative age, so the list never left empty (bug check, 2026-12-19).
+    private static long _runningAt = -5000;
     private static readonly Dictionary<int, string?> Paths = [];
 
     /// <summary>
