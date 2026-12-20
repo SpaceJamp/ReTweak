@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using ReTweak.Core;
@@ -681,6 +682,12 @@ internal sealed class SettingsWindow : Window
                 error.Message.Text = problem;
                 error.Box.IsVisible = true;
                 curveFold.IsExpanded = assistFold.IsExpanded = advancedFold.IsExpanded = true; // the box at fault may be folded away
+                // And on another page: go to the first empty box's, or App's for the log folder.
+                var empty = pagePanels.SelectMany(pg => pg.GetLogicalDescendants().OfType<NumericUpDown>()).FirstOrDefault(n => n.Value is null);
+                int page = empty is not null ? pagePanels.FindIndex(pg => pg.GetLogicalDescendants().Contains(empty))
+                         : problem.Contains("log folder") ? pages.FindIndex(pg => pg.Name == "App") : -1;
+                if (page >= 0) sidebar.SelectedIndex = page;
+                empty?.Focus();
                 return; // stay open so the user can fix it
             }
             // Said once, after any start-up message: a second one over the first hid it (review, 2026-11-10).
