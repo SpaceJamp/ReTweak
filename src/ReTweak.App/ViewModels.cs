@@ -451,6 +451,8 @@ public sealed class MainViewModel : Observable, IDisposable
     public string SaveDiagnostics() => Diagnostics.SaveBundle(_monitor, _settings);
     /// <summary>Forgets what Auto learned about this card; the error, or null.</summary>
     public string? ResetLearning() => _control.ResetLearned();
+    /// <summary>The games played on this card, newest first.</summary>
+    public IReadOnlyList<GameSession> GameSessions => _control.GameSessions;
 
     private readonly DriverLoss _driverLoss = new();
     /// <summary>The driver was replaced and works again, but not for this process: only a restart reads the card.</summary>

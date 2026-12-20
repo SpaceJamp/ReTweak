@@ -67,6 +67,7 @@ static class Simulate
         AlertSplitCheck();
         WearCheck();
         FanWearCheck();
+        GameSessionsCheck();
         PowerMonitorCheck();
         SettingRulesCheck();
 
@@ -4120,6 +4121,46 @@ static class Simulate
             engine.Connector.Wear(null);
             Check("Connector wear: a warning (no power cut) until the readings recover",
                   raised && engine.Active.All(a => a.Key != "wear"), $"raised {raised}; cleared {engine.Active.All(a => a.Key != "wear")}");
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    private static void GameSessionsCheck()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), $"retweak-sim-sessions-{Environment.ProcessId}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var info = new GpuInfo(0, "Simulated card", 0, 0, 0, 0);
+            var t0 = new DateTime(2026, 12, 20, 20, 0, 0);
+            var log = new GameSessions("card", folder);
+            GameSession? Play(int from, int seconds, bool gaming, string? game, double core = 60, double watts = 200, int fan = 40)
+            {
+                GameSession? last = null;
+                for (int i = from; i < from + seconds; i++)
+                    last ??= log.Add(t0.AddSeconds(i), gaming, game,
+                                     new GpuSnapshot(t0, info, null, null, null, null, null, watts, null, [], null, null, null, CoreTempPreciseC: core), fan);
+                return last;
+            }
+            Play(0, 89, true, "Roblox", core: 65, watts: 180, fan: 45);
+            Play(89, 1, true, null, core: 71, watts: 220, fan: 55); // a lobby second: no name, the session goes on
+            var roblox = Play(90, 1, false, null);
+            Play(91, 30, true, "Roblox");
+            var tooShort = Play(121, 1, false, null);
+            Play(122, 70, true, "Roblox");
+            var switched = Play(192, 1, true, "KINGDOM HEARTS II FINAL MIX"); // another game: Roblox's session ends
+            Play(193, 80, true, "KINGDOM HEARTS II FINAL MIX");
+            var unnamed = Play(273, 1, false, null) is not null && Play(274, 120, true, null) is null && Play(394, 1, false, null) is null; // KH ends; a benchmark by load
+            log.End();
+            var reloaded = new GameSessions("card", folder).All;
+            Check("Game sessions: one per game played, its peaks and average power; under a minute or no game named dropped; kept across starts",
+                  roblox is { Game: "Roblox", Seconds: 90, CoreMaxC: 71, FanMaxPercent: 55 } && roblox.PowerAvgW == 180
+                  && unnamed && tooShort is null && switched is { Game: "Roblox", Seconds: 70 }
+                  && reloaded.Select(g => g.Game).SequenceEqual(["KINGDOM HEARTS II FINAL MIX", "Roblox", "Roblox"]),
+                  $"{roblox?.Game} {roblox?.Seconds} s {roblox?.CoreMaxC} °C {roblox?.PowerAvgW} W {roblox?.FanMaxPercent} %; short {tooShort?.Seconds}; " +
+                  $"switched {switched?.Game} {switched?.Seconds} s; saved {string.Join(", ", reloaded.Select(g => $"{g.Game} {g.Seconds} s"))}");
+            Check("Game sessions: the summary reads plainly",
+                  GameSessions.Describe(roblox!) == "1 min · core up to 71 °C · 180 W average · fans up to 55 %", GameSessions.Describe(roblox!));
         }
         finally { Directory.Delete(folder, recursive: true); }
     }

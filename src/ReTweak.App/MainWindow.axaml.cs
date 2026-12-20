@@ -265,6 +265,8 @@ public sealed partial class MainWindow : Window
         if (ViewModel.UpdateUrl is { } url) TrustedPaths.OpenLink(new Uri(url));
     }
 
+    private async void History_Click(object? sender, RoutedEventArgs e) => await new HistoryWindow(ViewModel.GameSessions).ShowDialog(this);
+
     private async void Settings_Click(object? sender, RoutedEventArgs e)
     {
         var saved = await new SettingsWindow(ViewModel.Settings, ViewModel.LogPath, ViewModel.SaveDiagnostics, ViewModel.PowerLimitInfo, ViewModel.ClockOffsetInfo, ViewModel.ResetLearning)

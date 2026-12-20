@@ -17,6 +17,9 @@ public sealed class GpuControl : IDisposable
     private readonly FanMinuteLog? _minuteLog;
     private readonly FanWear? _fanWear;
     private bool _fanWearShown;
+    private readonly GameSessions? _sessions;
+    /// <summary>The games played on this card, newest first (empty without fans: Auto finds the games).</summary>
+    public IReadOnlyList<GameSession> GameSessions => _sessions?.All ?? [];
     private readonly SessionEnergy _energy = new();
     private readonly DriverErrorWatch _driverErrors;
     private readonly Func<DateTime> _utcNow;
@@ -92,6 +95,7 @@ public sealed class GpuControl : IDisposable
         _learned = new(card.Name, fan, _ticks, folder);
         _minuteLog = new(fan, ModelAccuracy);
         _fanWear = new(card.Name, folder);
+        _sessions = new(card.Name, folder);
     }
 
     /// <summary>Applies settings live: fan options and the power limit.</summary>
@@ -126,6 +130,9 @@ public sealed class GpuControl : IDisposable
                 : new(Fan.Options.Mode, null, "Another ReTweak is controlling the fans and power; this one only reads. Restart it after that one stops to take over.", AlertSeverity.Warning,
                       Why: FanWhy.NotControlling);
         FanStatus? st = Fan is null ? null : FanTick(s, Fan);
+        // Only the ReTweak driving the fans keeps them, as with the learning: two would write over each other's file.
+        if (InControl && st is not null && _sessions?.Add(nowUtc.ToLocalTime(), st.Activity == ActivityKind.Gaming, st.CurveGame, s, st.Percent) is { } played)
+            Notice?.Invoke($"ReTweak: {played.Game} closed", Core.GameSessions.Describe(played));
         // The ReTweak driving the card cuts. One without admin rights still runs it when nothing else drives the card, so you
         // hear that a cut was needed and couldn't be made; not beside another ReTweak, whose cut that is (review, 2026-11-03).
         // No fans (or the driver wouldn't say how many): no fan control, but the connector cut still guards the card.
@@ -377,7 +384,7 @@ public sealed class GpuControl : IDisposable
         if (CanWrite && !InControl) return; // the fans are the other ReTweak's: don't hand them back under it
         // Only the ReTweak driving the fans saves: an unelevated window put its stale copy back over the other's learning,
         // and over a reset (review, 2026-11-05).
-        if (InControl) { _learned?.Save(); _fanWear?.Save(); }
+        if (InControl) { _learned?.Save(); _fanWear?.Save(); _sessions?.End(); }
         Fan?.Dispose(); // back to the driver's curve before NVML shuts down
         _claim?.Dispose();
     }
