@@ -11,37 +11,51 @@
             <Setter Property="Background" Value="{x:Static local:Palette.Window}" />
         </Style>
 
+        <!-- Cards lit from above (restyle 2026-12-20, "looks dated"): a soft top-to-bottom fade, a light edge, rounder corners. -->
         <Style Selector="Border.card">
-            <Setter Property="Background" Value="{x:Static local:Palette.Card}" />
+            <Setter Property="Background">
+                <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                    <GradientStop Offset="0" Color="#16FFFFFF" />
+                    <GradientStop Offset="1" Color="#08FFFFFF" />
+                </LinearGradientBrush>
+            </Setter>
             <Setter Property="BorderBrush" Value="{x:Static local:Palette.CardStroke}" />
             <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="Padding" Value="18,14" />
+        </Style>
+        <Style Selector="Button">
             <Setter Property="CornerRadius" Value="8" />
-            <Setter Property="Padding" Value="16,12" />
         </Style>
         <!-- WinUI's type ramp: Caption 12, Body Strong 14 semibold, Subtitle 20 semibold, Title 28 semibold. -->
         <Style Selector="TextBlock.caption, TextBlock.label">
             <Setter Property="FontSize" Value="12" />
             <Setter Property="Foreground" Value="{x:Static local:Palette.Secondary}" />
         </Style>
+        <!-- Tile names quieter and spaced, readings bigger: the number is what you look for. -->
+        <Style Selector="TextBlock.label">
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="LetterSpacing" Value="0.3" />
+        </Style>
         <Style Selector="TextBlock.value">
-            <Setter Property="FontSize" Value="20" />
+            <Setter Property="FontSize" Value="24" />
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Margin" Value="0,4,0,0" />
+            <Setter Property="Margin" Value="0,2,0,2" />
         </Style>
         <Style Selector="TextBlock.strong">
             <Setter Property="FontSize" Value="14" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
         <Style Selector="TextBlock.title">
-            <Setter Property="FontSize" Value="28" />
-            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="30" />
+            <Setter Property="FontWeight" Value="Bold" />
         </Style>
         <!-- The fan mode picker: a rounded strip like the cards, the chosen mode as a rounded pill. -->
         <Style Selector="ListBox.segmented">
             <Setter Property="Background" Value="{x:Static local:Palette.Card}" />
             <Setter Property="BorderBrush" Value="{x:Static local:Palette.CardStroke}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="CornerRadius" Value="10" />
             <Setter Property="Padding" Value="3" />
             <Setter Property="HorizontalAlignment" Value="Left" />
         </Style>
@@ -59,7 +73,7 @@
         <Style Selector="Border.infobar">
             <Setter Property="Background" Value="{x:Static local:Palette.Card}" />
             <Setter Property="BorderThickness" Value="4,1,1,1" />
-            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="CornerRadius" Value="10" />
             <Setter Property="Padding" Value="14,10" />
         </Style>
     </Application.Styles>

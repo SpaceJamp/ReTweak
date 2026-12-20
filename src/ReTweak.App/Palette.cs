@@ -17,7 +17,7 @@ internal static class Palette
     public static IBrush Tertiary { get; } = Make(0x87, 0xFF, 0xFF, 0xFF);
     public static IBrush Window { get; } = Make(0xFF, 0x20, 0x20, 0x20);
     public static IBrush Card { get; } = Make(0x0D, 0xFF, 0xFF, 0xFF);
-    public static IBrush CardStroke { get; } = Make(0x19, 0x00, 0x00, 0x00);
+    public static IBrush CardStroke { get; } = Make(0x1C, 0xFF, 0xFF, 0xFF); // a light edge: a black one vanished on the dark window
     public static IBrush Track { get; } = Make(0x3F, 0xFF, 0xFF, 0xFF);
     public static IBrush GridLine { get; } = Make(0x28, 0xFF, 0xFF, 0xFF);
 

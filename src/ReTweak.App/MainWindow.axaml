@@ -35,7 +35,7 @@
 
             <!-- The license, in plain view (PNC-1.2, 2026-11-19). -->
             <StackPanel Orientation="Horizontal" Spacing="6">
-                <TextBlock Text="{x:Static core:License.Notice}" Classes="caption" TextWrapping="Wrap" VerticalAlignment="Center" />
+                <TextBlock Text="{x:Static core:License.Notice}" Classes="caption" Foreground="{x:Static local:Palette.Tertiary}" TextWrapping="Wrap" VerticalAlignment="Center" />
                 <HyperlinkButton Content="View license" Padding="0" Click="License_Click" VerticalAlignment="Center" />
             </StackPanel>
 
