@@ -616,6 +616,9 @@ static class Simulate
             Check("Game sessions: a light lobby is still Gaming and named, so its session is kept",
                   fc.Status.Activity == ActivityKind.Gaming && fc.Status.Game == "RobloxPlayerBeta" && fc.Status.CurveGame is null,
                   $"{fc.Status.Activity}, game {fc.Status.Game ?? "none"}, curve's game {fc.Status.CurveGame ?? "none"}");
+            for (int t = 0; t < 4; t++) { lobbyFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(44, 50, null, 50.5, 0.3, Activity: new ActivitySample(30, 5, 0, 0, 0.3, false, "Bionic"))); }
+            Check("Game sessions: a benchmark in front a moment is Compute with the game still named, so its session goes on",
+                  fc.Status.Activity == ActivityKind.Compute && fc.Status.Game == "RobloxPlayerBeta", $"{fc.Status.Activity}, game {fc.Status.Game ?? "none"}");
         }
         // A recognised game learns its own curve from the default; other games share Gaming's (asked for 2026-11-20).
         var ownFans = new FakeFans();
@@ -3875,6 +3878,28 @@ static class Simulate
               $"llama-server at 30 % behind chrome: {behindChrome}; idle: {idleBehind}; with Roblox in front: {withRoblox}; " +
               $"fullscreen at 2 % own: {fsNoWork}; fullscreen game at 28 %: {fsGame}");
 
+        // python training at 11-19 % beside a video crossed the 15 % line ~35 times in 19 min (log, 2026-12-21): once Compute it
+        // stays until under 5 %, and a program that never reached 15 % doesn't start it.
+        int Switches(Func<int, double> python, out ActivityKind end)
+        {
+            var c = new ActivityClassifier();
+            int switches = 0;
+            var was = ActivityKind.Unknown;
+            for (int t = 0; t < 600; t++)
+            {
+                var now = c.Update(new ActivitySample(20 + python(t), 10, 5, 0, 0.2, false, "chrome", null, 4, new Dictionary<string, double> { ["python"] = python(t), ["chrome"] = 4 }));
+                if (now != was) switches++;
+                was = now;
+            }
+            end = was;
+            return switches;
+        }
+        int wobble = Switches(t => t < 500 ? (t / 15 % 2 == 0 ? 19 : 11) : 0, out var trained);
+        int under = Switches(_ => 12, out var lightWork);
+        Check("Activity: training at 11-19 % of the GPU beside a video is Compute without flipping, Video again once it stops; 12 % alone stays Video",
+              wobble <= 3 && trained == ActivityKind.Video && lightWork == ActivityKind.Video,
+              $"{wobble} switches, then {trained}; at 12 %: {lightWork} ({under} switches)");
+
         // python at ~30 % behind Roblox at 5-10 %: Gaming in front, Compute on every click away, 20 switches in 23 min and the
         // fans moving 11-18 times a minute on Compute (log, 2026-12-05 10:07-10:30). The bigger GPU user decides.
         ActivityKind pythonOverRoblox = With("RobloxPlayerBeta", 40, 6, new() { ["python"] = 30, ["RobloxPlayerBeta"] = 6 });
@@ -4019,7 +4044,7 @@ static class Simulate
               && hotEngine.Active.Single(a => a.Key == "slot").CutsPower,
               $"spike {spike}, 5.9 A {warm}, 7.2 A {hot}");
 
-        // Second opinion: the chip and NVIDIA's monitor, 30 loaded seconds averaged.
+        // Second opinion: the chip and NVIDIA's monitor, 60 loaded seconds in a row averaged.
         static ConnectorReading Chip(double amps, bool badPin = false) => new(Enumerable.Range(1, ConnectorReading.PinCount)
             .Select(i => new PinReading(i, 12.0, amps / ConnectorReading.PinCount, !(badPin && i == 3))).ToArray());
         static AlertSeverity Cross(Func<int, (double Chip, double Nvidia)> at, int seconds)
@@ -4028,19 +4053,19 @@ static class Simulate
             for (int t = 0; t < seconds; t++) { var (c, n) = at(t); e.Connector.CrossCheck(Chip(c), n); }
             return e.Active.FirstOrDefault(a => a.Key == "crosscheck")?.Severity ?? AlertSeverity.None;
         }
-        var agree = Cross(t => (25 + (t % 2 == 0 ? 3 : -3), 25.5), 40);   // noisy each second, alike on average
-        var apart = Cross(_ => (20, 26), 40);                              // 23 % and 6 A apart
+        var agree = Cross(t => (25 + (t % 2 == 0 ? 3 : -3), 25.5), 70);   // noisy each second, alike on average
+        var apart = Cross(_ => (20, 26), 70);                              // 23 % and 6 A apart
         var idle = Cross(_ => (2, 4), 100);                                // idle: twice as much, but not loaded
-        var early = Cross(_ => (20, 26), 29);                              // under 30 loaded seconds: no verdict yet
-        var small = Cross(_ => (11, 12.8), 40);                            // 14 %: inside the margin
-        Check("Connector sensors: 30 loaded seconds 15 % and 2 A apart warn; noise, idle, a short window and a small gap don't",
+        var early = Cross(_ => (20, 26), 59);                              // under 60 loaded seconds: no verdict yet
+        var small = Cross(_ => (11, 12.8), 70);                            // 14 %: inside the margin
+        Check("Connector sensors: 60 loaded seconds in a row 15 % and 2 A apart warn; noise, idle, a short window and a small gap don't",
               agree == AlertSeverity.None && apart == AlertSeverity.Warning && idle == AlertSeverity.None
               && early == AlertSeverity.None && small == AlertSeverity.None,
-              $"agree {agree}, apart {apart}, idle {idle}, 29 s {early}, 14 % {small}");
+              $"agree {agree}, apart {apart}, idle {idle}, 59 s {early}, 14 % {small}");
 
         // Bug check, 2026-12-10: a bad pin isn't a disagreement; NVIDIA's junk isn't a reading; its frames come at the chip's pace.
         var badPin = new AlertEngine();
-        for (int t = 0; t < 40; t++) badPin.Connector.CrossCheck(Chip(25, badPin: true), 25); // the total leaves pin 3 out: 20.8 A
+        for (int t = 0; t < 70; t++) badPin.Connector.CrossCheck(Chip(25, badPin: true), 25); // the total leaves pin 3 out: 20.8 A
         var junk = new byte[NvidiaPowerMonitor.StatusSize];
         BitConverter.TryWriteBytes(junk.AsSpan(0x50 + 0x0C), 1_166_757_000u); // 1.17 MA, as NVML's junk in a driver reload
         BitConverter.TryWriteBytes(junk.AsSpan(0x50 + 0x10), 12_000_000u);
@@ -4048,6 +4073,18 @@ static class Simulate
         // Log, 2026-12-13 09:54: on loads rising 2 -> 10 A, NVIDIA's instant reading is there before the chip's ~600 ms late one.
         // Eight such seconds in fifteen (chip 2-9 A, NVIDIA 10.5), the rest agreeing at 11 A: 8.1 against 10.7 A, which warned.
         var ramps = Cross(t => t % 15 < 8 ? (2 + t % 15, 10.5) : (11, 11), 90);
+        // The chip as it is, a 4 s average of what NVIDIA reads at once: python's bursts every 20 s (log, 2026-12-21 18:04), and
+        // one jump from a light to the heaviest load. Neither is a disagreement; a chip 20 % low on a moving load still is.
+        static (double, double) Lagged(Func<int, double> load, int t, double error = 1) => (Enumerable.Range(0, 4).Average(i => load(t - i)) * error, load(t));
+        static double Bursts(int t) => t % 20 is >= 0 and < 5 ? 12 + 3 * (t % 20) : 2;
+        static double Game(int t) => 25 + (t % 7 < 3 ? 6 : -4);
+        var bursts = Cross(t => Lagged(Bursts, t), 1200);
+        var jump = Cross(t => Lagged(i => i < 100 ? 11 : 50, t), 250);
+        var lowChip = Cross(t => Lagged(Game, t, 0.78), 120);
+        var goodChip = Cross(t => Lagged(Game, t), 600);
+        Check("Cross-check: short bursts and one big jump the chip follows late don't warn; a chip reading 22 % low on a moving load does",
+              bursts == AlertSeverity.None && jump == AlertSeverity.None && goodChip == AlertSeverity.None && lowChip == AlertSeverity.Warning,
+              $"bursts {bursts}, 11 -> 50 A {jump}, a game {goodChip}, chip 22 % low {lowChip}");
         // Once warned, it holds until within half the margin: 20 % apart, then 12 % (under the 15 % line) still warns, 5 % clears.
         var band = new AlertEngine();
         AlertSeverity Band(double chip, double nvidia, int seconds)
@@ -4055,7 +4092,7 @@ static class Simulate
             for (int t = 0; t < seconds; t++) band.Connector.CrossCheck(Chip(chip), nvidia);
             return band.Active.FirstOrDefault(a => a.Key == "crosscheck")?.Severity ?? AlertSeverity.None;
         }
-        var (wide, near, close) = (Band(20, 25, 30), Band(22, 25, 30), Band(23.8, 25, 30));
+        var (wide, near, close) = (Band(20, 25, 60), Band(22, 25, 60), Band(23.8, 25, 60));
         Check("Cross-check: a rising load the chip reports late isn't a disagreement; once warned, it clears only within half the margin",
               ramps == AlertSeverity.None && wide == AlertSeverity.Warning && near == AlertSeverity.Warning && close == AlertSeverity.None,
               $"ramps {ramps}; 20 % apart {wide}, then 12 % {near}, then 5 % {close}");
@@ -4179,6 +4216,21 @@ static class Simulate
                   && reloaded.Select(g => g.Game).SequenceEqual(["KINGDOM HEARTS II FINAL MIX", "Roblox", "Roblox"]),
                   $"{roblox?.Game} {roblox?.Seconds} s {roblox?.CoreMaxC} °C {roblox?.PowerAvgW} W {roblox?.FanMaxPercent} %; short {tooShort?.Seconds}; " +
                   $"switched {switched?.Game} {switched?.Seconds} s; saved {string.Join(", ", reloaded.Select(g => $"{g.Game} {g.Seconds} s"))}");
+            // Log, 2026-12-21 17:49: Bionic in front 4 s with Roblox still running: one session. Away over a minute: ended.
+            string cutFolder = Path.Combine(folder, "cut");
+            Directory.CreateDirectory(cutFolder);
+            log = new GameSessions("card", cutFolder);
+            Play(1000, 100, true, "Roblox");
+            var blip = Play(1100, 4, false, "Roblox");
+            Play(1104, 100, true, "Roblox");
+            // Killed here, as at a Windows shutdown: no End. The last whole minute is on disk.
+            var killed = new GameSessions("card", cutFolder).All;
+            var away = Play(1204, GameSessions.AwaySeconds + 1, false, "Roblox");
+            var finished = new GameSessions("card", cutFolder).All;
+            Check("Game sessions: another program for 4 s doesn't split one, a minute away ends it; ended by Windows it keeps all but the last minute, once",
+                  blip is null && killed is [{ Seconds: 180 }] && away is { Seconds: 200 } && finished is [{ Seconds: 200 }],
+                  $"4 s away: {(blip is null ? "goes on" : "ended")}; killed: {string.Join(", ", killed.Select(g => $"{g.Seconds} s"))}; "
+                  + $"a minute away: {away?.Seconds} s; saved {string.Join(", ", finished.Select(g => $"{g.Seconds} s"))}");
             Check("Game sessions: the summary reads plainly",
                   GameSessions.Describe(roblox!) == "1 min · core up to 71 °C · 180 W average · fans up to 55 %", GameSessions.Describe(roblox!));
         }

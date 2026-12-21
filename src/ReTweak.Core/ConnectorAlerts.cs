@@ -99,15 +99,16 @@ public sealed class ConnectorAlerts
 
     // The second opinion: NVIDIA's own monitor against the chip, over the same seconds. Each reading alone is too noisy (the
     // chip publishes every ~600 ms, NVIDIA's monitor is instant: 2.98 against 2.30 A at idle); 30 s under load averaged
-    // 7.31 against 7.28 A on an RTX 5080 (probe, 2026-12-10).
-    public const int CrossCheckSeconds = 30;
+    // 7.31 against 7.28 A on an RTX 5080 (probe, 2026-12-10). The chip also averages over ~4 s, so it follows a jump ~2 s
+    // late: a 40 A jump leaves its 60 s average 1.3 A short, under the 2 A margin; over 30 s it was past it (log, 2026-12-21).
+    public const int CrossCheckSeconds = 60;
     public const double CrossCheckMinAmps = 10, CrossCheckRatio = 0.15, CrossCheckMinDiffAmps = 2;
     private readonly Queue<(double Chip, double Nvidia)> _cross = new();
     private bool _crossWarned;
 
     /// <summary>
     /// Once a second with the chip's last frame and NVIDIA's connector current. Under load only (<see cref="CrossCheckMinAmps"/>),
-    /// so idle seconds neither count nor clear: a warning when the last <see cref="CrossCheckSeconds"/> loaded seconds
+    /// so idle seconds don't clear a warning: raised when <see cref="CrossCheckSeconds"/> loaded seconds in a row
     /// differ by more than 15 % and 2 A; cleared within half of both. A frame with a bad pin is skipped: its total leaves
     /// that pin out, which would look like the sensors disagreeing (the pin has its own "bad read").
     /// </summary>
@@ -117,9 +118,10 @@ public sealed class ConnectorAlerts
         double chipAmps = chip.TotalAmps;
         // Both loaded, not either: the chip publishes ~600 ms late, so on a load rising 2 -> 10 A NVIDIA's instant reading
         // let in seconds where the chip still read 4-9 A, and warned 8.7 against 10.8 A, twice in 7 s (log, 2026-12-13 09:54).
-        if (Math.Min(chipAmps, nvidiaAmps) < CrossCheckMinAmps) return;
+        // In a row: python's 5 s bursts pieced together from minutes were all jumps, 11.8 against 13.9 A (log, 2026-12-21 18:04).
         lock (_board.Lock)
         {
+            if (Math.Min(chipAmps, nvidiaAmps) < CrossCheckMinAmps) { _cross.Clear(); return; }
             _cross.Enqueue((chipAmps, nvidiaAmps));
             if (_cross.Count > CrossCheckSeconds) _cross.Dequeue();
             if (_cross.Count < CrossCheckSeconds) return;

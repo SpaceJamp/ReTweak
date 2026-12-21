@@ -112,6 +112,9 @@ public sealed class ActivityClassifier
     /// <summary>A 40 %+ load counts as a game only if the program in front uses at least this much of the GPU itself (%):
     /// a windowed Roblox used ~65 %.</summary>
     public const double MinForegroundLoad = 15;
+    /// <summary>A background compute program that made it Compute keeps it down to this share: python training at 15-18 %
+    /// beside a video crossed the one 15 % line ~35 times in 19 min (log, 2026-12-21 17:59-18:18).</summary>
+    public const double ComputeStaysLoad = 5;
     /// <summary>The desktop itself: its GPU use is never a game's.</summary>
     private static readonly string[] DesktopPrograms = ["dwm", "explorer", "ReTweak"];
 
@@ -302,7 +305,7 @@ public sealed class ActivityClassifier
         // This second too, not only the 10 s average: a render starting at 90 % took ~10 s to average 20 %.
         if (computeApp is not null && (load >= 20 || latest.GpuLoad >= 20)) { Own(ActivityKind.Compute, latest.Pid); return (ActivityKind.Compute, $"{app} with {load:F0}% GPU load"); }
         // After the game list: a game in front stays Gaming while an AI tool idles or does less beside it.
-        if (bgCompute is not null && bgLoad >= MinForegroundLoad) return (ActivityKind.Compute, $"{bgCompute} using {bgLoad:F0}% of the GPU");
+        if (bgCompute is not null && bgLoad >= (_current == ActivityKind.Compute ? ComputeStaysLoad : MinForegroundLoad)) return (ActivityKind.Compute, $"{bgCompute} using {bgLoad:F0}% of the GPU");
         if (enc >= 20 && !fullscreen) return (ActivityKind.Compute, $"video encoder at {enc:F0}%");
         // A recognised game running but not in front (behind a video, minimized, on another screen) is still Gaming, asked for
         // 2026-12-13: Roblox behind a video had flipped Gaming and Video 48 times in 17 days (logs, 2026-11-23 to 12-10).
