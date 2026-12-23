@@ -249,7 +249,9 @@ public sealed partial class FanController : IDisposable
             Input = _tickInput, Axis = _tickAxis, SmartTargetC = SmartTargetC, ChartTargetC = ChartTargetC, ChartCeilingC = ChartCeilingC,
             CurveActivity = CurveActivity, CurveGame = CurveGame, Profile = SmartProfile, ActivityReason = _activity.Explained,
             // The game by name, busy or light: CurveGame is null for a light one, and a quiet Roblox lobby went unrecorded (bug check).
-            Game = _activity.ListedGame, GameClosing = _activity.GameClosing,
+            Game = _activity.RunningGame ?? _activity.ListedGame, GameClosing = _activity.GameClosing,
+            // Only while Auto reads activity: out of Auto the classifier stands still, its last game with it.
+            GameRunning = st.Activity != ActivityKind.Unknown && _activity.RunningGame is not null,
             // Also after a refused write or at 0 RPM: the curve Auto holds for the activity, not none (review, 2026-11-09).
             Curve = _options is { Mode: FanMode.Smart, SmartStyle: SmartStyle.Curve } ? CurveNow(CurveActivity, CurveGame) : null,
         };

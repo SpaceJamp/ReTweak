@@ -616,9 +616,17 @@ static class Simulate
             Check("Game sessions: a light lobby is still Gaming and named, so its session is kept",
                   fc.Status.Activity == ActivityKind.Gaming && fc.Status.Game == "RobloxPlayerBeta" && fc.Status.CurveGame is null,
                   $"{fc.Status.Activity}, game {fc.Status.Game ?? "none"}, curve's game {fc.Status.CurveGame ?? "none"}");
-            for (int t = 0; t < 4; t++) { lobbyFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(44, 50, null, 50.5, 0.3, Activity: new ActivitySample(30, 5, 0, 0, 0.3, false, "Bionic"))); }
-            Check("Game sessions: a benchmark in front a moment is Compute with the game still named, so its session goes on",
-                  fc.Status.Activity == ActivityKind.Compute && fc.Status.Game == "RobloxPlayerBeta", $"{fc.Status.Activity}, game {fc.Status.Game ?? "none"}");
+            for (int t = 0; t < 4; t++) { lobbyFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(44, 50, null, 50.5, 0.3, Activity: new ActivitySample(30, 5, 0, 0, 0.3, false, "Bionic", Running: [new(7, "RobloxPlayerBeta", null)]))); }
+            var beside = fc.Status;
+            lobbyFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(44, 50, null, 50.5, 0.3, Activity: new ActivitySample(30, 5, 0, 0, 0.3, false, "Bionic", Running: [new(8, "Bionic", null)])));
+            var gone = fc.Status;
+            lobbyFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(44, 50, null, 50.5, 0.3, Activity: new ActivitySample(30, 5, 0, 0, 0.3, false, "RobloxPlayerBeta")));
+            bool again = fc.Status.GameRunning;
+            fc.Options = gamingOpts with { Mode = FanMode.Fixed };
+            lobbyFans.Now += TimeSpan.FromSeconds(1); fc.Tick(new FanTemps(44, 50, null, 50.5, 0.3, Activity: new ActivitySample(30, 5, 0, 0, 0.3, false, "RobloxPlayerBeta")));
+            Check("Game sessions: a game running beside a compute program still counts as played, until it closes; never out of Auto",
+                  beside is { Activity: ActivityKind.Compute, Game: "RobloxPlayerBeta", GameRunning: true } && gone is { Activity: ActivityKind.Compute, GameRunning: false }
+                  && again && !fc.Status.GameRunning, $"beside {beside.Activity}, {beside.Game}, running {beside.GameRunning}; closed {gone.GameRunning}; Fixed {fc.Status.GameRunning}");
         }
         // A recognised game learns its own curve from the default; other games share Gaming's (asked for 2026-11-20).
         var ownFans = new FakeFans();
@@ -2498,7 +2506,7 @@ static class Simulate
             kinds.Connector.Process(new ConnectorFrame(t0.AddSeconds(t), TimeSpan.FromSeconds(t), r, r));
         }
         kinds.Connector.NoNewData(TimeSpan.FromSeconds(11), lastTotalAmps: 40);
-        for (int i = 0; i < 31; i++) kinds.Connector.ReadFailed(t0.AddMilliseconds(100 * i)); // 3 s of failures
+        for (int i = 0; i < 101; i++) kinds.Connector.ReadFailed(t0.AddMilliseconds(100 * i)); // 10 s of failures
         var gpuInfo = new GpuInfo(0, "Simulated", 1, 0x2C02, 0x1043, 0x89DE);
         for (int i = 0; i < 5; i++) kinds.Gpu.Process(new(DateTime.Now, gpuInfo, 95, null, null, null, null, null, null, [], null, null, null, CoreTempPreciseC: 95));
         var byKey = everRaised.GroupBy(a => a.Key).ToDictionary(g => g.Key, g => g.ToList());
@@ -3900,6 +3908,34 @@ static class Simulate
               wobble <= 3 && trained == ActivityKind.Video && lightWork == ActivityKind.Video,
               $"{wobble} switches, then {trained}; at 12 %: {lightWork} ({under} switches)");
 
+        // Epochs beside an open Roblox, 18 s pauses: Compute and Gaming flipped at each (logs, 2026-12-21/22). The pause is waited
+        // out while python runs; closed, or paused over 30 s, it's Gaming; Roblox clicked into and working is Gaming at once.
+        List<ActivityKind> Training(int seconds, Func<int, double> python, Func<int, bool> alive, Func<int, bool>? robloxFront = null)
+        {
+            var c = new ActivityClassifier { Games = ["RobloxPlayerBeta"], IsRunning = _ => true };
+            var seen = new List<ActivityKind>();
+            for (int t = 0; t < seconds; t++)
+            {
+                bool front = robloxFront?.Invoke(t) == true;
+                RunningProcess[] running = alive(t) ? [new(1, "chrome", null), new(2, "RobloxPlayerBeta", null), new(3, "python", null)]
+                                                    : [new(1, "chrome", null), new(2, "RobloxPlayerBeta", null)];
+                seen.Add(c.Update(new ActivitySample(python(t) + 3, 10, 0, 0, 0.2, false, front ? "RobloxPlayerBeta" : "chrome", null, front ? 20 : 3,
+                    new Dictionary<string, double> { ["python"] = python(t) }, front ? 2 : 1, running)));
+            }
+            return seen;
+        }
+        static int Flips(List<ActivityKind> k) => k.Zip(k.Skip(1)).Count(p => p.First != p.Second);
+        var epochs = Training(600, t => t % 60 < 42 ? 35 : 0, _ => true);
+        var stopped = Training(120, t => t < 40 ? 35 : 0, _ => true);
+        var quit = Training(120, t => t < 40 ? 35 : 0, t => t < 40);
+        var clicked = Training(120, t => t < 40 ? 35 : 0, _ => true, t => t >= 50);
+        int stoppedFor = stopped.LastIndexOf(ActivityKind.Compute) - 39, quitFor = quit.LastIndexOf(ActivityKind.Compute) - 39,
+            clickedFor = clicked.LastIndexOf(ActivityKind.Compute) - 49;
+        Check("Activity: training's 18 s pauses beside an open game stay Compute; stopped for good, closed, or with the game clicked into, it's Gaming",
+              Flips(epochs) <= 1 && epochs[^1] == ActivityKind.Compute && stopped[^1] == ActivityKind.Gaming && stoppedFor is > 25 and < 45
+              && quitFor <= 10 && clickedFor <= 1,
+              $"{Flips(epochs)} flips in 10 min; Gaming {stoppedFor} s after the last batch, {quitFor} s after python closed, {clickedFor} s after the click");
+
         // python at ~30 % behind Roblox at 5-10 %: Gaming in front, Compute on every click away, 20 switches in 23 min and the
         // fans moving 11-18 times a minute on Compute (log, 2026-12-05 10:07-10:30). The bigger GPU user decides.
         ActivityKind pythonOverRoblox = With("RobloxPlayerBeta", 40, 6, new() { ["python"] = 30, ["RobloxPlayerBeta"] = 6 });
@@ -3944,17 +3980,18 @@ static class Simulate
         for (int i = 0; i < 9; i++) napAlerts.Connector.ReadFailed(asleepAt.AddMilliseconds(100 * i));
         napAlerts.Connector.ReadFailed(asleepAt.AddMinutes(16));
         // 10 in the second going to sleep and 13 in the 1.2 s after waking raised it twice: 10 at 10 Hz is only 1 s (log,
-        // 2026-12-04 21:26 and 21:50). Failing for 3 s or more is.
+        // 2026-12-04 21:26 and 21:50). 32 in 3.02 s did too (log, 2026-12-22 11:24). Failing for 10 s is.
         var downAt = asleepAt.AddHours(1);
-        for (int i = 0; i < 10; i++) napAlerts.Connector.ReadFailed(downAt.AddMilliseconds(90 * i));
+        for (int i = 0; i < 32; i++) napAlerts.Connector.ReadFailed(downAt.AddMilliseconds(97.5 * i));
+        bool downQuiet = napAlerts.Active.Count == 0;
         var upAt = downAt.AddMinutes(24);
         for (int i = 0; i < 13; i++) napAlerts.Connector.ReadFailed(upAt.AddMilliseconds(100 * i));
-        bool napQuiet = napAlerts.Active.Count == 0;
+        bool napQuiet = downQuiet && napAlerts.Active.Count == 0;
         var deadAt = upAt.AddHours(1);
-        for (int i = 0; i < 31; i++) napAlerts.Connector.ReadFailed(deadAt.AddMilliseconds(100 * i));
-        Check("Connector: failed reads around sleep (a second's worth either side) don't raise \"not responding\"; 3 s of them do",
+        for (int i = 0; i < 101; i++) napAlerts.Connector.ReadFailed(deadAt.AddMilliseconds(100 * i));
+        Check("Connector: failed reads around sleep (3 s going down, 1 s waking) don't raise \"not responding\"; 10 s of them do",
               napQuiet && napAlerts.Active.Any(a => a.Key == "sensor"),
-              $"around sleep {(napQuiet ? "quiet" : "alert")}; 3 s of failures then {(napAlerts.Active.Any(a => a.Key == "sensor") ? "alert" : "quiet")}");
+              $"around sleep {(napQuiet ? "quiet" : "alert")}; 10 s of failures then {(napAlerts.Active.Any(a => a.Key == "sensor") ? "alert" : "quiet")}");
 
         // Going to sleep every write and restore fails with the fans already the driver's (0 RPM): no "may still be at
         // ReTweak's last speed" (2026-11-28). Fans ReTweak held still get it.
@@ -4216,21 +4253,25 @@ static class Simulate
                   && reloaded.Select(g => g.Game).SequenceEqual(["KINGDOM HEARTS II FINAL MIX", "Roblox", "Roblox"]),
                   $"{roblox?.Game} {roblox?.Seconds} s {roblox?.CoreMaxC} °C {roblox?.PowerAvgW} W {roblox?.FanMaxPercent} %; short {tooShort?.Seconds}; " +
                   $"switched {switched?.Game} {switched?.Seconds} s; saved {string.Join(", ", reloaded.Select(g => $"{g.Game} {g.Seconds} s"))}");
-            // Log, 2026-12-21 17:49: Bionic in front 4 s with Roblox still running: one session. Away over a minute: ended.
             string cutFolder = Path.Combine(folder, "cut");
             Directory.CreateDirectory(cutFolder);
             log = new GameSessions("card", cutFolder);
-            Play(1000, 100, true, "Roblox");
-            var blip = Play(1100, 4, false, "Roblox");
-            Play(1104, 100, true, "Roblox");
+            Play(1000, 200, true, "Roblox");
             // Killed here, as at a Windows shutdown: no End. The last whole minute is on disk.
             var killed = new GameSessions("card", cutFolder).All;
-            var away = Play(1204, GameSessions.AwaySeconds + 1, false, "Roblox");
+            var playing = log.Playing;
+            var ended = Play(1200, 1, false, "Roblox");
             var finished = new GameSessions("card", cutFolder).All;
-            Check("Game sessions: another program for 4 s doesn't split one, a minute away ends it; ended by Windows it keeps all but the last minute, once",
-                  blip is null && killed is [{ Seconds: 180 }] && away is { Seconds: 200 } && finished is [{ Seconds: 200 }],
-                  $"4 s away: {(blip is null ? "goes on" : "ended")}; killed: {string.Join(", ", killed.Select(g => $"{g.Seconds} s"))}; "
-                  + $"a minute away: {away?.Seconds} s; saved {string.Join(", ", finished.Select(g => $"{g.Seconds} s"))}");
+            Check("Game sessions: ended by Windows it keeps all but the last minute, once; the one in progress shows as playing",
+                  killed is [{ Seconds: 180 }] && playing is { Seconds: 200 } && ended is { Seconds: 200 } && log.Playing is null && finished is [{ Seconds: 200 }],
+                  $"killed: {string.Join(", ", killed.Select(g => $"{g.Seconds} s"))}; playing {playing?.Seconds} s; ended {ended?.Seconds} s; "
+                  + $"saved {string.Join(", ", finished.Select(g => $"{g.Seconds} s"))}");
+            var totals = GameSessions.Totals([new(t0, 100, "A", 60, 70, null, 100, 40), new(t0.AddDays(1), 300, "a", 65, null, null, 200, 30),
+                                              new(t0, 50, "B", null, null, null, null, null), new(t0, 600, "A", 50, 60, null, null, null)]);
+            Check("Game sessions: totals add up the time, keep the highest peaks and average the power over the time it was read",
+                  totals.Count == 2 && totals[0] is { Sessions: 3, Total: { Game: "A", Seconds: 1000, CoreMaxC: 65, HotspotMaxC: 70, MemoryMaxC: null, PowerAvgW: 175, FanMaxPercent: 40 } }
+                  && totals[1] is { Sessions: 1, Total: { Game: "B", PowerAvgW: null } } && GameSessions.Totals([]).Count == 0,
+                  string.Join("; ", totals.Select(t => $"{t.Sessions}x {t.Total}")));
             Check("Game sessions: the summary reads plainly",
                   GameSessions.Describe(roblox!) == "1 min · core up to 71 °C · 180 W average · fans up to 55 %", GameSessions.Describe(roblox!));
         }

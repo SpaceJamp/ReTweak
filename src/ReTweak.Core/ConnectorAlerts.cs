@@ -13,8 +13,9 @@ public sealed class ConnectorAlerts
     private int _readFailures;
     private DateTime _lastFailureUtc = DateTime.MinValue, _firstFailureUtc;
     /// <summary>How long reads must keep failing, as well as how many: 10 at 10 Hz is a second, and the chip goes quiet about
-    /// that long going to sleep and again waking, which raised "not responding" twice a sleep (log, 2026-12-04).</summary>
-    public static readonly TimeSpan FailingFor = TimeSpan.FromSeconds(3);
+    /// that long going to sleep and again waking, which raised "not responding" twice a sleep (log, 2026-12-04).
+    /// Ten seconds: going to sleep took 3.02 s of failures, over the 3 s this was (log, 2026-12-22 11:24).</summary>
+    public static readonly TimeSpan FailingFor = TimeSpan.FromSeconds(10);
 
     internal ConnectorAlerts(AlertEngine board) => _board = board;
 

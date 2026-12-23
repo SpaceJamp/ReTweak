@@ -115,6 +115,12 @@ public sealed class ActivityClassifier
     /// <summary>A background compute program that made it Compute keeps it down to this share: python training at 15-18 %
     /// beside a video crossed the one 15 % line ~35 times in 19 min (log, 2026-12-21 17:59-18:18).</summary>
     public const double ComputeStaysLoad = 5;
+    /// <summary>Compute waits this long for its program to pick up again: python training pauses 5-27 s between epochs, and each
+    /// pause flipped Compute and Gaming beside an open Roblox, 23 times (logs, 2026-12-21 18:28 to 12-22 09:43).</summary>
+    private const int ComputeHoldSeconds = 30;
+    private string? _computeName;
+    private int _sinceCompute = ComputeHoldSeconds;
+    private void Working(string name) => (_computeName, _sinceCompute) = (name, 0);
     /// <summary>The desktop itself: its GPU use is never a game's.</summary>
     private static readonly string[] DesktopPrograms = ["dwm", "explorer", "ReTweak"];
 
@@ -147,6 +153,9 @@ public sealed class ActivityClassifier
     /// <summary>The recognised game (list, folder or Steam) by program name, for its own learned curve: set when one is seen,
     /// kept through the hold, and by a game found any other way (fullscreen or load) only within it.</summary>
     public string? ListedGame { get; private set; }
+    /// <summary>The recognised game running this second, in front or not, whatever the activity: training beside Roblox is
+    /// Compute, and 20 min of play went unrecorded (log, 2026-12-22 09:22-09:43). Null when none.</summary>
+    public string? RunningGame { get; private set; }
 
     /// <summary>Why a program counts as a game, or null: on the list, in a Steam library, or in a game folder.</summary>
     public static string? GameSource(IEnumerable<string> games, IEnumerable<string> folders, string? app, string? path)
@@ -185,7 +194,7 @@ public sealed class ActivityClassifier
             // Its own seconds would find it again by load or decoder: judged on this second alone, its hold ended.
             while (_recent.Count > 1) _recent.Dequeue();
             (ListedGame, LightListedGame, _sinceListed, _sinceGame) = (null, false, GameHoldSeconds, GameHoldSeconds);
-            (_sinceDecoder, _ownerPid) = (VideoHoldSeconds + 1, null);
+            (_sinceDecoder, _ownerPid, _sinceCompute) = (VideoHoldSeconds + 1, null, ComputeHoldSeconds);
         }
 
         _namedNow = false;
@@ -238,6 +247,11 @@ public sealed class ActivityClassifier
     private (ActivityKind, string) Classify()
     {
         var latest = _recent.Last();
+        string? frontSource = GameSource(Games, GameFolders, latest.ProcessName, latest.ProcessPath);
+        var (behind, behindSource) = (latest.Running ?? []).Where(p => p.Pid != latest.Pid)
+            .Select(p => (Program: p, Source: GameSource(Games, GameFolders, p.Name, p.Path))).FirstOrDefault(p => p.Source is not null);
+        RunningGame = frontSource is not null ? latest.ProcessName : behindSource is not null ? behind.Name : null;
+        _sinceCompute++;
         double? Avg(Func<ActivitySample, double?> f) =>
             _recent.Select(f).OfType<double>().DefaultIfEmpty(double.NaN).Average() is var a && !double.IsNaN(a) ? a : null;
 
@@ -288,10 +302,13 @@ public sealed class ActivityClassifier
         // Before the game list when it out-works the game in front: python at ~30 % behind Roblox at 5-10 % switched Gaming and
         // Compute 20 times in 23 min, the fans moving 11-18 times a minute (log, 2026-12-05 10:07-10:30).
         if (bgCompute is not null && bgLoad >= MinForegroundLoad && bgLoad > ownLoad) // unknown share: the game wins
+        {
+            Working(bgCompute);
             return (ActivityKind.Compute, $"{bgCompute} using {bgLoad:F0}% of the GPU");
+        }
         // A game from the user's list in front is Gaming at any load, so a lobby counts too (Roblox open at 56 W read as
         // Desktop, 2026-10-27). Before the steady-load Compute rule: a GPU-bound windowed game is still a game.
-        if (GameSource(Games, GameFolders, app, latest.ProcessPath) is { } source)
+        if (frontSource is { } source)
         {
             // A band, not a line: Roblox at 83-125 W wobbled across a single 40 % line, and each crossing swapped the
             // Desktop and Gaming profiles, swinging the fans 55 -> 71 -> 30 % in 12 s (log, 2026-10-27).
@@ -303,21 +320,28 @@ public sealed class ActivityClassifier
         // After the game list: a game the user listed whose name holds "python" or "unreal" (Ren'Py, Unreal Gold) read as
         // Compute however it was listed (bug check, 2026-12-07).
         // This second too, not only the 10 s average: a render starting at 90 % took ~10 s to average 20 %.
-        if (computeApp is not null && (load >= 20 || latest.GpuLoad >= 20)) { Own(ActivityKind.Compute, latest.Pid); return (ActivityKind.Compute, $"{app} with {load:F0}% GPU load"); }
+        if (computeApp is not null && (load >= 20 || latest.GpuLoad >= 20)) { Working(app); Own(ActivityKind.Compute, latest.Pid); return (ActivityKind.Compute, $"{app} with {load:F0}% GPU load"); }
         // After the game list: a game in front stays Gaming while an AI tool idles or does less beside it.
-        if (bgCompute is not null && bgLoad >= (_current == ActivityKind.Compute ? ComputeStaysLoad : MinForegroundLoad)) return (ActivityKind.Compute, $"{bgCompute} using {bgLoad:F0}% of the GPU");
+        if (bgCompute is not null && bgLoad >= (_current == ActivityKind.Compute ? ComputeStaysLoad : MinForegroundLoad))
+        {
+            Working(bgCompute);
+            return (ActivityKind.Compute, $"{bgCompute} using {bgLoad:F0}% of the GPU");
+        }
+        // Paused, not closed (Linux lists no programs: the time alone). A game in front was found above, and doesn't wait.
+        if (_current == ActivityKind.Compute && _sinceCompute < ComputeHoldSeconds
+            && (latest.Running is not { Count: > 0 } running || running.Any(p => p.Name.Equals(_computeName, StringComparison.OrdinalIgnoreCase))))
+            return (ActivityKind.Compute, $"{_computeName} paused {_sinceCompute} s ago");
         if (enc >= 20 && !fullscreen) return (ActivityKind.Compute, $"video encoder at {enc:F0}%");
         // A recognised game running but not in front (behind a video, minimized, on another screen) is still Gaming, asked for
         // 2026-12-13: Roblox behind a video had flipped Gaming and Video 48 times in 17 days (logs, 2026-11-23 to 12-10).
         // After the compute rules (a render beats it), before the video rule (it beats a video).
-        foreach (var p in latest.Running ?? [])
-            if (p.Pid != latest.Pid && GameSource(Games, GameFolders, p.Name, p.Path) is { } bgSource)
-            {
-                LightListedGame = wasLight ? !busyNow : lightNow;
-                (ListedGame, _sinceListed) = (p.Name, 0);
-                Own(ActivityKind.Gaming, p.Pid);
-                return (ActivityKind.Gaming, $"{p.Name} ({bgSource}) running, not in front, at {load:F0}% load");
-            }
+        if (behindSource is not null)
+        {
+            LightListedGame = wasLight ? !busyNow : lightNow;
+            (ListedGame, _sinceListed) = (behind.Name, 0);
+            Own(ActivityKind.Gaming, behind.Pid);
+            return (ActivityKind.Gaming, $"{behind.Name} ({behindSource}) running, not in front, at {load:F0}% load");
+        }
         // Not from Gaming: a game still rendering at 99 % with another window in front turned into Compute after 15 s
         // and took Compute's settings (Hogwarts Legacy, 2026-10-27). Renders are still caught by name above.
         if (load >= 85 && swing < 0.03 && !fullscreen && _current != ActivityKind.Gaming)
